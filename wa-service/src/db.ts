@@ -53,6 +53,7 @@ db.exec(`
     profile_name TEXT,
     qr TEXT,
     browser_desc TEXT,
+    show_online INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
@@ -236,6 +237,15 @@ try {
   }
 } catch (err) {
   logger.error({ err }, "Error running contacts table migration");
+}
+
+try {
+  const accCols = db.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>;
+  if (!accCols.some((c) => c.name === "show_online")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN show_online INTEGER DEFAULT 0");
+  }
+} catch (err) {
+  logger.error({ err }, "Error running accounts table migration");
 }
 
 try {
@@ -502,6 +512,7 @@ export function getAccounts(): WhatsAppAccount[] {
       profile_name: string | null;
       qr: string | null;
       browser_desc: string | null;
+      show_online?: number | null;
       created_at: number;
       updated_at: number;
     }>;
@@ -525,6 +536,7 @@ export function getAccounts(): WhatsAppAccount[] {
         profileName: r.profile_name ?? undefined,
         qr: r.qr,
         browserDesc: r.browser_desc ?? undefined,
+        showOnline: Boolean(r.show_online),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         chatsCount: counts?.chatsCount ?? 0,
@@ -548,6 +560,7 @@ export function getAccount(id: string): WhatsAppAccount | null {
           profile_name: string | null;
           qr: string | null;
           browser_desc: string | null;
+          show_online?: number | null;
           created_at: number;
           updated_at: number;
         }
@@ -573,6 +586,7 @@ export function getAccount(id: string): WhatsAppAccount | null {
       profileName: r.profile_name ?? undefined,
       qr: r.qr,
       browserDesc: r.browser_desc ?? undefined,
+      showOnline: Boolean(r.show_online),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       chatsCount: counts?.chatsCount ?? 0,
@@ -594,6 +608,7 @@ export function upsertAccount(account: Partial<WhatsAppAccount> & { id: string; 
           profile_name: string | null;
           qr: string | null;
           browser_desc: string | null;
+          show_online?: number | null;
           created_at: number;
         }
       | undefined;
@@ -605,11 +620,12 @@ export function upsertAccount(account: Partial<WhatsAppAccount> & { id: string; 
     const profileName = account.profileName !== undefined ? account.profileName : (existing?.profile_name ?? null);
     const qr = account.qr !== undefined ? account.qr : (existing?.qr ?? null);
     const browserDesc = account.browserDesc !== undefined ? account.browserDesc : (existing?.browser_desc ?? null);
+    const showOnline = account.showOnline !== undefined ? (account.showOnline ? 1 : 0) : (existing?.show_online ?? 0);
     const createdAt = existing?.created_at ?? now;
 
     db.prepare(
-      `INSERT INTO accounts (id, name, status, phone_number, profile_name, qr, browser_desc, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO accounts (id, name, status, phone_number, profile_name, qr, browser_desc, show_online, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          status = excluded.status,
@@ -617,10 +633,23 @@ export function upsertAccount(account: Partial<WhatsAppAccount> & { id: string; 
          profile_name = excluded.profile_name,
          qr = excluded.qr,
          browser_desc = excluded.browser_desc,
+         show_online = excluded.show_online,
          updated_at = excluded.updated_at`
-    ).run(account.id, name, status, phoneNumber, profileName, qr, browserDesc, createdAt, now);
+    ).run(account.id, name, status, phoneNumber, profileName, qr, browserDesc, showOnline, createdAt, now);
   } catch (err) {
     logger.error({ err, account }, "Error upserting account in DB");
+  }
+}
+
+export function updateAccountShowOnline(id: string, showOnline: boolean) {
+  try {
+    db.prepare("UPDATE accounts SET show_online = ?, updated_at = ? WHERE id = ?").run(
+      showOnline ? 1 : 0,
+      Date.now(),
+      id
+    );
+  } catch (err) {
+    logger.error({ err, id, showOnline }, "Error updating show_online in DB");
   }
 }
 

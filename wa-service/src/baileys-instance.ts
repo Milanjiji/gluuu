@@ -45,6 +45,7 @@ import {
   runStartupDatabaseCleanup,
   updateChatRead,
   upsertAccount,
+  updateAccountShowOnline,
   upsertChat,
   upsertContacts,
   upsertMessage,
@@ -390,8 +391,16 @@ export class BaileysInstance {
   private syncTriggers = new Map<string, "auto_open" | "user">();
   // History chunk order counter
   private historyChunkOrder = 0;
-  // Active chat being viewed on client to prevent double unread count
-  public activeChatJid: string | null = null;
+  // Active chat tracked per client tab (clientId -> canonicalJid)
+  private activeChatsByClient = new Map<string, string>();
+  // Visible browser tabs for this account
+  private visibleClients = new Set<string>();
+  // Debounced timer for sending "unavailable" when all visible tabs hide/close
+  private unavailableTimer: NodeJS.Timeout | null = null;
+  // Current presence state sent to WhatsApp ("available" | "unavailable" | null)
+  private currentOnlineState: "available" | "unavailable" | null = null;
+  // Message IDs received live via messages.upsert(type="notify") so we never send read receipts for history/append
+  private liveNotifyMsgIds = new Set<string>();
 
   constructor(id: string) {
     this.id = id;
@@ -473,7 +482,15 @@ export class BaileysInstance {
   // Teardown the existing socket completely before making a new one
   public cleanupSocket() {
     this.clearReconnectTimer();
+    if (this.unavailableTimer) {
+      clearTimeout(this.unavailableTimer);
+      this.unavailableTimer = null;
+    }
     if (this.sock) {
+      if (this.currentOnlineState === "available" && this.status === "open") {
+        this.sock.sendPresenceUpdate("unavailable").catch(() => {});
+      }
+      this.currentOnlineState = null;
       try {
         this.sock.ev.removeAllListeners("connection.update");
         this.sock.ev.removeAllListeners("creds.update");
@@ -676,7 +693,18 @@ export class BaileysInstance {
     });
 
     sock.ev.on("contacts.update", async (updates) => {
-      this.processContacts(updates as Array<Partial<Contact>>);
+      const list = updates as Array<Partial<Contact>>;
+      this.processContacts(list);
+      for (const u of list) {
+        if (u.id && "imgUrl" in u && u.imgUrl !== undefined) {
+          const canonicalJid = resolveCanonicalJid(this.id, u.id);
+          sseManager.broadcast({
+            type: "avatar:update",
+            accountId: this.id,
+            data: { jid: canonicalJid },
+          });
+        }
+      }
     });
 
     // Handle History Sync (messaging-history.set)
@@ -1040,9 +1068,9 @@ export class BaileysInstance {
     });
 
     // Real-time & incoming messages
-    sock.ev.on("messages.upsert", async ({ messages }) => {
+    sock.ev.on("messages.upsert", async ({ messages, type }) => {
       for (const m of messages) {
-        await this.processMessage(m, "upsert");
+        await this.processMessage(m, "upsert", type);
       }
     });
 
@@ -1221,7 +1249,8 @@ export class BaileysInstance {
 
   public async processMessage(
     m: proto.IWebMessageInfo,
-    source: "upsert" | "history" = "upsert"
+    source: "upsert" | "history" = "upsert",
+    upsertType?: "notify" | "append" | string
   ): Promise<void> {
     if (!m.key) return;
     const rawRemoteJid = m.key.remoteJid;
@@ -1482,12 +1511,22 @@ export class BaileysInstance {
     });
 
     if (source === "upsert" && isNew) {
+      const isLiveNotify = upsertType === "notify";
+      if (isLiveNotify && !fromMe) {
+        this.liveNotifyMsgIds.add(savedMsg.id);
+        if (this.liveNotifyMsgIds.size > 2000) {
+          const first = this.liveNotifyMsgIds.values().next().value;
+          if (first) this.liveNotifyMsgIds.delete(first);
+        }
+      }
       sseManager.broadcast({
         type: "message:new",
         accountId: this.id,
         data: {
           message: savedMsg,
           chatJid: canonicalJid,
+          isLiveNotify,
+          isHistorySync: false,
         },
       });
     } else if (!isNew) {
@@ -1763,20 +1802,190 @@ export class BaileysInstance {
     });
   }
 
-  // Phase 3: Mark incoming messages in chat as read
-  public async markChatAsRead(chatJid: string): Promise<void> {
+  // Per-client active chat tracking (Part C)
+  public setClientActiveChat(clientId: string, chatJid: string | null): void {
+    if (chatJid) {
+      this.activeChatsByClient.set(clientId, resolveCanonicalJid(this.id, chatJid));
+    } else {
+      this.activeChatsByClient.delete(clientId);
+    }
+  }
+
+  public getClientActiveChat(clientId: string): string | null {
+    return this.activeChatsByClient.get(clientId) || null;
+  }
+
+  public hasActiveChat(chatJid: string): boolean {
+    const canonical = resolveCanonicalJid(this.id, chatJid);
+    for (const jid of this.activeChatsByClient.values()) {
+      if (jid === canonical) return true;
+    }
+    return false;
+  }
+
+  public removeClient(clientId: string): void {
+    const prevJid = this.activeChatsByClient.get(clientId);
+    this.activeChatsByClient.delete(clientId);
+    if (prevJid && !this.hasActiveChat(prevJid)) {
+      this.cancelChatHistorySync(prevJid);
+    }
+    if (this.visibleClients.delete(clientId)) {
+      this.scheduleUnavailableIfIdle();
+    }
+  }
+
+  private scheduleUnavailableIfIdle(): void {
+    const acc = getAccount(this.id);
+    if (!acc?.showOnline) return;
+    if (this.visibleClients.size > 0 && sseManager.getClientCount() > 0) return;
+
+    if (this.unavailableTimer) {
+      clearTimeout(this.unavailableTimer);
+    }
+    this.unavailableTimer = setTimeout(async () => {
+      this.unavailableTimer = null;
+      const latestAcc = getAccount(this.id);
+      if (!latestAcc?.showOnline) return;
+      if (this.visibleClients.size === 0 || sseManager.getClientCount() === 0) {
+        if (this.sock && this.status === "open" && this.currentOnlineState === "available") {
+          try {
+            await this.sock.sendPresenceUpdate("unavailable");
+            this.currentOnlineState = "unavailable";
+          } catch (err) {
+            logger.error({ err, accountId: this.id }, "Failed to send unavailable presence");
+          }
+        }
+      }
+    }, 30000);
+  }
+
+  // Part B: Tab visibility updates for optional "show online" toggle
+  public async updateTabVisibility(clientId: string, visible: boolean): Promise<void> {
+    if (visible) {
+      this.visibleClients.add(clientId);
+    } else {
+      this.visibleClients.delete(clientId);
+    }
+
+    const acc = getAccount(this.id);
+    if (!acc?.showOnline) {
+      if (this.unavailableTimer) {
+        clearTimeout(this.unavailableTimer);
+        this.unavailableTimer = null;
+      }
+      return;
+    }
+
+    if (this.visibleClients.size > 0) {
+      if (this.unavailableTimer) {
+        clearTimeout(this.unavailableTimer);
+        this.unavailableTimer = null;
+      }
+      if (this.sock && this.status === "open" && this.currentOnlineState !== "available") {
+        try {
+          await this.sock.sendPresenceUpdate("available");
+          this.currentOnlineState = "available";
+        } catch (err) {
+          logger.error({ err, accountId: this.id }, "Failed to send available presence");
+        }
+      }
+    } else {
+      this.scheduleUnavailableIfIdle();
+    }
+  }
+
+  public async setShowOnline(showOnline: boolean): Promise<WhatsAppAccount | null> {
+    updateAccountShowOnline(this.id, showOnline);
+    const updated = getAccount(this.id);
+    if (updated) {
+      sseManager.broadcast({
+        type: "account:update",
+        accountId: this.id,
+        data: updated,
+      });
+    }
+
+    if (this.unavailableTimer) {
+      clearTimeout(this.unavailableTimer);
+      this.unavailableTimer = null;
+    }
+
+    if (!showOnline) {
+      if (this.sock && this.status === "open" && this.currentOnlineState === "available") {
+        try {
+          await this.sock.sendPresenceUpdate("unavailable");
+          this.currentOnlineState = "unavailable";
+        } catch (err) {
+          logger.error({ err, accountId: this.id }, "Failed to send unavailable presence on toggle OFF");
+        }
+      }
+    } else if (this.visibleClients.size > 0 && this.sock && this.status === "open") {
+      try {
+        await this.sock.sendPresenceUpdate("available");
+        this.currentOnlineState = "available";
+      } catch (err) {
+        logger.error({ err, accountId: this.id }, "Failed to send available presence on toggle ON");
+      }
+    }
+
+    return updated;
+  }
+
+  // Part A: Fetch profile picture buffer without exposing CDN URL or storing on disk
+  public async getAvatarBuffer(
+    jid: string,
+    size: "preview" | "image" = "preview"
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    if (!jid || jid === "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) {
+      return null;
+    }
+    const rawClean = cleanJidNumber(jid);
+    const isGroup = jid.endsWith("@g.us");
+    if (!isGroup && (rawClean === "0" || rawClean.length < 7 || jid === "0@s.whatsapp.net")) {
+      return null;
+    }
+
+    if (!this.sock || this.status !== "open") {
+      return null;
+    }
+
+    const canonicalJid = resolveCanonicalJid(this.id, jid);
+    try {
+      const url = await this.sock.profilePictureUrl(canonicalJid, size);
+      if (!url) return null;
+
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+
+      const arrayBuf = await resp.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
+      if (buffer.length === 0) return null;
+
+      const contentType = resp.headers.get("content-type") || "image/jpeg";
+      return { buffer, contentType };
+    } catch {
+      // Privacy-hidden, no photo, 401, 404 -> return null so client caches "no photo"
+      return null;
+    }
+  }
+
+  // Phase 3: Mark incoming messages in chat as read (only for live notify messages, never history/append)
+  public async markChatAsRead(chatJid: string, clientId?: string): Promise<void> {
     const canonicalJid = resolveCanonicalJid(this.id, chatJid);
-    this.activeChatJid = canonicalJid;
+    this.activeChatsByClient.set(clientId || "default", canonicalJid);
     updateChatRead(this.id, canonicalJid);
 
     if (this.sock && this.status === "open") {
       const unreadIncoming = getMessages(this.id, canonicalJid, undefined, 20).filter(
-        (m) => !m.fromMe && m.rawKey
+        (m) => !m.fromMe && m.rawKey && this.liveNotifyMsgIds.has(m.id)
       );
       if (unreadIncoming.length > 0) {
         const keys = unreadIncoming.map((m) => m.rawKey as WAMessageKey);
         try {
           await this.sock.readMessages(keys);
+          for (const m of unreadIncoming) {
+            this.liveNotifyMsgIds.delete(m.id);
+          }
         } catch (err) {
           logger.error({ err, accountId: this.id, chatJid }, "Error sending read receipts");
         }

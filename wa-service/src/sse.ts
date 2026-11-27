@@ -10,13 +10,22 @@ class SSEManager {
     this.startHeartbeat();
   }
 
-  public addClient(res: ServerResponse) {
+  public getClientCount(): number {
+    return this.clients.size;
+  }
+
+  public addClient(res: ServerResponse, onClose?: () => void) {
     this.clients.add(res);
     logger.info({ clientCount: this.clients.size }, "SSE client connected");
 
     res.on("close", () => {
       this.clients.delete(res);
       logger.info({ clientCount: this.clients.size }, "SSE client disconnected");
+      if (onClose) {
+        try {
+          onClose();
+        } catch {}
+      }
     });
   }
 

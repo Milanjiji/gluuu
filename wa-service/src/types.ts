@@ -19,6 +19,7 @@ export interface WhatsAppAccount {
   profileName?: string;
   qr?: string | null;
   browserDesc?: string;
+  showOnline?: boolean;
   createdAt: number;
   updatedAt: number;
   messagesCount?: number;

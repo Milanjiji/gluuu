@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import Header from "@/components/header";
 import PhoneWindow, { WhatsAppInstance } from "@/components/whatsapp/phone-window";
+import { useWhatsAppContext } from "@/components/whatsapp/whatsapp-provider";
 import {
   MessageSquare,
   Plus,
@@ -172,62 +173,63 @@ export default function WhatsAppManagerPage() {
     fetchInstances();
   }, []);
 
-  const [sseConnected, setSseConnected] = useState(false);
+  const waCtx = useWhatsAppContext();
+  const sseConnected = waCtx?.sseConnected ?? false;
 
-  // SSE event stream subscription replacing polling
+  // Reuse single shared SSE connection from root WhatsAppProvider
   useEffect(() => {
-    let es: EventSource | null = null;
-    let reconnectTimeout: NodeJS.Timeout | null = null;
-    let delay = 1000;
-
-    const connectSSE = () => {
-      es = new EventSource("/api/whatsapp/events");
-      es.onopen = () => {
-        setSseConnected(true);
-        delay = 1000;
-      };
-      es.onerror = () => {
-        setSseConnected(false);
-        es?.close();
-        es = null;
-        delay = Math.min(10000, delay * 1.5);
-        reconnectTimeout = setTimeout(connectSSE, delay);
-      };
-
-      es.addEventListener("account:update", (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (payload.data) {
-            setInstances((prev) => {
-              const idx = prev.findIndex((i) => i.id === payload.data.id);
-              if (idx >= 0) {
-                const next = [...prev];
-                next[idx] = { ...next[idx], ...payload.data };
-                return next;
-              }
-              return [...prev, payload.data];
-            });
-          }
-        } catch {}
+    if (!waCtx) return;
+    const unsubUpdate = waCtx.subscribeSSE("account:update", (payload) => {
+      const updatedAcc = payload.data as unknown as WhatsAppInstance | undefined;
+      if (!updatedAcc?.id) return;
+      setInstances((prev) => {
+        const idx = prev.findIndex((i) => i.id === updatedAcc.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...updatedAcc };
+          return next;
+        }
+        return [...prev, updatedAcc];
       });
+    });
 
-      es.addEventListener("account:delete", (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (payload.data?.id) {
-            setInstances((prev) => prev.filter((i) => i.id !== payload.data.id));
-          }
-        } catch {}
-      });
-    };
-
-    connectSSE();
+    const unsubDelete = waCtx.subscribeSSE("account:delete", (payload) => {
+      const deletedId = (payload.data as { id?: string } | undefined)?.id;
+      if (deletedId) {
+        setInstances((prev) => prev.filter((i) => i.id !== deletedId));
+      }
+    });
 
     return () => {
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (es) es.close();
+      unsubUpdate();
+      unsubDelete();
     };
-  }, []);
+  }, [waCtx]);
+
+  const handleToggleShowOnline = async (instanceId: string, nextValue: boolean) => {
+    setInstances((prev) =>
+      prev.map((i) => (i.id === instanceId ? { ...i, showOnline: nextValue } : i))
+    );
+    try {
+      const res = await fetch(`/api/whatsapp/instances/${encodeURIComponent(instanceId)}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ showOnline: nextValue }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        setInstances((prev) =>
+          prev.map((i) => (i.id === instanceId ? { ...i, showOnline: !nextValue } : i))
+        );
+        triggerToast(data.error || "Failed to update online visibility setting");
+      }
+    } catch {
+      setInstances((prev) =>
+        prev.map((i) => (i.id === instanceId ? { ...i, showOnline: !nextValue } : i))
+      );
+      triggerToast("Failed to update online visibility setting");
+    }
+  };
 
   // Draggable splitter physics
   const startDragging = useCallback((e: React.MouseEvent) => {
@@ -422,7 +424,111 @@ export default function WhatsAppManagerPage() {
 
               {/* Custom Sharp Dropdown Container */}
               {isSettingsOpen && (
-                <div className="absolute left-0 mt-1.5 w-60 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-lg p-1 z-50 animate-pop-in">
+                <div className="absolute left-0 mt-1.5 w-72 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-lg p-1 z-50 animate-pop-in">
+                  {primaryInstance && (
+                    <div className="p-2 border-b border-[var(--border-subtle)] mb-1 space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Presence &amp; Privacy
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--text-main)] leading-snug">
+                          Show me as online while I use the website
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(primaryInstance.showOnline)}
+                          onClick={() =>
+                            handleToggleShowOnline(
+                              primaryInstance.id,
+                              !Boolean(primaryInstance.showOnline)
+                            )
+                          }
+                          className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                            primaryInstance.showOnline ? "bg-[#F2C14E]" : "bg-[var(--border-subtle)]"
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
+                              primaryInstance.showOnline ? "translate-x-5" : "translate-x-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-[var(--text-muted)] leading-snug">
+                        While this is on, WhatsApp may stop sending notifications to your phone.
+                      </p>
+                    </div>
+                  )}
+
+                  {waCtx && (
+                    <div className="p-2 border-b border-[var(--border-subtle)] mb-1 space-y-2.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                        Notifications
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--text-main)]">
+                            Desktop notifications
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={
+                              waCtx.notificationSettings.desktop &&
+                              waCtx.desktopPermission === "granted"
+                            }
+                            onClick={() => void waCtx.toggleDesktopNotifications()}
+                            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                              waCtx.notificationSettings.desktop &&
+                              waCtx.desktopPermission === "granted"
+                                ? "bg-[#6B5B7B]"
+                                : "bg-[var(--border-subtle)]"
+                            }`}
+                          >
+                            <span
+                              className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
+                                waCtx.notificationSettings.desktop &&
+                                waCtx.desktopPermission === "granted"
+                                  ? "translate-x-5"
+                                  : "translate-x-0.5"
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        {waCtx.desktopPermission === "denied" && (
+                          <p className="text-[10px] text-[var(--text-muted)] leading-snug">
+                            Blocked by browser. Enable Notifications in your browser&apos;s site settings to turn this on.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--text-main)]">
+                          In-site notifications
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={waCtx.notificationSettings.inSite}
+                          onClick={waCtx.toggleInSiteNotifications}
+                          className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                            waCtx.notificationSettings.inSite
+                              ? "bg-[#6B5B7B]"
+                              : "bg-[var(--border-subtle)]"
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
+                              waCtx.notificationSettings.inSite ? "translate-x-5" : "translate-x-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1">
                     Data &amp; Sync Management
                   </div>

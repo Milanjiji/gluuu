@@ -89,6 +89,7 @@ export function createServer() {
 
     // SSE Stream endpoint: GET /events
     if (pathname === "/events" && req.method === "GET") {
+      const clientId = url.searchParams.get("clientId") || `sse_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
@@ -97,7 +98,13 @@ export function createServer() {
         "X-Accel-Buffering": "no",
       });
       res.write(": connected\n\n");
-      sseManager.addClient(res);
+      sseManager.addClient(res, () => {
+        for (const acc of manager.listAccounts()) {
+          try {
+            manager.getInstance(acc.id).removeClient(clientId);
+          } catch {}
+        }
+      });
 
       const accountId = url.searchParams.get("accountId");
       if (accountId) {
@@ -244,14 +251,58 @@ export function createServer() {
           return;
         }
 
+        // GET /instances/:id/avatar?jid=<jid>&size=preview|image
+        if (subpath === "/avatar" && req.method === "GET") {
+          const jid = url.searchParams.get("jid");
+          const sizeParam = url.searchParams.get("size");
+          const size = sizeParam === "image" ? "image" : "preview";
+          if (!jid) {
+            sendJson(res, 400, { success: false, error: "Missing jid parameter" });
+            return;
+          }
+          const instance = manager.getInstance(id);
+          const avatar = await instance.getAvatarBuffer(jid, size);
+          if (!avatar) {
+            sendJson(res, 404, { success: false, error: "Avatar not available" });
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": avatar.contentType,
+            "Content-Length": avatar.buffer.length,
+            "Cache-Control": "private, max-age=3600",
+          });
+          res.end(avatar.buffer);
+          return;
+        }
+
+        // PATCH /instances/:id/settings
+        if (subpath === "/settings" && req.method === "PATCH") {
+          const body = await parseJsonBody<{ showOnline?: boolean }>(req);
+          const instance = manager.getInstance(id);
+          const updated = await instance.setShowOnline(Boolean(body.showOnline));
+          sendJson(res, 200, { success: true, instance: updated });
+          return;
+        }
+
+        // POST /instances/:id/presence-state
+        if (subpath === "/presence-state" && req.method === "POST") {
+          const body = await parseJsonBody<{ clientId?: string; visible?: boolean }>(req);
+          const instance = manager.getInstance(id);
+          await instance.updateTabVisibility(body.clientId || "default", Boolean(body.visible));
+          sendJson(res, 200, { success: true });
+          return;
+        }
+
         // POST /instances/:id/chats/:jid (mark as read)
         // DELETE /instances/:id/chats/:jid (remove from active)
         const chatSubMatch = subpath.match(/^\/chats\/([^/]+)$/);
         if (chatSubMatch) {
           const chatJid = decodeURIComponent(chatSubMatch[1]);
           if (req.method === "POST") {
+            const body = await parseJsonBody<{ clientId?: string }>(req).catch(() => ({ clientId: undefined }));
+            const clientId = body.clientId || (req.headers["x-client-id"] as string | undefined);
             const instance = manager.getInstance(id);
-            await instance.markChatAsRead(chatJid);
+            await instance.markChatAsRead(chatJid, clientId);
             instance.subscribePresence(chatJid).catch(() => {});
             sendJson(res, 200, { success: true, message: "Marked as read" });
             return;
@@ -287,13 +338,17 @@ export function createServer() {
 
         // POST /instances/:id/chats/close
         if (subpath === "/chats/close" && req.method === "POST") {
-          const body = await parseJsonBody<{ jid?: string }>(req).catch(() => ({ jid: undefined }));
+          const body = await parseJsonBody<{ jid?: string; clientId?: string }>(req).catch(() => ({
+            jid: undefined,
+            clientId: undefined,
+          }));
           const instance = manager.getInstance(id);
-          const closedJid = body.jid || instance.activeChatJid;
-          if (closedJid) {
+          const clientId = body.clientId || "default";
+          const closedJid = body.jid || instance.getClientActiveChat(clientId);
+          instance.setClientActiveChat(clientId, null);
+          if (closedJid && !instance.hasActiveChat(closedJid)) {
             instance.cancelChatHistorySync(closedJid);
           }
-          instance.activeChatJid = null;
           sendJson(res, 200, { success: true });
           return;
         }
