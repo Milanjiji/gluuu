@@ -17,7 +17,11 @@ export const metadata: Metadata = {
   description: "Comprehensive component library & showcase adhering to 2px radius and the signature Dusty Purple, Charcoal, and Gold palette.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
       lang="en"

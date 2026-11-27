@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import {
   Search,
   Moon,
@@ -12,7 +13,6 @@ import {
   Edit3,
   ExternalLink,
   ChevronDown,
-  ChevronRight,
   AlertTriangle,
   Info,
   CheckCircle2,
@@ -20,28 +20,18 @@ import {
   Eye,
   EyeOff,
   Filter,
-  ArrowUpDown,
   Plus,
   Minus,
   Sparkles,
   Layers,
   Sliders,
-  Maximize2,
   X,
-  UploadCloud,
-  Calendar,
-  HelpCircle,
   TrendingUp,
   TrendingDown,
-  User,
   Shield,
   Activity,
   Terminal,
   Zap,
-  Globe,
-  Database,
-  Code,
-  Server,
 } from "lucide-react";
 
 export default function DesignSystemShowcasePage() {
@@ -82,10 +72,8 @@ export default function DesignSystemShowcasePage() {
   // Toggle & Selection states
   const [toggleGold, setToggleGold] = useState(true);
   const [togglePurple, setTogglePurple] = useState(true);
-  const [toggleCharcoal, setToggleCharcoal] = useState(false);
   const [check1, setCheck1] = useState(true);
   const [check2, setCheck2] = useState(false);
-  const [check3, setCheck3] = useState(true);
   const [selectedPlan, setSelectedPlan] = useState<"standard" | "pro" | "enterprise">("pro");
   const [sliderVal, setSliderVal] = useState(65);
   const [segmentedView, setSegmentedView] = useState<"grid" | "list" | "table">("grid");
@@ -93,7 +81,6 @@ export default function DesignSystemShowcasePage() {
   // Modal & Toast states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [copiedHex, setCopiedHex] = useState<string | null>(null);
 
   // Accordion state
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
@@ -142,9 +129,7 @@ export default function DesignSystemShowcasePage() {
 
   const copyToClipboard = (hex: string) => {
     navigator.clipboard?.writeText(hex);
-    setCopiedHex(hex);
     triggerToast(`Copied ${hex} to clipboard!`);
-    setTimeout(() => setCopiedHex(null), 1800);
   };
 
   const triggerToast = (msg: string) => {
@@ -226,7 +211,7 @@ export default function DesignSystemShowcasePage() {
             ].map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
+                onClick={() => setActiveTab(tab.id as "all" | "inputs" | "buttons" | "toggles" | "data" | "feedback" | "motion")}
                 className={`px-3 py-1.5 text-xs font-medium rounded-[2px] transition-all duration-150 ${
                   activeTab === tab.id
                     ? "bg-[#6B5B7B] text-white shadow-xs"
@@ -238,8 +223,16 @@ export default function DesignSystemShowcasePage() {
             ))}
           </nav>
 
-          {/* Action Tools: Search, Theme Toggle, Profile */}
+          {/* Action Tools: WhatsApp Manager link, Search, Theme Toggle, Profile */}
           <div className="flex items-center gap-2">
+            <Link
+              href="/whatsapp"
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] hover:bg-[#8E7D9F] text-white shadow-xs inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span>WhatsApp Manager</span>
+              <ExternalLink className="w-3 h-3 text-[#F2C14E]" />
+            </Link>
+
             {/* Theme Toggle Button */}
             <button
               onClick={() => setIsDark(!isDark)}

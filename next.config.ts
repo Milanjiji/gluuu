@@ -2,9 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  experimental: {
-    agentFeedback: true,
-  },
+  serverExternalPackages: ["@whiskeysockets/baileys", "pino", "jimp", "better-sqlite3"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
@@ -14,6 +12,15 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async redirects() {
+    return [
+      {
+        source: "/whatsapp-manager",
+        destination: "/whatsapp",
+        permanent: false,
+      },
+    ];
   },
 };
 
