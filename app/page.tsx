@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { useToast } from "@/components/ui/toast-provider";
 import {
   Search,
   Moon,
@@ -80,7 +81,7 @@ export default function DesignSystemShowcasePage() {
 
   // Modal & Toast states
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toast = useToast();
 
   // Accordion state
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
@@ -133,10 +134,7 @@ export default function DesignSystemShowcasePage() {
   };
 
   const triggerToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 3200);
+    toast.show({ title: msg, variant: "success" });
   };
 
   const handleAddTag = (e: React.KeyboardEvent) => {
@@ -1768,24 +1766,6 @@ export default function DesignSystemShowcasePage() {
                 Proceed & Apply
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          FLOATING TOAST NOTIFICATION (Principle #16 & #18)
-         ========================================================= */}
-      {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 animate-pop-in">
-          <div className="flex items-center gap-3 px-4 py-3 rounded-[2px] bg-[#28282E] text-white shadow-xl border border-white/10 ring-1 ring-black/20 text-xs">
-            <CheckCircle2 className="w-4 h-4 text-[#F2C14E] shrink-0" />
-            <span className="font-medium">{toastMessage}</span>
-            <button
-              onClick={() => setToastMessage(null)}
-              className="ml-2 text-white/60 hover:text-white"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
       )}

@@ -4,11 +4,11 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import Header from "@/components/header";
 import PhoneWindow, { WhatsAppInstance } from "@/components/whatsapp/phone-window";
 import { useWhatsAppContext } from "@/components/whatsapp/whatsapp-provider";
+import { useToast } from "@/components/ui/toast-provider";
 import {
   MessageSquare,
   Plus,
   RefreshCw,
-  CheckCircle2,
   X,
   Columns2,
   Maximize2,
@@ -25,7 +25,7 @@ export default function WhatsAppManagerPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newInstanceName, setNewInstanceName] = useState("");
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toast = useToast();
 
   // Settings dropdown & purge states
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -81,10 +81,17 @@ export default function WhatsAppManagerPage() {
     } catch {}
   }, []);
 
-  const triggerToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
-  };
+  const triggerToast = useCallback(
+    (msg: string) => {
+      const lower = msg.toLowerCase();
+      const variant =
+        lower.includes("fail") || lower.includes("error") || lower.includes("large")
+          ? "error"
+          : "success";
+      toast.show({ title: msg, variant });
+    },
+    [toast]
+  );
 
   // Close settings dropdown on click outside
   useEffect(() => {
@@ -954,21 +961,6 @@ export default function WhatsAppManagerPage() {
         </div>
       )}
 
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 animate-pop-in">
-          <div className="flex items-center gap-3 px-4 py-3 rounded-[2px] bg-[#28282E] text-white shadow-xl border border-white/10 ring-1 ring-black/20 text-xs font-medium">
-            <CheckCircle2 className="w-4 h-4 text-[#F2C14E] shrink-0" />
-            <span>{toastMessage}</span>
-            <button
-              onClick={() => setToastMessage(null)}
-              className="ml-2 text-white/60 hover:text-white cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

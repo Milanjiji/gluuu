@@ -9,22 +9,12 @@ import React, {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
-import { MessageSquare, X } from "lucide-react";
 import { getCachedAvatarUrl, invalidateAvatarCache } from "@/lib/whatsapp/avatar-cache";
+import { useToast } from "@/components/ui/toast-provider";
 
 export interface NotificationSettings {
   desktop: boolean;
   inSite: boolean;
-}
-
-interface InSiteToast {
-  id: string;
-  accountId: string;
-  chatJid: string;
-  title: string;
-  body: string;
-  count: number;
-  createdAt: number;
 }
 
 interface SSEPayload {
@@ -137,9 +127,9 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     return Notification.permission;
   });
 
-  const [inSiteToasts, setInSiteToasts] = useState<InSiteToast[]>([]);
-  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const toast = useToast();
   const recentBurstsRef = useRef<number[]>([]);
+  const burstCountRef = useRef<number>(0);
 
   // Listeners subscribed by PhoneWindow / WhatsApp page (reusing the single shared SSE)
   const sseListenersRef = useRef<Map<string, Set<SSEListener>>>(new Map());
@@ -239,15 +229,6 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const dismissToast = useCallback((toastId: string) => {
-    const t = toastTimersRef.current.get(toastId);
-    if (t) {
-      clearTimeout(t);
-      toastTimersRef.current.delete(toastId);
-    }
-    setInSiteToasts((prev) => prev.filter((item) => item.id !== toastId));
-  }, []);
-
   const openChatFromNotification = useCallback(
     (accountId: string, chatJid: string) => {
       try {
@@ -269,47 +250,32 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
 
       // Collapse if more than 3 messages arrive within 2 seconds
       if (recentBurstsRef.current.length > 3) {
-        const collapsedId = "collapsed_burst";
-        const existingTimer = toastTimersRef.current.get(collapsedId);
-        if (existingTimer) clearTimeout(existingTimer);
-
-        setInSiteToasts((prev) => {
-          const existing = prev.find((t) => t.id === collapsedId);
-          const newCount = existing ? existing.count + 1 : recentBurstsRef.current.length;
-          const collapsedToast: InSiteToast = {
-            id: collapsedId,
-            accountId,
-            chatJid,
-            title: "WhatsApp",
-            body: `${newCount} new messages`,
-            count: newCount,
-            createdAt: now,
-          };
-          const others = prev.filter((t) => t.id !== collapsedId).slice(0, 2);
-          return [collapsedToast, ...others];
+        burstCountRef.current =
+          recentBurstsRef.current.length === 4
+            ? 4
+            : Math.max(burstCountRef.current + 1, recentBurstsRef.current.length);
+        toast.show({
+          id: "collapsed_burst",
+          title: "WhatsApp",
+          body: `${burstCountRef.current} new messages`,
+          variant: "message",
+          duration: 5000,
+          onClick: () => openChatFromNotification(accountId, chatJid),
         });
-
-        const t = setTimeout(() => dismissToast(collapsedId), 5000);
-        toastTimersRef.current.set(collapsedId, t);
         return;
       }
 
-      const id = `toast_${now}_${Math.random().toString(36).slice(2, 6)}`;
-      const newToast: InSiteToast = {
-        id,
-        accountId,
-        chatJid,
+      burstCountRef.current = 0;
+      toast.show({
+        id: chatJid,
         title,
         body,
-        count: 1,
-        createdAt: now,
-      };
-
-      setInSiteToasts((prev) => [newToast, ...prev].slice(0, 3));
-      const t = setTimeout(() => dismissToast(id), 5000);
-      toastTimersRef.current.set(id, t);
+        variant: "message",
+        duration: 5000,
+        onClick: () => openChatFromNotification(accountId, chatJid),
+      });
     },
-    [dismissToast]
+    [toast, openChatFromNotification]
   );
 
   // Coordinate across open tabs so only ONE tab shows the notification (preferring visible tab)
@@ -685,39 +651,6 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
-
-      {/* In-Site Notifications (reusing existing toast template, stacked max 3) */}
-      {inSiteToasts.length > 0 && (
-        <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none">
-          {inSiteToasts.map((toast) => (
-            <div
-              key={toast.id}
-              onClick={() => {
-                dismissToast(toast.id);
-                openChatFromNotification(toast.accountId, toast.chatJid);
-              }}
-              className="pointer-events-auto cursor-pointer animate-pop-in flex items-center gap-3 px-4 py-3 rounded-[2px] bg-[#28282E] hover:bg-[#3D3D47] text-white shadow-xl border border-white/10 ring-1 ring-black/20 text-xs transition-colors"
-            >
-              <MessageSquare className="w-4 h-4 text-[#F2C14E] shrink-0" />
-              <div className="flex-1 min-w-0">
-                <div className="font-semibold truncate text-white">{toast.title}</div>
-                <div className="text-[11px] text-white/80 truncate">{toast.body}</div>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  dismissToast(toast.id);
-                }}
-                className="ml-1 text-white/60 hover:text-white cursor-pointer shrink-0"
-                aria-label="Dismiss notification"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
     </WhatsAppContext.Provider>
   );
 }
