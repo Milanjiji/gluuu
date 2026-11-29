@@ -1,0 +1,13 @@
+{
+  "/api/whatsapp/events/route": "app/api/whatsapp/events/route.js",
+  "/api/whatsapp/instances/[id]/avatar/route": "app/api/whatsapp/instances/[id]/avatar/route.js",
+  "/api/whatsapp/instances/[id]/chats/[jid]/route": "app/api/whatsapp/instances/[id]/chats/[jid]/route.js",
+  "/api/whatsapp/instances/[id]/chats/[jid]/sync/route": "app/api/whatsapp/instances/[id]/chats/[jid]/sync/route.js",
+  "/api/whatsapp/instances/[id]/chats/route": "app/api/whatsapp/instances/[id]/chats/route.js",
+  "/api/whatsapp/instances/[id]/connect/route": "app/api/whatsapp/instances/[id]/connect/route.js",
+  "/api/whatsapp/instances/[id]/contacts/route": "app/api/whatsapp/instances/[id]/contacts/route.js",
+  "/api/whatsapp/instances/[id]/messages/route": "app/api/whatsapp/instances/[id]/messages/route.js",
+  "/api/whatsapp/instances/[id]/presence-state/route": "app/api/whatsapp/instances/[id]/presence-state/route.js",
+  "/api/whatsapp/instances/route": "app/api/whatsapp/instances/route.js",
+  "/whatsapp/page": "app/whatsapp/page.js"
+}

@@ -75,14 +75,24 @@ export default function WhatsAppAvatar({
     (async () => {
       const cached = await getCachedAvatarUrl(accountId, jid, size);
       if (!active) return;
+
+      let hasFallbackUrl = Boolean(cached.url);
       if (cached.url) {
         setAvatarUrl(cached.url);
+      } else if (size === "image") {
+        const previewCached = await getCachedAvatarUrl(accountId, jid, "preview");
+        if (!active) return;
+        if (previewCached.url) {
+          setAvatarUrl(previewCached.url);
+          hasFallbackUrl = true;
+        }
       }
+
       if (cached.needsFetch) {
         const fetched = await fetchAvatarWithQueue(accountId, jid, size);
         if (active && fetched) {
           setAvatarUrl(fetched);
-        } else if (active && !cached.url) {
+        } else if (active && !hasFallbackUrl) {
           setAvatarUrl(null);
         }
       }

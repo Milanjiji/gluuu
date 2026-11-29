@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: gluuu-wa-service
+    runtime: node
+    plan: starter
+    rootDir: .
+    buildCommand: npm install && npm run build:wa
+    startCommand: npm run start -w apps/wa-service
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: PORT
+        value: 4001
+      - key: WA_HOST
+        value: 0.0.0.0
+      - key: WA_SECRET
+        sync: false
+      - key: WA_ALLOWED_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CREDS_ENCRYPTION_KEY
+        sync: false

@@ -1,33 +1,51 @@
-const WA_PORT = process.env.WA_PORT || "4001";
-const WA_SECRET = process.env.WA_SECRET || "gluuu_secret_wa_service_2026";
-const SERVICE_BASE_URL = `http://127.0.0.1:${WA_PORT}`;
+export function getWaServiceUrl(): string {
+  const raw = process.env.WA_SERVICE_URL?.trim();
+  if (raw) return raw.replace(/\/+$/, "");
+  if (process.env.NODE_ENV !== "production") {
+    const port = process.env.WA_PORT || "4001";
+    return `http://127.0.0.1:${port}`;
+  }
+  throw new Error("WA_SERVICE_URL environment variable is required in production");
+}
+
+export function getWaSecret(): string {
+  const secret = process.env.WA_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV !== "production") {
+    return "gluuu_secret_wa_service_2026";
+  }
+  throw new Error("WA_SECRET environment variable is required in production");
+}
 
 export async function proxyToService(
   subpath: string,
   req?: Request,
   overrideOptions?: RequestInit
 ): Promise<Response> {
-  const url = `${SERVICE_BASE_URL}${subpath}`;
-  const headers = new Headers(overrideOptions?.headers || (req ? req.headers : undefined));
-  headers.set("x-wa-secret", WA_SECRET);
+  let baseUrl = "";
+  try {
+    baseUrl = getWaServiceUrl();
+    const waSecret = getWaSecret();
+    const url = `${baseUrl}${subpath}`;
+    const headers = new Headers(overrideOptions?.headers || (req ? req.headers : undefined));
+    headers.set("x-wa-secret", waSecret);
 
-  const contentType = req?.headers.get("content-type") || "";
-  let body: BodyInit | null | undefined = overrideOptions?.body;
-  const isMultipart = contentType.includes("multipart/form-data");
+    const contentType = req?.headers.get("content-type") || "";
+    let body: BodyInit | null | undefined = overrideOptions?.body;
+    const isMultipart = contentType.includes("multipart/form-data");
 
-  if (body === undefined && req && (req.method === "POST" || req.method === "PUT" || req.method === "PATCH")) {
-    if (isMultipart) {
-      body = req.body;
-    } else {
-      try {
-        body = await req.text();
-      } catch {
-        body = null;
+    if (body === undefined && req && (req.method === "POST" || req.method === "PUT" || req.method === "PATCH")) {
+      if (isMultipart) {
+        body = req.body;
+      } else {
+        try {
+          body = await req.text();
+        } catch {
+          body = null;
+        }
       }
     }
-  }
 
-  try {
     const res = await fetch(url, {
       method: overrideOptions?.method || req?.method || "GET",
       headers,
@@ -73,7 +91,7 @@ export async function proxyToService(
     return Response.json(
       {
         success: false,
-        error: `WhatsApp service unreachable on port ${WA_PORT}. Run 'npm run dev:all' or 'npm run wa'. (${message})`,
+        error: `WhatsApp service unreachable${baseUrl ? ` at ${baseUrl}` : ""}. Run 'npm run dev:all' or 'npm run dev:wa'. (${message})`,
       },
       { status: 503 }
     );

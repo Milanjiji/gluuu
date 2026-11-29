@@ -177,11 +177,14 @@ function processQueue(accountId: string): void {
 
   (async () => {
     const key = `${item.accountId}:${item.jid}`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
     try {
       const resp = await fetch(
         `/api/whatsapp/instances/${encodeURIComponent(item.accountId)}/avatar?jid=${encodeURIComponent(
           item.jid
-        )}&size=${item.size}`
+        )}&size=${item.size}`,
+        { signal: controller.signal }
       );
 
       if (resp.ok) {
@@ -218,8 +221,18 @@ function processQueue(accountId: string): void {
       });
       item.resolve(null);
     } catch {
+      // Timeout or network error -> remember "no photo" for 24h
+      await writeRecord({
+        key,
+        accountId: item.accountId,
+        jid: item.jid,
+        status: "missing",
+        size: item.size,
+        fetchedAt: Date.now(),
+      });
       item.resolve(null);
     } finally {
+      clearTimeout(timeoutId);
       q.inFlight--;
       processQueue(accountId);
     }

@@ -2,9 +2,13 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  serverExternalPackages: ["@whiskeysockets/baileys", "pino", "jimp", "better-sqlite3"],
   cacheComponents: true,
   partialPrefetching: true,
+  logging: {
+    incomingRequests: {
+      ignore: [/^\/api\/whatsapp\//],
+    },
+  },
   turbopack: {
     rules: {
       "*.css": {

@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -405,7 +406,19 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clientId]);
 
-  // Single shared SSE connection at app root
+  const claimNotificationLeaderRef = useRef(claimNotificationLeader);
+  const openChatFromNotificationRef = useRef(openChatFromNotification);
+  const pushInSiteNotificationRef = useRef(pushInSiteNotification);
+  const updateDocumentTitleRef = useRef(updateDocumentTitle);
+
+  useEffect(() => {
+    claimNotificationLeaderRef.current = claimNotificationLeader;
+    openChatFromNotificationRef.current = openChatFromNotification;
+    pushInSiteNotificationRef.current = pushInSiteNotification;
+    updateDocumentTitleRef.current = updateDocumentTitle;
+  }, [claimNotificationLeader, openChatFromNotification, pushInSiteNotification, updateDocumentTitle]);
+
+  // Single shared SSE connection at app root (depends only on clientId so tab keeps 1 EventSource)
   useEffect(() => {
     if (!clientId) return;
     if (typeof BroadcastChannel !== "undefined") {
@@ -448,6 +461,11 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
       es.onopen = () => {
         setSseConnected(true);
         delay = 1000;
+        dispatchToListeners("sse:open", {
+          type: "sse:open",
+          accountId: "",
+          data: {},
+        });
       };
       es.onerror = () => {
         setSseConnected(false);
@@ -488,23 +506,6 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
                   connectedAccountsRef.current.delete(acc.id);
                 }
               }
-            }
-
-            if (evtType === "chats:update" && payload.accountId) {
-              fetch(`/api/whatsapp/instances/${encodeURIComponent(payload.accountId)}/chats`)
-                .then((r) => r.json())
-                .then((d) => {
-                  if (d.success && Array.isArray(d.chats)) {
-                    let sum = 0;
-                    for (const c of d.chats as Array<{ jid: string; name: string; unreadCount?: number }>) {
-                      if (c.name) chatNameCacheRef.current.set(`${payload.accountId}:${c.jid}`, c.name);
-                      sum += c.unreadCount || 0;
-                    }
-                    unreadByAccountRef.current.set(payload.accountId, sum);
-                    updateDocumentTitle();
-                  }
-                })
-                .catch(() => {});
             }
 
             if (evtType === "message:new" && payload.data?.message) {
@@ -563,29 +564,14 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
                 payload.accountId,
                 (unreadByAccountRef.current.get(payload.accountId) || 0) + 1
               );
-              updateDocumentTitle();
+              updateDocumentTitleRef.current();
 
               // Coordinate across tabs so only one tab notifies
               void (async () => {
-                const won = await claimNotificationLeader(msg.id);
+                const won = await claimNotificationLeaderRef.current(msg.id);
                 if (!won) return;
 
-                let chatName = chatNameCacheRef.current.get(`${payload.accountId}:${chatJid}`);
-                if (!chatName) {
-                  try {
-                    const cRes = await fetch(
-                      `/api/whatsapp/instances/${encodeURIComponent(payload.accountId)}/chats`
-                    );
-                    const cData = await cRes.json();
-                    if (cData.success && Array.isArray(cData.chats)) {
-                      for (const c of cData.chats as Array<{ jid: string; name: string }>) {
-                        if (c.name) chatNameCacheRef.current.set(`${payload.accountId}:${c.jid}`, c.name);
-                      }
-                      chatName = chatNameCacheRef.current.get(`${payload.accountId}:${chatJid}`);
-                    }
-                  } catch {}
-                }
-
+                const chatName = chatNameCacheRef.current.get(`${payload.accountId}:${chatJid}`);
                 const title = formatSafeSenderTitle(msg.sender, chatName, chatJid);
                 const body = formatMessageBodyForNotif(msg);
 
@@ -608,11 +594,11 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
                     });
                     notif.onclick = () => {
                       notif.close();
-                      openChatFromNotification(payload.accountId, chatJid);
+                      openChatFromNotificationRef.current(payload.accountId, chatJid);
                     };
                   }
                 } else if (notificationSettingsRef.current.inSite) {
-                  pushInSiteNotification(payload.accountId, chatJid, title, body);
+                  pushInSiteNotificationRef.current(payload.accountId, chatJid, title, body);
                 }
               })();
             }
@@ -628,28 +614,35 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
       if (es) es.close();
       notifCoordChannelRef.current?.close();
     };
-  }, [
-    clientId,
-    claimNotificationLeader,
-    openChatFromNotification,
-    pushInSiteNotification,
-    updateDocumentTitle,
-  ]);
+  }, [clientId]);
+
+  const contextValue = useMemo<WhatsAppContextValue>(
+    () => ({
+      clientId,
+      sseConnected,
+      subscribeSSE,
+      notificationSettings,
+      desktopPermission,
+      toggleDesktopNotifications,
+      toggleInSiteNotifications,
+      setActiveChatView,
+      syncUnreadCounts,
+    }),
+    [
+      clientId,
+      sseConnected,
+      subscribeSSE,
+      notificationSettings,
+      desktopPermission,
+      toggleDesktopNotifications,
+      toggleInSiteNotifications,
+      setActiveChatView,
+      syncUnreadCounts,
+    ]
+  );
 
   return (
-    <WhatsAppContext.Provider
-      value={{
-        clientId,
-        sseConnected,
-        subscribeSSE,
-        notificationSettings,
-        desktopPermission,
-        toggleDesktopNotifications,
-        toggleInSiteNotifications,
-        setActiveChatView,
-        syncUnreadCounts,
-      }}
-    >
+    <WhatsAppContext.Provider value={contextValue}>
       {children}
     </WhatsAppContext.Provider>
   );

@@ -1,0 +1,3 @@
+{
+  "/api/whatsapp/instances/[id]/messages/forward/route": "app/api/whatsapp/instances/[id]/messages/forward/route.js"
+}

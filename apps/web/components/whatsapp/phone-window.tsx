@@ -272,12 +272,18 @@ export function mergeMessages(
     }
   }
 
-  // 3. Sort by timestamp then id
+  // 3. Sort ascending by numeric timestamp, then seq (never fall back to id)
   return Array.from(map.values()).sort((a, b) => {
-    if (a.timestamp !== b.timestamp) {
-      return a.timestamp - b.timestamp;
+    const tsA = a.timestamp != null ? Number(a.timestamp) : null;
+    const tsB = b.timestamp != null ? Number(b.timestamp) : null;
+    if (tsA === null && tsB !== null) return -1;
+    if (tsA !== null && tsB === null) return 1;
+    if (tsA !== null && tsB !== null && tsA !== tsB) {
+      return tsA - tsB;
     }
-    return a.id.localeCompare(b.id);
+    const seqA = (a as unknown as { seq?: number }).seq ?? 0;
+    const seqB = (b as unknown as { seq?: number }).seq ?? 0;
+    return seqA - seqB;
   });
 }
 
@@ -436,8 +442,10 @@ export default function PhoneWindow({
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState<boolean>(false);
   const [unseenCount, setUnseenCount] = useState<number>(0);
 
-  // History sync & Setup states (Requirements 5 & 6)
-  const [setupTimedOut, setSetupTimedOut] = useState<boolean>(false);
+  // History sync & Setup states
+  const [setupStartedAt, setSetupStartedAt] = useState<number | null>(null);
+  const [setupElapsedSec, setSetupElapsedSec] = useState<number>(0);
+  const [isRetryingSetup, setIsRetryingSetup] = useState<boolean>(false);
   const [isSyncingChats, setIsSyncingChats] = useState<boolean>(false);
   const [visibleChatCount, setVisibleChatCount] = useState<number>(50);
 
@@ -446,18 +454,78 @@ export default function PhoneWindow({
   const chatBatchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastContactsFetchTimeRef = useRef<number>(0);
   const contactsBatchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const prevChatsCountRef = useRef<number | undefined>(instance.chatsCount);
+  const hasSeenChatsRef = useRef<boolean>(Boolean(chats.length > 0 || (instance.chatsCount ?? 0) > 0));
 
-  // Requirement 5: Setup screen trigger on connect (at least 10 chats or 5s)
   useEffect(() => {
-    if (instance.uiStatus === "connected") {
-      const timer = setTimeout(() => {
-        setSetupTimedOut(true);
-      }, 5000);
-      return () => clearTimeout(timer);
+    if (chats.length > 0) {
+      hasSeenChatsRef.current = true;
+      setSetupStartedAt(null);
+      setSetupElapsedSec(0);
     }
-  }, [instance.uiStatus]);
+  }, [chats.length]);
 
-  const isSettingUp = instance.uiStatus === "connected" && chats.length < 10 && !setupTimedOut;
+  useEffect(() => {
+    if (instance.uiStatus !== "connected") {
+      if ((instance.chatsCount ?? 0) > 0) {
+        hasSeenChatsRef.current = true;
+      }
+      setSetupStartedAt(null);
+      setSetupElapsedSec(0);
+      return;
+    }
+
+    if (chats.length === 0 && (instance.chatsCount ?? 0) === 0 && !hasSeenChatsRef.current) {
+      setSetupStartedAt((prev) => prev ?? Date.now());
+    }
+  }, [instance.uiStatus, instance.chatsCount, chats.length]);
+
+  useEffect(() => {
+    if (!setupStartedAt) return;
+    const updateElapsed = () => {
+      setSetupElapsedSec(Math.max(0, Math.floor((Date.now() - setupStartedAt) / 1000)));
+    };
+    updateElapsed();
+    const interval = setInterval(updateElapsed, 1000);
+    return () => clearInterval(interval);
+  }, [setupStartedAt]);
+
+  useEffect(() => {
+    if (instance.chatsCount !== prevChatsCountRef.current) {
+      prevChatsCountRef.current = instance.chatsCount;
+      if (instance.uiStatus === "connected") {
+        void fetchChatsRef.current(true);
+      }
+    }
+  }, [instance.chatsCount, instance.uiStatus]);
+
+  const handleRetrySetupConnect = useCallback(async () => {
+    if (isRetryingSetup) return;
+    setIsRetryingSetup(true);
+    try {
+      await fetch(`/api/whatsapp/instances/${instance.id}/connect`, {
+        method: "POST",
+      });
+      setSetupStartedAt(Date.now());
+      setSetupElapsedSec(0);
+    } catch {
+      // Ignore; user can retry again
+    } finally {
+      setIsRetryingSetup(false);
+    }
+  }, [instance.id, isRetryingSetup]);
+
+  const setupTimedOut = setupStartedAt !== null && setupElapsedSec >= 600;
+  const isSettingUp =
+    instance.uiStatus === "connected" &&
+    chats.length === 0 &&
+    setupStartedAt !== null;
+
+  const formatSetupElapsed = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
 
   const isLinkedAccount = Boolean(
     instance.phoneNumber ||
@@ -475,6 +543,8 @@ export default function PhoneWindow({
 
   const waCtx = useWhatsAppContext();
   const isTypingRef = useRef<boolean>(false);
+  const markedOpenKeyRef = useRef<string | null>(null);
+  const autoSyncSafetyTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const canMarkAsReadNow = useCallback(() => {
     if (typeof document === "undefined") return false;
@@ -482,9 +552,12 @@ export default function PhoneWindow({
   }, []);
 
   const markChatReadIfEligible = useCallback(
-    (chatJid: string) => {
+    (chatJid: string, forceUnread = false) => {
       if (!canMarkAsReadNow()) return;
       if (activeChatJidRef.current !== chatJid || !isAtBottomRef.current) return;
+      const openKey = `${instance.id}:${chatJid}`;
+      if (!forceUnread && markedOpenKeyRef.current === openKey) return;
+      markedOpenKeyRef.current = openKey;
       fetch(`/api/whatsapp/instances/${instance.id}/chats/${encodeURIComponent(chatJid)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -568,20 +641,30 @@ export default function PhoneWindow({
     };
   }, [instance.id, waCtx?.clientId, markChatReadIfEligible, sendPausedPresence]);
 
-  // Fetch chats whenever instance is connected or already linked
-  const fetchChats = useCallback(async () => {
-    if (instance.uiStatus === "disconnected" && !instance.phoneNumber) return;
+  const instanceStatusRef = useRef({ uiStatus: instance.uiStatus, phoneNumber: instance.phoneNumber });
+  instanceStatusRef.current = { uiStatus: instance.uiStatus, phoneNumber: instance.phoneNumber };
+
+  const chatsInFlightRef = useRef(false);
+  const contactsInFlightRef = useRef(false);
+  const lastChatsFullFetchRef = useRef(0);
+  const lastContactsFullFetchRef = useRef(0);
+
+  // Fetch chats whenever instance is connected or already linked (with in-flight + 5s gap guard)
+  const fetchChats = useCallback(async (force = false) => {
+    const { uiStatus, phoneNumber } = instanceStatusRef.current;
+    if (uiStatus === "disconnected" && !phoneNumber) return;
+    if (chatsInFlightRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastChatsFullFetchRef.current < 5000) return;
+
+    chatsInFlightRef.current = true;
+    lastChatsFullFetchRef.current = now;
     try {
       const res = await fetch(`/api/whatsapp/instances/${instance.id}/chats`);
       const data = await res.json();
       if (data.success && Array.isArray(data.chats)) {
         const sorted = sortChats(data.chats);
         setChats(sorted);
-
-        // Switch to chat list once first set of chats is available (at least 10 chats or 5s)
-        if (sorted.length >= 10) {
-          setSetupTimedOut(true);
-        }
 
         // Update active chat only if still open
         const currentOpen = activeChatJidRef.current;
@@ -600,12 +683,21 @@ export default function PhoneWindow({
       }
     } catch (e) {
       console.error("Failed to load chats:", e);
+    } finally {
+      chatsInFlightRef.current = false;
     }
-  }, [instance.id, instance.uiStatus, instance.phoneNumber]);
+  }, [instance.id]);
 
-  // Fetch contacts whenever instance is connected or already linked
-  const fetchContacts = useCallback(async () => {
-    if (instance.uiStatus === "disconnected" && !instance.phoneNumber) return;
+  // Fetch contacts whenever instance is connected or already linked (with in-flight + 5s gap guard)
+  const fetchContacts = useCallback(async (force = false) => {
+    const { uiStatus, phoneNumber } = instanceStatusRef.current;
+    if (uiStatus === "disconnected" && !phoneNumber) return;
+    if (contactsInFlightRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastContactsFullFetchRef.current < 5000) return;
+
+    contactsInFlightRef.current = true;
+    lastContactsFullFetchRef.current = now;
     try {
       const res = await fetch(`/api/whatsapp/instances/${instance.id}/contacts`);
       const data = await res.json();
@@ -614,13 +706,15 @@ export default function PhoneWindow({
       }
     } catch (e) {
       console.error("Failed to load contacts:", e);
+    } finally {
+      contactsInFlightRef.current = false;
     }
-  }, [instance.id, instance.uiStatus, instance.phoneNumber]);
+  }, [instance.id]);
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.all([fetchChats(), fetchContacts()]);
+      await Promise.all([fetchChats(true), fetchContacts(true)]);
     } finally {
       setIsRefreshing(false);
     }
@@ -863,70 +957,48 @@ export default function PhoneWindow({
     return () => window.removeEventListener("wa:open-chat", onOpenChatEvent);
   });
 
-  // Subscribe to the single shared SSE connection from root WhatsAppProvider
+  const markChatReadRef = useRef(markChatReadIfEligible);
+  const canMarkAsReadRef = useRef(canMarkAsReadNow);
   useEffect(() => {
-    if (instance.uiStatus !== "connected") {
-      return;
-    }
+    markChatReadRef.current = markChatReadIfEligible;
+    canMarkAsReadRef.current = canMarkAsReadNow;
+  });
 
-    // Initial fetch on mount / connect
+  // Fetch once on mount for this accountId, once on SSE open/reconnect, and batch SSE updates
+  useEffect(() => {
     const initialTimer = setTimeout(() => {
-      void fetchChatsRef.current();
-      void fetchContactsRef.current();
+      void fetchChatsRef.current(true);
+      void fetchContactsRef.current(true);
     }, 0);
 
     if (!waCtx) {
       return () => clearTimeout(initialTimer);
     }
 
-    const triggerThrottledChatsUpdate = () => {
-      setIsSyncingChats(true);
-      if (syncSilenceTimerRef.current) {
-        clearTimeout(syncSilenceTimerRef.current);
+    const triggerThrottledChatsUpdate = (isHistorySync = false) => {
+      if (isHistorySync) {
+        setIsSyncingChats(true);
+        if (syncSilenceTimerRef.current) {
+          clearTimeout(syncSilenceTimerRef.current);
+        }
+        syncSilenceTimerRef.current = setTimeout(() => {
+          setIsSyncingChats(false);
+        }, 2500);
       }
-      syncSilenceTimerRef.current = setTimeout(() => {
-        setIsSyncingChats(false);
-        void fetchChatsRef.current();
-        void fetchContactsRef.current();
-      }, 5000);
 
-      const now = Date.now();
-      const elapsed = now - lastChatFetchTimeRef.current;
-      if (elapsed >= 1500) {
-        lastChatFetchTimeRef.current = now;
-        void fetchChatsRef.current();
-      } else if (!chatBatchTimerRef.current) {
-        chatBatchTimerRef.current = setTimeout(() => {
-          chatBatchTimerRef.current = null;
-          lastChatFetchTimeRef.current = Date.now();
-          void fetchChatsRef.current();
-        }, 1500 - elapsed);
-      }
+      if (chatBatchTimerRef.current) return;
+      chatBatchTimerRef.current = setTimeout(() => {
+        chatBatchTimerRef.current = null;
+        void fetchChatsRef.current(false);
+      }, 2000);
     };
 
     const triggerThrottledContactsUpdate = () => {
-      setIsSyncingChats(true);
-      if (syncSilenceTimerRef.current) {
-        clearTimeout(syncSilenceTimerRef.current);
-      }
-      syncSilenceTimerRef.current = setTimeout(() => {
-        setIsSyncingChats(false);
-        void fetchChatsRef.current();
-        void fetchContactsRef.current();
-      }, 5000);
-
-      const now = Date.now();
-      const elapsed = now - lastContactsFetchTimeRef.current;
-      if (elapsed >= 1500) {
-        lastContactsFetchTimeRef.current = now;
-        void fetchContactsRef.current();
-      } else if (!contactsBatchTimerRef.current) {
-        contactsBatchTimerRef.current = setTimeout(() => {
-          contactsBatchTimerRef.current = null;
-          lastContactsFetchTimeRef.current = Date.now();
-          void fetchContactsRef.current();
-        }, 1500 - elapsed);
-      }
+      if (contactsBatchTimerRef.current) return;
+      contactsBatchTimerRef.current = setTimeout(() => {
+        contactsBatchTimerRef.current = null;
+        void fetchContactsRef.current(false);
+      }, 2000);
     };
 
     const unsubs: Array<() => void> = [];
@@ -941,12 +1013,16 @@ export default function PhoneWindow({
     };
 
     const connectSSE = () => {
+      es.addEventListener("sse:open", () => {
+        void fetchChatsRef.current(true);
+        void fetchContactsRef.current(true);
+      });
 
       es.addEventListener("chats:update", (e) => {
         try {
           const payload = JSON.parse(e.data);
           if (payload.accountId === instance.id) {
-            triggerThrottledChatsUpdate();
+            triggerThrottledChatsUpdate(Boolean(payload.data?.isHistorySync));
           }
         } catch {}
       });
@@ -1046,7 +1122,7 @@ export default function PhoneWindow({
                       messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
                     }
                   });
-                  markChatReadIfEligible(chatJid);
+                  markChatReadRef.current(chatJid, true);
                 } else {
                   // User is scrolled up (> 150px): count badge increment and do not mark read
                   setUnseenCount((prev) => prev + 1);
@@ -1058,7 +1134,7 @@ export default function PhoneWindow({
             const shouldResetUnread =
               activeChatJidRef.current === chatJid &&
               isAtBottomRef.current &&
-              canMarkAsReadNow();
+              canMarkAsReadRef.current();
 
             // Update chat list, newest first
             setChats((prev) => {
@@ -1140,6 +1216,10 @@ export default function PhoneWindow({
         try {
           const payload = JSON.parse(e.data);
           if (payload.accountId === instance.id && payload.data?.chatJid === activeChatJidRef.current) {
+            if (autoSyncSafetyTimerRef.current) {
+              clearTimeout(autoSyncSafetyTimerRef.current);
+              autoSyncSafetyTimerRef.current = null;
+            }
             const newMessages = typeof payload.data?.newMessages === "number" ? payload.data.newMessages : 0;
             const isComplete = Boolean(payload.data?.historyComplete);
 
@@ -1188,13 +1268,20 @@ export default function PhoneWindow({
         try {
           const payload = JSON.parse(e.data);
           if (payload.accountId === instance.id && payload.data?.chatJid === activeChatJidRef.current) {
+            if (autoSyncSafetyTimerRef.current) {
+              clearTimeout(autoSyncSafetyTimerRef.current);
+              autoSyncSafetyTimerRef.current = null;
+            }
             const trigger = payload.data?.trigger || syncTriggerRef.current;
             if (trigger === "auto_open" || trigger === "closed") {
-              // Soft timeout for auto-open: do not show yellow warning
+              // Soft timeout for auto-open: do not show yellow warning and persist complete state in UI
               setSyncStatus("idle");
               setHasMoreOlder(false);
               setSessionCompleteJids((prev) => new Set(prev).add(payload.data.chatJid));
               setActiveChat((prev) => (prev ? { ...prev, historyComplete: true } : null));
+              setChats((prev) =>
+                prev.map((c) => (c.jid === payload.data.chatJid ? { ...c, historyComplete: true } : c))
+              );
             } else {
               // User-initiated sync (scrolled up or clicked Retry): show yellow warning
               setSyncStatus("timeout");
@@ -1222,7 +1309,7 @@ export default function PhoneWindow({
       if (contactsBatchTimerRef.current) clearTimeout(contactsBatchTimerRef.current);
       for (const unsub of unsubs) unsub();
     };
-  }, [instance.id, instance.uiStatus, waCtx, canMarkAsReadNow, markChatReadIfEligible]);
+  }, [instance.id, waCtx]);
 
   // Memoized deduplicated messages for the active conversation (render safety net)
   const renderedMessages = useMemo(() => {
@@ -1268,11 +1355,11 @@ export default function PhoneWindow({
       waCtx?.setActiveChatView(instance.id, chatJid, isAtBottom);
 
       if (isAtBottom) {
-        // Mark as read only when user is at the bottom AND tab is visible + focused
-        markChatReadIfEligible(chatJid);
+        // Mark as read only once per open when user is at the bottom AND tab is visible + focused
+        markChatReadRef.current(chatJid);
       }
     }
-  }, [renderedMessages, instance.id, waCtx, markChatReadIfEligible]);
+  }, [renderedMessages, instance.id, waCtx]);
 
   // Lifecycle: prune scroll state older than 30 days and save on unmount
   useEffect(() => {
@@ -1340,10 +1427,13 @@ export default function PhoneWindow({
               !fetchedMessages.some((m) => m.id === savedState.anchorMessageId)
             ) {
               pageCount++;
-              const oldestTs = fetchedMessages[0].timestamp;
+              const oldestMsg = fetchedMessages[0];
+              const oldestTs = oldestMsg.timestamp;
+              const oldestSeq = (oldestMsg as unknown as { seq?: number }).seq ?? 0;
+              if (oldestTs == null) break;
               try {
                 const pRes = await fetch(
-                  `/api/whatsapp/instances/${instance.id}/messages?chat=${encodeURIComponent(chat.jid)}&before=${oldestTs}&limit=50`
+                  `/api/whatsapp/instances/${instance.id}/messages?chat=${encodeURIComponent(chat.jid)}&before=${oldestTs}&beforeSeq=${oldestSeq}&limit=50`
                 );
                 const pData = await pRes.json();
                 if (pData.success && Array.isArray(pData.messages) && pData.messages.length > 0) {
@@ -1367,20 +1457,37 @@ export default function PhoneWindow({
             savedState: savedState || { atBottom: true, anchorMessageId: null, anchorOffset: 0, updatedAt: Date.now() },
           };
 
+          const serverComplete = Boolean(data.historyComplete);
+          if (serverComplete) {
+            setSessionCompleteJids((prev) => new Set(prev).add(chat.jid));
+            setChats((prev) => prev.map((c) => (c.jid === chat.jid ? { ...c, historyComplete: true } : c)));
+          }
+
           setActiveChat((prev) => {
             if (!prev || prev.jid !== chat.jid) return prev;
             return {
               ...prev,
-              messages: fetchedMessages,
+              historyComplete: serverComplete || prev.historyComplete,
+              messages: mergeMessages([], fetchedMessages),
             };
           });
           setIsLoadingMessages(false);
 
           // Trigger sync once when chat is opened if !historyComplete and local messages < 50
-          const isComplete = Boolean(chat.historyComplete || sessionCompleteJids.has(chat.jid));
+          const isComplete = Boolean(serverComplete || chat.historyComplete || sessionCompleteJids.has(chat.jid));
           if (!isComplete && fetchedMessages.length < 50) {
             syncTriggerRef.current = "auto_open";
             setSyncStatus("syncing");
+            if (autoSyncSafetyTimerRef.current) clearTimeout(autoSyncSafetyTimerRef.current);
+            autoSyncSafetyTimerRef.current = setTimeout(() => {
+              autoSyncSafetyTimerRef.current = null;
+              if (activeChatJidRef.current === chat.jid && syncTriggerRef.current === "auto_open") {
+                setSyncStatus("idle");
+                setHasMoreOlder(false);
+                setSessionCompleteJids((prev) => new Set(prev).add(chat.jid));
+                setActiveChat((prev) => (prev ? { ...prev, historyComplete: true } : null));
+              }
+            }, 10_000);
             fetch(`/api/whatsapp/instances/${instance.id}/chats/${encodeURIComponent(chat.jid)}/sync`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1388,7 +1495,7 @@ export default function PhoneWindow({
             }).catch(() => {});
           } else {
             setSyncStatus("idle");
-            if (isComplete) setHasMoreOlder(false);
+            if (isComplete || fetchedMessages.length >= 50) setHasMoreOlder(false);
           }
         } catch (err) {
           console.error("Failed to fetch messages for chat:", err);
@@ -1412,6 +1519,11 @@ export default function PhoneWindow({
       clearTimeout(scrollDebounceRef.current);
     }
     const closedJid = activeChatJidRef.current;
+    markedOpenKeyRef.current = null;
+    if (autoSyncSafetyTimerRef.current) {
+      clearTimeout(autoSyncSafetyTimerRef.current);
+      autoSyncSafetyTimerRef.current = null;
+    }
     activeChatJidRef.current = null;
     setActiveChatJid(null);
     waCtx?.setActiveChatView(instance.id, null, false);
@@ -1520,8 +1632,9 @@ export default function PhoneWindow({
       };
 
       try {
+        const oldestSeq = (oldest as unknown as { seq?: number }).seq ?? 0;
         const res = await fetch(
-          `/api/whatsapp/instances/${instance.id}/messages?chat=${encodeURIComponent(activeChat.jid)}&before=${oldest.timestamp}&limit=50`
+          `/api/whatsapp/instances/${instance.id}/messages?chat=${encodeURIComponent(activeChat.jid)}&before=${oldest.timestamp}&beforeSeq=${oldestSeq}&limit=50`
         );
         const data = await res.json();
         if (data.success && Array.isArray(data.messages)) {
@@ -2538,13 +2651,34 @@ export default function PhoneWindow({
               {/* Main Feed: either SETUP SCREEN, CONTACTS list or CHATS list */}
               {isSettingUp ? (
                 <div className="flex-1 flex items-center justify-center p-8 text-center bg-[var(--bg-surface)]">
-                  <div className="space-y-3">
-                    <div className="w-10 h-10 border-2 border-[#6B5B7B] border-t-transparent rounded-[2px] animate-spin mx-auto" />
-                    <p className="text-xs font-semibold text-[var(--text-main)]">Setting up your chats...</p>
-                    <p className="text-[11px] text-[var(--text-muted)] max-w-xs mx-auto leading-relaxed">
-                      Syncing your conversations from WhatsApp. This will take just a moment.
-                    </p>
-                  </div>
+                  {setupTimedOut ? (
+                    <div className="space-y-3">
+                      <p className="text-xs font-semibold text-[var(--text-main)]">Still waiting for WhatsApp</p>
+                      <p className="text-[11px] text-[var(--text-muted)] max-w-xs mx-auto leading-relaxed">
+                        WhatsApp has not sent your chat list yet ({formatSetupElapsed(setupElapsedSec)}).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleRetrySetupConnect}
+                        disabled={isRetryingSetup}
+                        className="px-3 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRetryingSetup ? "animate-spin" : ""}`} />
+                        <span>{isRetryingSetup ? "Retrying..." : "Retry"}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="w-10 h-10 border-2 border-[#6B5B7B] border-t-transparent rounded-[2px] animate-spin mx-auto" />
+                      <p className="text-xs font-semibold text-[var(--text-main)]">Setting up your chats...</p>
+                      <p className="text-[11px] text-[var(--text-muted)] max-w-xs mx-auto leading-relaxed">
+                        Syncing your chats from WhatsApp. If you have many chats this can take up to 5 minutes. Please be patient and keep WhatsApp open on your phone.
+                      </p>
+                      <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                        {formatSetupElapsed(setupElapsedSec)}
+                      </p>
+                    </div>
+                  )}
                 </div>
               ) : activeTab === "contacts" ? (
                 /* VIEW A: CONTACTS DIRECTORY */

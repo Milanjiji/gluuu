@@ -1,14 +1,13 @@
-const WA_PORT = process.env.WA_PORT || "4001";
-const WA_SECRET = process.env.WA_SECRET || "gluuu_secret_wa_service_2026";
+import { getWaSecret, getWaServiceUrl } from "@/lib/whatsapp/proxy";
 
 export async function GET(request: Request) {
   const reqUrl = new URL(request.url);
   const search = reqUrl.search || "";
-  const url = `http://127.0.0.1:${WA_PORT}/events${search}`;
   try {
+    const url = `${getWaServiceUrl()}/events${search}`;
     const upstream = await fetch(url, {
       headers: {
-        "x-wa-secret": WA_SECRET,
+        "x-wa-secret": getWaSecret(),
       },
       cache: "no-store",
     });
