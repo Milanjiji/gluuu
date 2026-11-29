@@ -1,6 +1,12 @@
 import type { ServerResponse } from "node:http";
-import type { SSEEvent } from "./types.js";
 import { logger } from "./logger.js";
+
+export interface SSEEvent {
+  type: string;
+  accountId: string;
+  data: unknown;
+  timestamp?: number;
+}
 
 class SSEManager {
   private clients = new Set<ServerResponse>();

@@ -1,20 +1,26 @@
-export function getWaServiceUrl(): string {
-  const raw = process.env.WA_SERVICE_URL?.trim();
+export function getServerUrl(): string {
+  const raw = process.env.SERVER_URL?.trim();
   if (raw) return raw.replace(/\/+$/, "");
+  if (process.env.WA_SERVICE_URL?.trim()) {
+    throw new Error("WA_SERVICE_URL was renamed to SERVER_URL. Update your .env file.");
+  }
   if (process.env.NODE_ENV !== "production") {
     const port = process.env.WA_PORT || "4001";
     return `http://127.0.0.1:${port}`;
   }
-  throw new Error("WA_SERVICE_URL environment variable is required in production");
+  throw new Error("SERVER_URL environment variable is required in production");
 }
 
-export function getWaSecret(): string {
-  const secret = process.env.WA_SECRET?.trim();
+export function getServerSecret(): string {
+  const secret = process.env.SERVER_SECRET?.trim();
   if (secret) return secret;
-  if (process.env.NODE_ENV !== "production") {
-    return "gluuu_secret_wa_service_2026";
+  if (process.env.WA_SECRET?.trim()) {
+    throw new Error("WA_SECRET was renamed to SERVER_SECRET. Update your .env file.");
   }
-  throw new Error("WA_SECRET environment variable is required in production");
+  if (process.env.NODE_ENV !== "production") {
+    return "gluuu_secret_server_2026";
+  }
+  throw new Error("SERVER_SECRET environment variable is required in production");
 }
 
 export async function proxyToService(
@@ -24,11 +30,11 @@ export async function proxyToService(
 ): Promise<Response> {
   let baseUrl = "";
   try {
-    baseUrl = getWaServiceUrl();
-    const waSecret = getWaSecret();
-    const url = `${baseUrl}${subpath}`;
+    baseUrl = getServerUrl();
+    const serverSecret = getServerSecret();
+    const url = `${baseUrl}/whatsapp${subpath}`;
     const headers = new Headers(overrideOptions?.headers || (req ? req.headers : undefined));
-    headers.set("x-wa-secret", waSecret);
+    headers.set("x-server-secret", serverSecret);
 
     const contentType = req?.headers.get("content-type") || "";
     let body: BodyInit | null | undefined = overrideOptions?.body;
@@ -91,7 +97,7 @@ export async function proxyToService(
     return Response.json(
       {
         success: false,
-        error: `WhatsApp service unreachable${baseUrl ? ` at ${baseUrl}` : ""}. Run 'npm run dev:all' or 'npm run dev:wa'. (${message})`,
+        error: `WhatsApp service unreachable${baseUrl ? ` at ${baseUrl}` : ""}. Run 'npm run dev:all' or 'npm run dev:server'. (${message})`,
       },
       { status: 503 }
     );

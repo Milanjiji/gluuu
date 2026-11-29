@@ -47,7 +47,7 @@ export async function runMigrations(): Promise<void> {
   }
 }
 
-// Allow standalone execution: npm run migrate -w apps/wa-service
+// Allow standalone execution: npm run migrate -w apps/server
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   (async () => {

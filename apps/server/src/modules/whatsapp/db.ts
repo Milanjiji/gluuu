@@ -7,8 +7,8 @@ import {
   type WhatsAppContact,
   type WhatsAppMessage,
 } from "./types.js";
-import { logger } from "./logger.js";
-import { query, withTransaction } from "./pg.js";
+import { logger } from "../../logger.js";
+import { query, withTransaction } from "../../pg.js";
 import { deleteAuthState } from "./auth-store.js";
 import {
   bufferPendingContact,

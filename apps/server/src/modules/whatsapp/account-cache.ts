@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { query } from "./pg.js";
+import { query } from "../../pg.js";
 import type { WhatsAppChat, WhatsAppContact } from "./types.js";
 
 const PENDING_MAX = 2000;

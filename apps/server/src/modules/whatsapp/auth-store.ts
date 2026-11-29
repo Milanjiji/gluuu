@@ -10,10 +10,10 @@ import {
   type SignalDataTypeMap,
   type SignalKeyStore,
 } from "@whiskeysockets/baileys";
-import { getEnv } from "./env.js";
-import { logger } from "./logger.js";
-import { query, withTransaction } from "./pg.js";
-import { isAccountClosing } from "./write-queue.js";
+import { getEnv } from "../../env.js";
+import { logger } from "../../logger.js";
+import { query, withTransaction } from "../../pg.js";
+import { isAccountClosing } from "../../write-queue.js";
 
 const ALGO = "aes-256-gcm";
 const RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];

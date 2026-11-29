@@ -8,8 +8,8 @@ import {
   resetAccountStatusesOnStartup,
   mapAccountStatusToUI,
 } from "./db.js";
-import { logger } from "./logger.js";
-import { discardAccountWrites, markAccountClosing } from "./write-queue.js";
+import { logger } from "../../logger.js";
+import { discardAccountWrites, markAccountClosing } from "../../write-queue.js";
 import type { WhatsAppAccount } from "./types.js";
 
 export class WhatsAppManager {

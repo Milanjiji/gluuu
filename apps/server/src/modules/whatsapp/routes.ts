@@ -1,0 +1,543 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import type { URL } from "node:url";
+import { parseJsonBody, sendJson } from "../../http-utils.js";
+import { logger } from "../../logger.js";
+import type { ServerModule } from "../../server.js";
+import { sseManager } from "../../sse.js";
+import {
+  cleanJidNumber,
+  deleteChat,
+  getChat,
+  getChats,
+  getContact,
+  getContacts,
+  getMessages,
+  isChatHistoryComplete,
+  isRealName,
+  resolveCanonicalJid,
+  runStartupDatabaseCleanup,
+  upsertChat,
+} from "./db.js";
+import { manager } from "./manager.js";
+
+// Concurrency tracking for media downloads (max 2 per account, 10 total)
+let totalActiveDownloads = 0;
+const accountActiveDownloads = new Map<string, number>();
+
+export async function initWhatsAppModule(): Promise<void> {
+  await runStartupDatabaseCleanup();
+  await manager.init();
+}
+
+async function handleWhatsAppRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  pathname: string
+): Promise<boolean> {
+  // GET /instances
+  if (pathname === "/instances" && req.method === "GET") {
+    const instances = await manager.listAccounts();
+    sendJson(res, 200, { success: true, instances });
+    return true;
+  }
+
+  // POST /instances
+  if (pathname === "/instances" && req.method === "POST") {
+    const body = await parseJsonBody<{ name?: string }>(req);
+    const inst = await manager.createAccount(body.name || "WhatsApp Account");
+    sendJson(res, 201, { success: true, instance: inst });
+    return true;
+  }
+
+  // POST /purge
+  if (pathname === "/purge" && req.method === "POST") {
+    await manager.purgeAll();
+    sendJson(res, 200, { success: true, message: "Purged all data" });
+    return true;
+  }
+
+  // POST /broadcast (internal broadcast)
+  if (pathname === "/broadcast" && req.method === "POST") {
+    const body = await parseJsonBody<{ type: string; accountId: string; data: unknown }>(req);
+    sseManager.broadcast({
+      type: body.type,
+      accountId: body.accountId,
+      data: body.data,
+    });
+    sendJson(res, 200, { success: true });
+    return true;
+  }
+
+  // Matches /instances/:id/*
+  const instMatch = pathname.match(/^\/instances\/([^/]+)(.*)$/);
+  if (!instMatch) {
+    return false;
+  }
+
+  const id = decodeURIComponent(instMatch[1]);
+  const subpath = instMatch[2] || "";
+
+  // GET /instances/:id
+  if (subpath === "" && req.method === "GET") {
+    const inst = await manager.getAccount(id);
+    if (!inst) {
+      sendJson(res, 404, { success: false, error: "Instance not found" });
+      return true;
+    }
+    sendJson(res, 200, { success: true, instance: inst });
+    return true;
+  }
+
+  // DELETE /instances/:id (unlink and delete)
+  if (subpath === "" && req.method === "DELETE") {
+    await manager.unlink(id);
+    sendJson(res, 200, { success: true });
+    return true;
+  }
+
+  // POST /instances/:id/connect
+  if (subpath === "/connect" && req.method === "POST") {
+    const body = await parseJsonBody<{ forceNewQR?: boolean }>(req);
+    const inst = await manager.connect(id, Boolean(body.forceNewQR), "manual");
+    sendJson(res, 200, { success: true, instance: inst });
+    return true;
+  }
+
+  // POST /instances/:id/disconnect
+  if (subpath === "/disconnect" && req.method === "POST") {
+    await manager.disconnect(id);
+    sendJson(res, 200, { success: true, message: "Disconnected" });
+    return true;
+  }
+
+  // POST /instances/:id/unlink
+  if (subpath === "/unlink" && req.method === "POST") {
+    await manager.unlink(id);
+    sendJson(res, 200, { success: true, message: "Unlinked and purged" });
+    return true;
+  }
+
+  // GET /instances/:id/chats
+  if (subpath === "/chats" && req.method === "GET") {
+    const chats = await getChats(id);
+    sendJson(res, 200, { success: true, chats });
+    return true;
+  }
+
+  // POST /instances/:id/chats (open or create contact chat)
+  if (subpath === "/chats" && req.method === "POST") {
+    const body = await parseJsonBody<{ jid: string }>(req);
+    if (!body.jid) {
+      sendJson(res, 400, { success: false, error: "Missing jid" });
+      return true;
+    }
+    const canonicalJid = await resolveCanonicalJid(id, body.jid);
+    let chat = await getChat(id, canonicalJid);
+    if (!chat) {
+      const cleanNum = cleanJidNumber(canonicalJid);
+      const isGroup = canonicalJid.endsWith("@g.us");
+      const isCanonicalLid = canonicalJid.endsWith("@lid");
+      const contactRow = await getContact(id, canonicalJid);
+      const savedName = contactRow?.name && isRealName(contactRow.name) ? contactRow.name : null;
+      const phoneNumber = isGroup ? "Group" : isCanonicalLid ? undefined : `+${cleanNum}`;
+      chat = {
+        jid: canonicalJid,
+        name: savedName || (isGroup ? "Group Chat" : ""),
+        namePriority: savedName ? contactRow?.namePriority || 5 : isGroup ? 2 : 0,
+        phoneNumber,
+        lastMessage: "Conversation started",
+        timestamp: Date.now(),
+        unreadCount: 0,
+      };
+      await upsertChat(id, chat);
+      chat = (await getChat(id, canonicalJid)) || chat;
+    }
+
+    const instance = manager.getInstance(id);
+    instance.subscribePresence(canonicalJid).catch(() => {});
+
+    sendJson(res, 200, { success: true, chat });
+    return true;
+  }
+
+  // POST /instances/:id/chats/:jid/sync
+  const syncMatch = subpath.match(/^\/chats\/([^/]+)\/sync$/);
+  if (syncMatch && req.method === "POST") {
+    const chatJid = decodeURIComponent(syncMatch[1]);
+    const body = await parseJsonBody<{ trigger?: "auto_open" | "user" }>(req).catch(() => ({ trigger: undefined }));
+    const instance = manager.getInstance(id);
+    const result = await instance.fetchChatHistory(chatJid, body.trigger || "auto_open");
+    sendJson(res, 200, { success: result.success, reason: result.reason });
+    return true;
+  }
+
+  // GET /instances/:id/avatar?jid=<jid>&size=preview|image
+  if (subpath === "/avatar" && req.method === "GET") {
+    const jid = url.searchParams.get("jid");
+    const sizeParam = url.searchParams.get("size");
+    const size = sizeParam === "image" ? "image" : "preview";
+    if (!jid) {
+      sendJson(res, 400, { success: false, error: "Missing jid parameter" });
+      return true;
+    }
+    const instance = manager.getInstance(id);
+    const avatar = await instance.getAvatarBuffer(jid, size);
+    if (!avatar) {
+      sendJson(res, 404, { success: false, error: "Avatar not available" });
+      return true;
+    }
+    res.writeHead(200, {
+      "Content-Type": avatar.contentType,
+      "Content-Length": avatar.buffer.length,
+      "Cache-Control": "private, max-age=3600",
+    });
+    res.end(avatar.buffer);
+    return true;
+  }
+
+  // PATCH /instances/:id/settings
+  if (subpath === "/settings" && req.method === "PATCH") {
+    const body = await parseJsonBody<{ showOnline?: boolean }>(req);
+    const instance = manager.getInstance(id);
+    const updated = await instance.setShowOnline(Boolean(body.showOnline));
+    sendJson(res, 200, { success: true, instance: updated });
+    return true;
+  }
+
+  // POST /instances/:id/presence-state
+  if (subpath === "/presence-state" && req.method === "POST") {
+    const body = await parseJsonBody<{ clientId?: string; visible?: boolean }>(req);
+    const instance = manager.getInstance(id);
+    await instance.updateTabVisibility(body.clientId || "default", Boolean(body.visible));
+    sendJson(res, 200, { success: true });
+    return true;
+  }
+
+  // POST /instances/:id/chats/:jid (mark as read)
+  // DELETE /instances/:id/chats/:jid (remove from active)
+  const chatSubMatch = subpath.match(/^\/chats\/([^/]+)$/);
+  if (chatSubMatch) {
+    const chatJid = decodeURIComponent(chatSubMatch[1]);
+    if (req.method === "POST") {
+      const body = await parseJsonBody<{ clientId?: string }>(req).catch(() => ({ clientId: undefined }));
+      const clientId = body.clientId || (req.headers["x-client-id"] as string | undefined);
+      const instance = manager.getInstance(id);
+      await instance.markChatAsRead(chatJid, clientId);
+      instance.subscribePresence(chatJid).catch(() => {});
+      sendJson(res, 200, { success: true, message: "Marked as read" });
+      return true;
+    }
+    if (req.method === "DELETE") {
+      await deleteChat(id, chatJid);
+      sendJson(res, 200, { success: true, message: "Chat removed" });
+      return true;
+    }
+  }
+
+  // GET /instances/:id/contacts
+  if (subpath === "/contacts" && req.method === "GET") {
+    const contacts = await getContacts(id);
+    sendJson(res, 200, { success: true, contacts });
+    return true;
+  }
+
+  // POST /instances/:id/presence
+  if (subpath === "/presence" && req.method === "POST") {
+    const body = await parseJsonBody<{ chatJid: string; presence: "composing" | "paused" }>(req);
+    const instance = manager.getInstance(id);
+    if (!instance.isOpen()) {
+      sendJson(res, 503, { ok: false, reason: "not connected" });
+      return true;
+    }
+    if (body.chatJid && body.presence) {
+      await instance.sendPresence(body.chatJid, body.presence);
+    }
+    sendJson(res, 200, { ok: true, success: true });
+    return true;
+  }
+
+  // POST /instances/:id/chats/close
+  if (subpath === "/chats/close" && req.method === "POST") {
+    const body = await parseJsonBody<{ jid?: string; clientId?: string }>(req).catch(() => ({
+      jid: undefined,
+      clientId: undefined,
+    }));
+    const instance = manager.getInstance(id);
+    const clientId = body.clientId || "default";
+    const closedJid = body.jid || instance.getClientActiveChat(clientId);
+    await instance.setClientActiveChat(clientId, null);
+    if (closedJid && !(await instance.hasActiveChat(closedJid))) {
+      await instance.cancelChatHistorySync(closedJid);
+    }
+    sendJson(res, 200, { success: true });
+    return true;
+  }
+
+  // GET /instances/:id/messages
+  if (subpath === "/messages" && req.method === "GET") {
+    const chatJid = url.searchParams.get("chat");
+    if (!chatJid) {
+      sendJson(res, 400, { success: false, error: "Missing chat parameter" });
+      return true;
+    }
+    const beforeStr = url.searchParams.get("before");
+    const beforeSeqStr = url.searchParams.get("beforeSeq");
+    const limitStr = url.searchParams.get("limit");
+    const beforeTs = beforeStr ? parseInt(beforeStr, 10) : undefined;
+    const beforeSeq = beforeSeqStr ? parseInt(beforeSeqStr, 10) : undefined;
+    const limit = limitStr ? parseInt(limitStr, 10) : 50;
+
+    const [messages, historyComplete] = await Promise.all([
+      getMessages(id, chatJid, beforeTs, limit, beforeSeq),
+      isChatHistoryComplete(id, chatJid),
+    ]);
+
+    sendJson(res, 200, { success: true, messages, historyComplete });
+    return true;
+  }
+
+  // POST /instances/:id/messages/forward
+  if (subpath === "/messages/forward" && req.method === "POST") {
+    const body = await parseJsonBody<{
+      messageId?: string;
+      chatJids?: string[];
+    }>(req);
+
+    if (!body.messageId || !Array.isArray(body.chatJids) || body.chatJids.length === 0) {
+      sendJson(res, 400, { success: false, error: "Missing messageId or chatJids" });
+      return true;
+    }
+
+    if (body.chatJids.length > 5) {
+      sendJson(res, 400, { success: false, error: "Maximum 5 chats allowed per forward" });
+      return true;
+    }
+
+    try {
+      const instance = manager.getInstance(id);
+      const results = await instance.forwardMessage(body.messageId, body.chatJids);
+      sendJson(res, 200, { success: true, results });
+      return true;
+    } catch (err: unknown) {
+      const error = err as { statusCode?: number; message?: string };
+      const statusCode =
+        error?.statusCode ||
+        (error?.message?.includes("recovering")
+          ? 503
+          : error?.message?.includes("not linked")
+          ? 400
+          : 500);
+      logger.warn({ err, accountId: id, statusCode }, "forwardMessage failed in HTTP handler");
+      sendJson(res, statusCode, {
+        success: false,
+        error: error?.message || "Failed to forward message",
+      });
+      return true;
+    }
+  }
+
+  // POST /instances/:id/messages
+  if (subpath === "/messages" && req.method === "POST") {
+    const contentType = req.headers["content-type"] || "";
+    let recipient: string | undefined;
+    let text: string | undefined;
+    let caption: string | undefined;
+    let mediaBuffer: Buffer | undefined;
+    let mediaMime: string | undefined;
+    let fileName: string | undefined;
+    let tempId: string | undefined;
+    let mediaType: "text" | "image" | "video" | "audio" | "document" | undefined = "text";
+
+    if (contentType.includes("multipart/form-data")) {
+      const webReq = new Request("http://127.0.0.1" + req.url, {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+        body: Readable.toWeb(req) as ReadableStream,
+        duplex: "half",
+      });
+      const formData = await webReq.formData();
+      recipient = ((formData.get("recipient") || formData.get("to")) as string) || undefined;
+      text = (formData.get("text") as string) || undefined;
+      caption = (formData.get("caption") as string) || undefined;
+      tempId = (formData.get("tempId") as string) || undefined;
+      mediaType =
+        ((formData.get("mediaType") || "document") as "text" | "image" | "video" | "audio" | "document") ||
+        "document";
+      const file = formData.get("file") as File | null;
+
+      if (file && typeof file === "object" && "arrayBuffer" in file) {
+        const isDoc = mediaType === "document";
+        const maxBytes = isDoc ? 100 * 1024 * 1024 : 16 * 1024 * 1024;
+        if (file.size > maxBytes) {
+          sendJson(res, 400, {
+            success: false,
+            error: `File size exceeds limit (${isDoc ? "100MB" : "16MB"})`,
+          });
+          return true;
+        }
+        mediaBuffer = Buffer.from(await file.arrayBuffer());
+        mediaMime = file.type || "application/octet-stream";
+        fileName = file.name || "file";
+      }
+    } else {
+      const body = await parseJsonBody<{
+        recipient?: string;
+        to?: string;
+        text?: string;
+        caption?: string;
+        mediaBase64?: string;
+        mediaMime?: string;
+        fileName?: string;
+        tempId?: string;
+        mediaType?: "text" | "image" | "video" | "audio" | "document";
+      }>(req);
+
+      recipient = body.recipient || body.to;
+      text = body.text;
+      caption = body.caption;
+      tempId = body.tempId;
+      mediaType = body.mediaType || "text";
+      mediaMime = body.mediaMime;
+      fileName = body.fileName;
+
+      if (body.mediaBase64) {
+        mediaBuffer = Buffer.from(body.mediaBase64, "base64");
+        const isDoc = body.mediaType === "document";
+        const maxBytes = isDoc ? 100 * 1024 * 1024 : 16 * 1024 * 1024;
+        if (mediaBuffer.length > maxBytes) {
+          sendJson(res, 400, {
+            success: false,
+            error: `File size exceeds limit (${isDoc ? "100MB" : "16MB"})`,
+          });
+          return true;
+        }
+      }
+    }
+
+    if (!recipient) {
+      sendJson(res, 400, { success: false, error: "Missing recipient" });
+      return true;
+    }
+
+    try {
+      const instance = manager.getInstance(id);
+      const msg = await instance.sendMessage(recipient, {
+        text,
+        caption,
+        mediaBuffer,
+        mediaMime,
+        fileName,
+        mediaType,
+        tempId,
+      });
+
+      sendJson(res, 200, { success: true, message: msg, tempId });
+      return true;
+    } catch (err: unknown) {
+      const error = err as { statusCode?: number; message?: string };
+      const statusCode =
+        error?.statusCode ||
+        (error?.message?.includes("recovering")
+          ? 503
+          : error?.message?.includes("not linked")
+          ? 400
+          : 500);
+      logger.warn({ err, accountId: id, statusCode }, "sendMessage failed in HTTP handler");
+      sendJson(res, statusCode, {
+        success: false,
+        error: error?.message || "Failed to send message",
+      });
+      return true;
+    }
+  }
+
+  // GET or POST /instances/:id/media/:messageId/download
+  const downloadMatch = subpath.match(/^\/media\/([^/]+)\/download$/);
+  if (downloadMatch && (req.method === "GET" || req.method === "POST")) {
+    const messageId = decodeURIComponent(downloadMatch[1]);
+    const accountDownloads = accountActiveDownloads.get(id) || 0;
+
+    if (totalActiveDownloads >= 10 || accountDownloads >= 2) {
+      sendJson(res, 429, { success: false, error: "Try again shortly" });
+      return true;
+    }
+
+    totalActiveDownloads++;
+    accountActiveDownloads.set(id, accountDownloads + 1);
+
+    let downloadEnded = false;
+    const cleanupDownload = () => {
+      if (downloadEnded) return;
+      downloadEnded = true;
+      totalActiveDownloads = Math.max(0, totalActiveDownloads - 1);
+      const current = accountActiveDownloads.get(id) || 1;
+      accountActiveDownloads.set(id, Math.max(0, current - 1));
+    };
+
+    res.on("close", cleanupDownload);
+    res.on("finish", cleanupDownload);
+
+    try {
+      const instance = manager.getInstance(id);
+      const isRetry = req.method === "POST" || req.url?.includes("retry=true");
+      const { stream, mime, size, fileName } = await instance.streamMediaDownload(messageId, isRetry);
+
+      req.on("close", () => {
+        if (!res.writableEnded) {
+          if ("destroy" in stream && typeof stream.destroy === "function") {
+            stream.destroy();
+          }
+        }
+      });
+
+      res.writeHead(200, {
+        "Content-Type": mime,
+        ...(size ? { "Content-Length": String(size) } : {}),
+        "Content-Disposition": `inline; filename="${encodeURIComponent(fileName || "media")}"`,
+        "Cache-Control": "public, max-age=31536000, immutable",
+      });
+
+      stream.pipe(res);
+      return true;
+    } catch (err: unknown) {
+      cleanupDownload();
+      const boomOutput = (err as { output?: { statusCode?: number } })?.output;
+      const error = err as { statusCode?: number; message?: string; data?: unknown };
+      const statusCode = boomOutput?.statusCode || error?.statusCode || 500;
+      sendJson(res, statusCode, {
+        success: false,
+        error: error?.message || "Failed to download media",
+        ...(error?.data && typeof error.data === "object" ? error.data : {}),
+      });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function registerWhatsAppModule(prefix = "/whatsapp"): ServerModule {
+  return {
+    prefix,
+    handleRoute: handleWhatsAppRequest,
+    onSseAttach: (url: URL) => {
+      const accountId = url.searchParams.get("accountId");
+      if (accountId) {
+        manager.connectIfIdleWithCreds(accountId, "sse-attach").catch(() => {});
+      } else {
+        manager.connectAllIdleWithCreds("sse-attach").catch(() => {});
+      }
+    },
+    onSseDisconnect: (clientId: string) => {
+      void manager.listAccounts().then((accounts) => {
+        for (const acc of accounts) {
+          try {
+            manager.getInstance(acc.id).removeClient(clientId);
+          } catch {}
+        }
+      }).catch(() => {});
+    },
+  };
+}

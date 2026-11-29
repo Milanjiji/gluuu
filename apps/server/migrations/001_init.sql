@@ -1,4 +1,4 @@
--- 001_init.sql: Initial PostgreSQL schema for gluuu wa-service
+-- 001_init.sql: Initial PostgreSQL schema for gluuu server
 
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,

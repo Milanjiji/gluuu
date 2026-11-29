@@ -1,13 +1,13 @@
-import { getWaSecret, getWaServiceUrl } from "@/lib/whatsapp/proxy";
+import { getServerSecret, getServerUrl } from "@/lib/whatsapp/proxy";
 
 export async function GET(request: Request) {
   const reqUrl = new URL(request.url);
   const search = reqUrl.search || "";
   try {
-    const url = `${getWaServiceUrl()}/events${search}`;
+    const url = `${getServerUrl()}/events${search}`;
     const upstream = await fetch(url, {
       headers: {
-        "x-wa-secret": getWaSecret(),
+        "x-server-secret": getServerSecret(),
       },
       cache: "no-store",
     });

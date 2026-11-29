@@ -1,28 +1,27 @@
 import { validateEnv } from "./env.js";
-import { manager } from "./manager.js";
-import { createServer } from "./server.js";
 import { logger } from "./logger.js";
-import { runStartupDatabaseCleanup } from "./db.js";
-import { closePool, connectWithRetry } from "./pg.js";
 import { runMigrations } from "./migrate.js";
+import { initWhatsAppModule, registerWhatsAppModule } from "./modules/whatsapp/routes.js";
+import { closePool, connectWithRetry } from "./pg.js";
+import { createServer } from "./server.js";
 
 async function main() {
   const env = validateEnv();
-  logger.info("Starting WhatsApp standalone service...");
+  logger.info("Starting backend server...");
 
   // Connect to PostgreSQL with retry and apply schema migrations
   await connectWithRetry(3);
   await runMigrations();
 
-  // Run initial DB cleanup for technical messages and LID duplicates
-  await runStartupDatabaseCleanup();
+  // Initialize modules
+  await initWhatsAppModule();
 
-  // Initialize DB and accounts
-  await manager.init();
+  const server = createServer([
+    registerWhatsAppModule("/whatsapp"),
+  ]);
 
-  const server = createServer();
   server.listen(env.port, env.host, () => {
-    logger.info(`WhatsApp service listening on http://${env.host}:${env.port}`);
+    logger.info(`Server listening on http://${env.host}:${env.port}`);
   });
 
   const shutdown = async (signal: string) => {
@@ -53,6 +52,6 @@ process.on("uncaughtException", (err) => {
 });
 
 main().catch((err) => {
-  logger.fatal({ err: err instanceof Error ? err.message : String(err) }, "Fatal error starting WhatsApp service");
+  logger.fatal({ err: err instanceof Error ? err.message : String(err) }, "Fatal error starting server");
   process.exit(1);
 });

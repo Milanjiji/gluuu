@@ -53,12 +53,12 @@ import {
   resetAllChatHistoryComplete,
   isRealName,
 } from "./db.js";
-import { withTransaction } from "./pg.js";
-import { discardAccountWrites, enqueueAccountWrite, markAccountClosing } from "./write-queue.js";
+import { withTransaction } from "../../pg.js";
+import { discardAccountWrites, enqueueAccountWrite, markAccountClosing } from "../../write-queue.js";
 import { deleteAuthState, hasAuthCreds, usePostgresAuthState } from "./auth-store.js";
-import { toMillis } from "./timestamp.js";
-import { createBaileysLogger, logger } from "./logger.js";
-import { sseManager } from "./sse.js";
+import { toMillis } from "../../timestamp.js";
+import { createBaileysLogger, logger } from "../../logger.js";
+import { sseManager } from "../../sse.js";
 
 function resolveFromLidMap(lidToPn: Map<string, string>, jid: string): string {
   if (!jid || !jid.endsWith("@lid")) return jid;
