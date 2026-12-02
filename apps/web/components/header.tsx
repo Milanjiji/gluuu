@@ -3,7 +3,8 @@
 import React, { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Moon, Sun, Bell, MessageSquare, Layers } from "lucide-react";
+import { signOut, useSession } from "next-auth/react";
+import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings } from "lucide-react";
 
 function subscribe(callback: () => void) {
   if (typeof document === "undefined") return () => {};
@@ -22,7 +23,17 @@ function getServerSnapshot() {
 
 export default function Header() {
   const pathname = usePathname();
+  const { data: session } = useSession();
   const isDark = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  const userName = session?.user?.name || session?.user?.email || "Account";
+  const userImage = session?.user?.image;
+  const initials = userName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("") || "U";
 
   const toggleTheme = () => {
     const nextDark = !isDark;
@@ -105,12 +116,50 @@ export default function Header() {
             <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#F2C14E] rounded-full ring-2 ring-[var(--bg-surface)]"></span>
           </button>
 
-          {/* User Profile Pill */}
+          {/* User Profile Pill & Auth Actions */}
           <div className="flex items-center gap-2 pl-2 border-l border-[var(--border-subtle)]">
-            <div className="w-7 h-7 rounded-[2px] bg-[#28282E] text-[#F2C14E] flex items-center justify-center font-bold text-xs ring-1 ring-[var(--border-subtle)]">
-              JD
-            </div>
-            <span className="text-xs font-medium hidden lg:inline-block text-[var(--text-main)]">John Doe</span>
+            {session?.user ? (
+              <>
+                <Link
+                  href="/settings"
+                  className="flex items-center gap-2 px-1.5 py-1 rounded-[2px] hover:bg-[var(--border-subtle)]/40 transition-colors"
+                  title="Account settings"
+                >
+                  {userImage ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={userImage}
+                      alt={userName}
+                      className="w-7 h-7 rounded-full object-cover ring-1 ring-[var(--border-subtle)]"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-[2px] bg-[#28282E] text-[#F2C14E] flex items-center justify-center font-bold text-xs ring-1 ring-[var(--border-subtle)]">
+                      {initials}
+                    </div>
+                  )}
+                  <span className="text-xs font-medium hidden lg:inline-block text-[var(--text-main)] max-w-[140px] truncate">
+                    {userName}
+                  </span>
+                  <Settings className="w-3.5 h-3.5 text-[var(--text-muted)] hidden sm:inline-block" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => signOut({ callbackUrl: "/login" })}
+                  className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-main)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Log out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Log out</span>
+                </button>
+              </>
+            ) : (
+              <Link
+                href="/login"
+                className="px-3 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-medium transition-colors"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </div>
       </div>

@@ -1,0 +1,48 @@
+import NextAuth from "next-auth";
+import { NextResponse, type NextRequest } from "next/server";
+import { authConfig } from "@/auth.config";
+import { sanitizeCallbackUrl } from "@/lib/auth/redirect";
+
+const { auth } = NextAuth(authConfig);
+
+const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password"];
+
+function isPublicPath(pathname: string): boolean {
+  if (PUBLIC_PATHS.includes(pathname)) return true;
+  if (pathname.startsWith("/auth/")) return true;
+  return false;
+}
+
+export const proxy = auth((req) => {
+  const { pathname, search } = req.nextUrl;
+
+  // Let API routes handle their own JSON 401/auth checks
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
+  const isLoggedIn = Boolean(req.auth?.user?.id);
+
+  if (pathname === "/login" && isLoggedIn) {
+    const target = sanitizeCallbackUrl(
+      req.nextUrl.searchParams.get("callbackUrl"),
+      "/whatsapp"
+    );
+    return NextResponse.redirect(new URL(target, req.url));
+  }
+
+  if (!isPublicPath(pathname) && !isLoggedIn) {
+    const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`, "/whatsapp");
+    const loginUrl = new URL("/login", req.url);
+    loginUrl.searchParams.set("callbackUrl", callbackUrl);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  return NextResponse.next();
+}) as (request: NextRequest) => Promise<Response>;
+
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+  ],
+};

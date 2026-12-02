@@ -425,7 +425,7 @@ export async function getAccountLookupSnapshot(
 }
 
 // Accounts Repository
-export async function getAccounts(): Promise<WhatsAppAccount[]> {
+async function queryAccounts(whereClause = "", params: unknown[] = []): Promise<WhatsAppAccount[]> {
   try {
     const res = await query<{
       id: string;
@@ -445,7 +445,9 @@ export async function getAccounts(): Promise<WhatsAppAccount[]> {
         (SELECT COUNT(*) FROM chats c WHERE c.account_id = a.id) AS chats_count,
         (SELECT COUNT(*) FROM messages m WHERE m.account_id = a.id) AS messages_count
        FROM accounts a
-       ORDER BY a.created_at ASC`
+       ${whereClause}
+       ORDER BY a.created_at ASC`,
+      params
     );
 
     return res.rows.map((r) => {
@@ -470,6 +472,43 @@ export async function getAccounts(): Promise<WhatsAppAccount[]> {
     logger.error({ err }, "Error getting accounts from DB");
     return [];
   }
+}
+
+export async function getAccounts(): Promise<WhatsAppAccount[]> {
+  return queryAccounts();
+}
+
+export async function getAccountsByUser(userId: string): Promise<WhatsAppAccount[]> {
+  return queryAccounts("WHERE a.user_id = $1", [userId]);
+}
+
+export async function getAccountIdsByUser(userId: string): Promise<string[]> {
+  try {
+    const res = await query<{ id: string }>(
+      "SELECT id FROM accounts WHERE user_id = $1 ORDER BY created_at ASC",
+      [userId]
+    );
+    return res.rows.map((r) => r.id);
+  } catch (err) {
+    logger.error({ err, userId }, "Error getting account IDs for user");
+    return [];
+  }
+}
+
+export async function countAccountsByUser(userId: string): Promise<number> {
+  const res = await query<{ count: string | number }>(
+    "SELECT COUNT(*)::int AS count FROM accounts WHERE user_id = $1",
+    [userId]
+  );
+  return Number(res.rows[0]?.count || 0);
+}
+
+export async function isAccountOwnedByUser(accountId: string, userId: string): Promise<boolean> {
+  const res = await query<{ id: string }>(
+    "SELECT id FROM accounts WHERE id = $1 AND user_id = $2 LIMIT 1",
+    [accountId, userId]
+  );
+  return res.rows.length > 0;
 }
 
 export async function getAccount(id: string): Promise<WhatsAppAccount | null> {
@@ -522,10 +561,11 @@ export async function getAccount(id: string): Promise<WhatsAppAccount | null> {
 }
 
 export async function upsertAccount(
-  account: Partial<WhatsAppAccount> & { id: string; name?: string }
+  account: Partial<WhatsAppAccount> & { id: string; name?: string; userId?: string }
 ): Promise<void> {
   try {
     const existingRes = await query<{
+      user_id: string | null;
       name: string;
       status: string;
       phone_number: string | null;
@@ -538,6 +578,7 @@ export async function upsertAccount(
 
     const existing = existingRes.rows[0];
     const now = Date.now();
+    const userId = account.userId ?? existing?.user_id ?? null;
     const name = account.name ?? existing?.name ?? "WhatsApp";
     const status = account.status ?? (existing?.status as AccountStatus) ?? "idle";
     const phoneNumber = account.phoneNumber !== undefined ? account.phoneNumber : (existing?.phone_number ?? null);
@@ -548,9 +589,10 @@ export async function upsertAccount(
     const createdAt = existing?.created_at != null ? Number(existing.created_at) : now;
 
     await query(
-      `INSERT INTO accounts (id, name, status, phone_number, profile_name, qr, browser_desc, show_online, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO accounts (id, user_id, name, status, phone_number, profile_name, qr, browser_desc, show_online, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT(id) DO UPDATE SET
+         user_id = COALESCE(accounts.user_id, EXCLUDED.user_id),
          name = EXCLUDED.name,
          status = EXCLUDED.status,
          phone_number = EXCLUDED.phone_number,
@@ -559,7 +601,7 @@ export async function upsertAccount(
          browser_desc = EXCLUDED.browser_desc,
          show_online = EXCLUDED.show_online,
          updated_at = EXCLUDED.updated_at`,
-      [account.id, name, status, phoneNumber, profileName, qr, browserDesc, showOnline, createdAt, now]
+      [account.id, userId, name, status, phoneNumber, profileName, qr, browserDesc, showOnline, createdAt, now]
     );
   } catch (err) {
     logger.error({ err, account }, "Error upserting account in DB");

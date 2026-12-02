@@ -30,6 +30,7 @@ export interface ServerEnvConfig {
   port: number;
   host: string;
   secret: string;
+  tokenSigningSecret: string;
   allowedOrigin: string;
   databaseUrl: string;
   credsEncryptionKey: string;
@@ -55,7 +56,12 @@ export function validateEnv(): ServerEnvConfig {
     }
   }
 
-  const required = ["SERVER_SECRET", "DATABASE_URL", "CREDS_ENCRYPTION_KEY"] as const;
+  const required = [
+    "SERVER_SECRET",
+    "SERVER_TOKEN_SIGNING_SECRET",
+    "DATABASE_URL",
+    "CREDS_ENCRYPTION_KEY",
+  ] as const;
   const missing: string[] = [];
 
   for (const key of required) {
@@ -94,6 +100,7 @@ export function validateEnv(): ServerEnvConfig {
     port,
     host: (process.env.SERVER_HOST || "127.0.0.1").trim(),
     secret: process.env.SERVER_SECRET!.trim(),
+    tokenSigningSecret: process.env.SERVER_TOKEN_SIGNING_SECRET!.trim(),
     allowedOrigin: (process.env.SERVER_ALLOWED_ORIGIN || "http://localhost:3000").trim().replace(/\/+$/, ""),
     databaseUrl: process.env.DATABASE_URL!.trim(),
     credsEncryptionKey: credsKeyRaw,
@@ -105,6 +112,7 @@ export function getEnv(): ServerEnvConfig {
     port: parseInt(process.env.PORT || process.env.WA_PORT || "4001", 10),
     host: (process.env.SERVER_HOST || "127.0.0.1").trim(),
     secret: (process.env.SERVER_SECRET || "").trim(),
+    tokenSigningSecret: (process.env.SERVER_TOKEN_SIGNING_SECRET || "").trim(),
     allowedOrigin: (process.env.SERVER_ALLOWED_ORIGIN || "http://localhost:3000").trim().replace(/\/+$/, ""),
     databaseUrl: (process.env.DATABASE_URL || "").trim(),
     credsEncryptionKey: (process.env.CREDS_ENCRYPTION_KEY || "").trim(),

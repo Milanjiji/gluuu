@@ -1,6 +1,8 @@
 import { BaileysInstance } from "./baileys-instance.js";
 import {
   getAccounts,
+  getAccountsByUser,
+  getAccountIdsByUser,
   getAccount,
   upsertAccount,
   deleteAccount as dbDeleteAccount,
@@ -9,6 +11,7 @@ import {
   mapAccountStatusToUI,
 } from "./db.js";
 import { logger } from "../../logger.js";
+import { sseManager } from "../../sse.js";
 import { discardAccountWrites, markAccountClosing } from "../../write-queue.js";
 import type { WhatsAppAccount } from "./types.js";
 
@@ -24,18 +27,8 @@ export class WhatsAppManager {
     const accounts = await getAccounts();
     logger.info({ count: accounts.length }, "Initializing WhatsApp manager with existing accounts");
 
-    if (accounts.length === 0) {
-      const defaultId = "primary";
-      await upsertAccount({
-        id: defaultId,
-        name: "WhatsApp Primary",
-        status: "idle",
-      });
-      this.instances.set(defaultId, new BaileysInstance(defaultId));
-    } else {
-      for (const acc of accounts) {
-        this.instances.set(acc.id, new BaileysInstance(acc.id, acc.status));
-      }
+    for (const acc of accounts) {
+      this.instances.set(acc.id, new BaileysInstance(acc.id, acc.status));
     }
 
     // Safety check at startup and every 5 minutes for orphan sockets
@@ -119,9 +112,10 @@ export class WhatsAppManager {
   }
 
   public async connectAllIdleWithCreds(
-    reason: "startup" | "sse-attach" | "send-recovery" | "manual" = "sse-attach"
+    reason: "startup" | "sse-attach" | "send-recovery" | "manual" = "sse-attach",
+    userId?: string
   ): Promise<void> {
-    const accounts = await getAccounts();
+    const accounts = userId ? await getAccountsByUser(userId) : await getAccounts();
     for (const acc of accounts) {
       if (acc.status !== "unlinked") {
         await this.connectIfIdleWithCreds(acc.id, reason);
@@ -138,8 +132,8 @@ export class WhatsAppManager {
     return inst;
   }
 
-  public async listAccounts(): Promise<WhatsAppAccount[]> {
-    const accounts = await getAccounts();
+  public async listAccounts(userId?: string): Promise<WhatsAppAccount[]> {
+    const accounts = userId ? await getAccountsByUser(userId) : await getAccounts();
     return accounts.map((acc) => {
       const inst = this.instances.get(acc.id);
       if (inst) {
@@ -171,15 +165,17 @@ export class WhatsAppManager {
     return acc;
   }
 
-  public async createAccount(name: string): Promise<WhatsAppAccount> {
+  public async createAccount(name: string, userId: string): Promise<WhatsAppAccount> {
     const id = `inst_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     markAccountClosing(id, false);
     await upsertAccount({
       id,
+      userId,
       name: name || "WhatsApp Account",
       status: "idle",
     });
     this.instances.set(id, new BaileysInstance(id));
+    sseManager.grantAccountAccess(userId, id);
     return (await this.getAccount(id))!;
   }
 
@@ -202,6 +198,7 @@ export class WhatsAppManager {
 
   public async unlink(id: string): Promise<boolean> {
     markAccountClosing(id, true);
+    sseManager.revokeAccountAccess(id);
     const inst = this.instances.get(id);
     if (inst) {
       await inst.unlink();
@@ -210,6 +207,15 @@ export class WhatsAppManager {
     }
     discardAccountWrites(id);
     await dbDeleteAccount(id);
+    return true;
+  }
+
+  public async purgeUserAccounts(userId: string): Promise<boolean> {
+    logger.info({ userId }, "Purging all WhatsApp instances for user");
+    const ids = await getAccountIdsByUser(userId);
+    for (const id of ids) {
+      await this.unlink(id);
+    }
     return true;
   }
 

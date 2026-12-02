@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { getCachedAvatarUrl, invalidateAvatarCache } from "@/lib/whatsapp/avatar-cache";
 import { useToast } from "@/components/ui/toast-provider";
 
@@ -110,6 +111,8 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     }, 0);
     return () => clearTimeout(t);
   }, []);
+
+  const { status: authStatus } = useSession();
 
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(
     loadNotificationSettings
@@ -324,6 +327,7 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
 
   // Seed initial unread counts & chat names from /api/whatsapp/instances
   useEffect(() => {
+    if (authStatus !== "authenticated") return;
     let active = true;
     fetch("/api/whatsapp/instances")
       .then((r) => r.json())
@@ -353,7 +357,7 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [updateDocumentTitle]);
+  }, [updateDocumentTitle, authStatus]);
 
   // Report tab visibility to server (debounced) for optional "Show me as online" toggle
   useEffect(() => {
@@ -404,7 +408,7 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
     };
-  }, [clientId]);
+  }, [clientId, authStatus]);
 
   const claimNotificationLeaderRef = useRef(claimNotificationLeader);
   const openChatFromNotificationRef = useRef(openChatFromNotification);
@@ -418,9 +422,9 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
     updateDocumentTitleRef.current = updateDocumentTitle;
   }, [claimNotificationLeader, openChatFromNotification, pushInSiteNotification, updateDocumentTitle]);
 
-  // Single shared SSE connection at app root (depends only on clientId so tab keeps 1 EventSource)
+  // Single shared SSE connection at app root (depends only on clientId & authStatus so tab keeps 1 EventSource)
   useEffect(() => {
-    if (!clientId) return;
+    if (!clientId || authStatus !== "authenticated") return;
     if (typeof BroadcastChannel !== "undefined") {
       notifCoordChannelRef.current = new BroadcastChannel("gluuu_wa_notif_coord");
     }
@@ -614,7 +618,7 @@ export function WhatsAppProvider({ children }: { children: React.ReactNode }) {
       if (es) es.close();
       notifCoordChannelRef.current?.close();
     };
-  }, [clientId]);
+  }, [clientId, authStatus]);
 
   const contextValue = useMemo<WhatsAppContextValue>(
     () => ({

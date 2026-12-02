@@ -8,8 +8,14 @@ export interface SSEEvent {
   timestamp?: number;
 }
 
+interface SSEClient {
+  res: ServerResponse;
+  userId: string;
+  allowedAccountIds: Set<string>;
+}
+
 class SSEManager {
-  private clients = new Set<ServerResponse>();
+  private clients = new Set<SSEClient>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
   constructor() {
@@ -20,49 +26,71 @@ class SSEManager {
     return this.clients.size;
   }
 
-  public addClient(res: ServerResponse, onClose?: () => void) {
-    this.clients.add(res);
-    logger.info({ clientCount: this.clients.size }, "SSE client connected");
+  public addClient(
+    res: ServerResponse,
+    userId: string,
+    allowedAccountIds: string[],
+    onDisconnect?: () => void
+  ) {
+    const client: SSEClient = {
+      res,
+      userId,
+      allowedAccountIds: new Set(allowedAccountIds),
+    };
+    this.clients.add(client);
+    logger.info({ clientCount: this.clients.size, userId }, "SSE client connected");
 
     res.on("close", () => {
-      this.clients.delete(res);
-      logger.info({ clientCount: this.clients.size }, "SSE client disconnected");
-      if (onClose) {
-        try {
-          onClose();
-        } catch {}
-      }
+      this.clients.delete(client);
+      logger.info({ clientCount: this.clients.size, userId }, "SSE client disconnected");
+      onDisconnect?.();
     });
   }
 
-  public broadcast(event: Omit<SSEEvent, "timestamp">) {
-    const fullEvent: SSEEvent = {
+  public grantAccountAccess(userId: string, accountId: string) {
+    for (const client of this.clients) {
+      if (client.userId === userId) {
+        client.allowedAccountIds.add(accountId);
+      }
+    }
+  }
+
+  public revokeAccountAccess(accountId: string) {
+    for (const client of this.clients) {
+      client.allowedAccountIds.delete(accountId);
+    }
+  }
+
+  public broadcast(event: SSEEvent) {
+    const payload: SSEEvent = {
       ...event,
       timestamp: Date.now(),
     };
-    const payload = `event: ${fullEvent.type}\ndata: ${JSON.stringify(fullEvent)}\n\n`;
+    const msg = `event: ${event.type}\ndata: ${JSON.stringify(payload)}\n\n`;
 
     for (const client of this.clients) {
+      if (event.accountId && !client.allowedAccountIds.has(event.accountId)) {
+        continue;
+      }
       try {
-        client.write(payload);
-      } catch (err) {
-        logger.error({ err }, "Failed to send SSE event to client");
+        client.res.write(msg);
+      } catch {
         this.clients.delete(client);
       }
     }
   }
 
   private startHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.clients) {
         try {
-          client.write(": ping\n\n");
+          client.res.write(": ping\n\n");
         } catch {
           this.clients.delete(client);
         }
       }
-    }, 15000);
-    this.heartbeatTimer.unref();
+    }, 25000);
   }
 }
 

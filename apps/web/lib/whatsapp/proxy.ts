@@ -1,3 +1,6 @@
+import { auth } from "@/auth";
+import { signUserToken } from "@/lib/auth/user-token";
+
 export function getServerUrl(): string {
   const raw = process.env.SERVER_URL?.trim();
   if (raw) return raw.replace(/\/+$/, "");
@@ -30,11 +33,16 @@ export async function proxyToService(
 ): Promise<Response> {
   let baseUrl = "";
   try {
+    const session = await auth();
+    if (!session?.user?.id) {
+      return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
     baseUrl = getServerUrl();
     const serverSecret = getServerSecret();
     const url = `${baseUrl}/whatsapp${subpath}`;
     const headers = new Headers(overrideOptions?.headers || (req ? req.headers : undefined));
     headers.set("x-server-secret", serverSecret);
+    headers.set("x-user-token", signUserToken(session.user.id));
 
     const contentType = req?.headers.get("content-type") || "";
     let body: BodyInit | null | undefined = overrideOptions?.body;

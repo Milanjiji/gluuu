@@ -7,12 +7,15 @@ import type { ServerModule } from "../../server.js";
 import { sseManager } from "../../sse.js";
 import {
   cleanJidNumber,
+  countAccountsByUser,
   deleteChat,
+  getAccountIdsByUser,
   getChat,
   getChats,
   getContact,
   getContacts,
   getMessages,
+  isAccountOwnedByUser,
   isChatHistoryComplete,
   isRealName,
   resolveCanonicalJid,
@@ -20,6 +23,8 @@ import {
   upsertChat,
 } from "./db.js";
 import { manager } from "./manager.js";
+
+const MAX_ACCOUNTS_PER_USER = 2;
 
 // Concurrency tracking for media downloads (max 2 per account, 10 total)
 let totalActiveDownloads = 0;
@@ -34,33 +39,46 @@ async function handleWhatsAppRequest(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
-  pathname: string
+  pathname: string,
+  userId: string
 ): Promise<boolean> {
   // GET /instances
   if (pathname === "/instances" && req.method === "GET") {
-    const instances = await manager.listAccounts();
+    const instances = await manager.listAccounts(userId);
     sendJson(res, 200, { success: true, instances });
     return true;
   }
 
   // POST /instances
   if (pathname === "/instances" && req.method === "POST") {
+    const currentCount = await countAccountsByUser(userId);
+    if (currentCount >= MAX_ACCOUNTS_PER_USER) {
+      sendJson(res, 409, {
+        success: false,
+        error: `Account limit reached (maximum ${MAX_ACCOUNTS_PER_USER} WhatsApp accounts per user).`,
+      });
+      return true;
+    }
     const body = await parseJsonBody<{ name?: string }>(req);
-    const inst = await manager.createAccount(body.name || "WhatsApp Account");
+    const inst = await manager.createAccount(body.name || "WhatsApp Account", userId);
     sendJson(res, 201, { success: true, instance: inst });
     return true;
   }
 
-  // POST /purge
+  // POST /purge (deletes only this user's accounts)
   if (pathname === "/purge" && req.method === "POST") {
-    await manager.purgeAll();
-    sendJson(res, 200, { success: true, message: "Purged all data" });
+    await manager.purgeUserAccounts(userId);
+    sendJson(res, 200, { success: true, message: "Deleted all your WhatsApp accounts" });
     return true;
   }
 
-  // POST /broadcast (internal broadcast)
+  // POST /broadcast (internal broadcast scoped to owned account)
   if (pathname === "/broadcast" && req.method === "POST") {
     const body = await parseJsonBody<{ type: string; accountId: string; data: unknown }>(req);
+    if (!body.accountId || !(await isAccountOwnedByUser(body.accountId, userId))) {
+      sendJson(res, 404, { success: false, error: "Instance not found" });
+      return true;
+    }
     sseManager.broadcast({
       type: body.type,
       accountId: body.accountId,
@@ -78,6 +96,11 @@ async function handleWhatsAppRequest(
 
   const id = decodeURIComponent(instMatch[1]);
   const subpath = instMatch[2] || "";
+
+  if (!(await isAccountOwnedByUser(id, userId))) {
+    sendJson(res, 404, { success: false, error: "Instance not found" });
+    return true;
+  }
 
   // GET /instances/:id
   if (subpath === "" && req.method === "GET") {
@@ -522,16 +545,21 @@ export function registerWhatsAppModule(prefix = "/whatsapp"): ServerModule {
   return {
     prefix,
     handleRoute: handleWhatsAppRequest,
-    onSseAttach: (url: URL) => {
+    getOwnedAccountIds: (userId: string) => getAccountIdsByUser(userId),
+    onSseAttach: (url: URL, userId: string) => {
       const accountId = url.searchParams.get("accountId");
       if (accountId) {
-        manager.connectIfIdleWithCreds(accountId, "sse-attach").catch(() => {});
+        void isAccountOwnedByUser(accountId, userId).then((owned) => {
+          if (owned) {
+            return manager.connectIfIdleWithCreds(accountId, "sse-attach");
+          }
+        }).catch(() => {});
       } else {
-        manager.connectAllIdleWithCreds("sse-attach").catch(() => {});
+        manager.connectAllIdleWithCreds("sse-attach", userId).catch(() => {});
       }
     },
-    onSseDisconnect: (clientId: string) => {
-      void manager.listAccounts().then((accounts) => {
+    onSseDisconnect: (clientId: string, userId: string) => {
+      void manager.listAccounts(userId).then((accounts) => {
         for (const acc of accounts) {
           try {
             manager.getInstance(acc.id).removeClient(clientId);

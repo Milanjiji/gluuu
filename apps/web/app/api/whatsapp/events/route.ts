@@ -1,6 +1,12 @@
+import { auth } from "@/auth";
+import { signUserToken } from "@/lib/auth/user-token";
 import { getServerSecret, getServerUrl } from "@/lib/whatsapp/proxy";
 
 export async function GET(request: Request) {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return Response.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  }
   const reqUrl = new URL(request.url);
   const search = reqUrl.search || "";
   try {
@@ -8,6 +14,7 @@ export async function GET(request: Request) {
     const upstream = await fetch(url, {
       headers: {
         "x-server-secret": getServerSecret(),
+        "x-user-token": signUserToken(session.user.id),
       },
       cache: "no-store",
     });

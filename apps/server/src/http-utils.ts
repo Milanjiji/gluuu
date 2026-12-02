@@ -6,7 +6,7 @@ export function sendJson(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": allowedOrigin,
-    "Access-Control-Allow-Headers": "Content-Type, x-server-secret",
+    "Access-Control-Allow-Headers": "Content-Type, x-server-secret, x-user-token",
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     Vary: "Origin",
   });

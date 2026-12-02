@@ -5,6 +5,7 @@ import { sendJson } from "./http-utils.js";
 import { logger } from "./logger.js";
 import { checkDbHealth } from "./pg.js";
 import { sseManager } from "./sse.js";
+import { verifyUserToken } from "./user-token.js";
 
 export interface ServerModule {
   prefix: string;
@@ -12,10 +13,12 @@ export interface ServerModule {
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
-    subpath: string
+    subpath: string,
+    userId: string
   ) => Promise<boolean> | boolean;
-  onSseAttach?: (url: URL) => void;
-  onSseDisconnect?: (clientId: string) => void;
+  getOwnedAccountIds?: (userId: string) => Promise<string[]>;
+  onSseAttach?: (url: URL, userId: string) => void;
+  onSseDisconnect?: (clientId: string, userId: string) => void;
 }
 
 export function createServer(modules: ServerModule[]) {
@@ -26,8 +29,8 @@ export function createServer(modules: ServerModule[]) {
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": env.allowedOrigin,
-        "Access-Control-Allow-Headers": "Content-Type, x-server-secret",
-        "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, x-server-secret, x-user-token",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
         Vary: "Origin",
       });
       res.end();
@@ -58,9 +61,23 @@ export function createServer(modules: ServerModule[]) {
       return;
     }
 
+    // Authenticate signed user token
+    const rawUserToken = req.headers["x-user-token"];
+    const userId = verifyUserToken(Array.isArray(rawUserToken) ? rawUserToken[0] : rawUserToken);
+    if (!userId) {
+      logger.warn({ ip: req.socket.remoteAddress, path: pathname }, "Unauthorized request: invalid or missing x-user-token");
+      sendJson(res, 401, { success: false, error: "Unauthorized: Invalid or missing user token" });
+      return;
+    }
+
     // SSE Stream endpoint: GET /events
     if (pathname === "/events" && req.method === "GET") {
       const clientId = url.searchParams.get("clientId") || `sse_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const ownedLists = await Promise.all(
+        modules.map((mod) => (mod.getOwnedAccountIds ? mod.getOwnedAccountIds(userId) : Promise.resolve([])))
+      );
+      const allowedAccountIds = ownedLists.flat();
+
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
@@ -70,14 +87,14 @@ export function createServer(modules: ServerModule[]) {
         "X-Accel-Buffering": "no",
       });
       res.write(": connected\n\n");
-      sseManager.addClient(res, () => {
+      sseManager.addClient(res, userId, allowedAccountIds, () => {
         for (const mod of modules) {
-          mod.onSseDisconnect?.(clientId);
+          mod.onSseDisconnect?.(clientId, userId);
         }
       });
 
       for (const mod of modules) {
-        mod.onSseAttach?.(url);
+        mod.onSseAttach?.(url, userId);
       }
       return;
     }
@@ -86,7 +103,7 @@ export function createServer(modules: ServerModule[]) {
       for (const mod of modules) {
         if (pathname === mod.prefix || pathname.startsWith(`${mod.prefix}/`)) {
           const subpath = pathname.slice(mod.prefix.length) || "/";
-          const handled = await mod.handleRoute(req, res, url, subpath);
+          const handled = await mod.handleRoute(req, res, url, subpath, userId);
           if (handled) return;
         }
       }
