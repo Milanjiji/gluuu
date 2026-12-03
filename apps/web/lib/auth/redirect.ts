@@ -1,6 +1,6 @@
 export function sanitizeCallbackUrl(
   raw: string | null | undefined,
-  fallback = "/whatsapp"
+  fallback = "/dashboard"
 ): string {
   if (!raw) return fallback;
   const trimmed = raw.trim();

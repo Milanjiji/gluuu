@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import Header from "@/components/header";
 import PhoneWindow, { WhatsAppInstance } from "@/components/whatsapp/phone-window";
 import { useWhatsAppContext } from "@/components/whatsapp/whatsapp-provider";
 import { useToast } from "@/components/ui/toast-provider";
@@ -397,8 +396,7 @@ export default function WhatsAppManagerPage() {
   const secondaryInstance = instances[1];
 
   return (
-    <div className="h-screen bg-[var(--bg-page)] text-[var(--text-main)] transition-colors duration-200 flex flex-col overflow-hidden select-none">
-      <Header />
+    <div className="h-full min-h-0 flex flex-col overflow-hidden select-none">
 
       {/* Main Workspace: Fills all leftover vertical space */}
       <main className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 gap-2.5 max-w-[1700px] w-full mx-auto">

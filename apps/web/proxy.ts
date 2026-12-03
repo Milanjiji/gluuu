@@ -26,13 +26,13 @@ export const proxy = auth((req) => {
   if (pathname === "/login" && isLoggedIn) {
     const target = sanitizeCallbackUrl(
       req.nextUrl.searchParams.get("callbackUrl"),
-      "/whatsapp"
+      "/dashboard"
     );
     return NextResponse.redirect(new URL(target, req.url));
   }
 
   if (!isPublicPath(pathname) && !isLoggedIn) {
-    const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`, "/whatsapp");
+    const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`, "/dashboard");
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("callbackUrl", callbackUrl);
     return NextResponse.redirect(loginUrl);

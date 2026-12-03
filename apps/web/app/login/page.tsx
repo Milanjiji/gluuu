@@ -10,7 +10,7 @@ async function LoginContent({
   searchParams: Promise<{ callbackUrl?: string; verified?: string; error?: string }>;
 }) {
   const params = await searchParams;
-  const callbackUrl = sanitizeCallbackUrl(params.callbackUrl, "/whatsapp");
+  const callbackUrl = sanitizeCallbackUrl(params.callbackUrl, "/dashboard");
   const googleEnabled = isGoogleAuthConfigured();
   const initialVerified = params.verified === "1";
   const initialError = params.error ? "Unable to sign in. Please try again." : undefined;
