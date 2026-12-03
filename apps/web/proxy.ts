@@ -32,9 +32,11 @@ export const proxy = auth((req) => {
   }
 
   if (!isPublicPath(pathname) && !isLoggedIn) {
-    const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`, "/dashboard");
     const loginUrl = new URL("/login", req.url);
-    loginUrl.searchParams.set("callbackUrl", callbackUrl);
+    if (pathname !== "/") {
+      const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`, "/dashboard");
+      loginUrl.searchParams.set("callbackUrl", callbackUrl);
+    }
     return NextResponse.redirect(loginUrl);
   }
 
