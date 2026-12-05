@@ -1,0 +1,863 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Edit3,
+  Loader2,
+  Package,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useToast } from "@/components/ui/toast-provider";
+import {
+  AccountingSelect,
+  DeleteConfirmModal,
+} from "@/components/accounting/accounting-ui";
+import { formatINR } from "@/components/accounting/format";
+
+type ItemType = "product" | "service";
+type ItemTypeFilter = "all" | ItemType;
+
+interface AccountingItem {
+  id: string;
+  name: string;
+  description: string | null;
+  type: ItemType;
+  unit: string;
+  sale_price: number;
+  purchase_price: number | null;
+  gst_rate: number;
+  hsn_code: string | null;
+  track_stock: boolean;
+  stock_qty: number;
+}
+
+interface ItemFormState {
+  name: string;
+  type: ItemType;
+  unit: string;
+  sale_price: string;
+  purchase_price: string;
+  gst_rate: "0" | "5" | "12" | "18" | "28";
+  hsn_code: string;
+  track_stock: boolean;
+  stock_qty: string;
+}
+
+const EMPTY_FORM: ItemFormState = {
+  name: "",
+  type: "product",
+  unit: "pcs",
+  sale_price: "0",
+  purchase_price: "",
+  gst_rate: "18",
+  hsn_code: "",
+  track_stock: false,
+  stock_qty: "0",
+};
+
+const ITEM_TYPE_OPTIONS: { value: ItemType; label: string }[] = [
+  { value: "product", label: "Product" },
+  { value: "service", label: "Service" },
+];
+
+const GST_RATE_OPTIONS: {
+  value: "0" | "5" | "12" | "18" | "28";
+  label: string;
+}[] = [
+  { value: "0", label: "0% GST (Exempt)" },
+  { value: "5", label: "5% GST" },
+  { value: "12", label: "12% GST" },
+  { value: "18", label: "18% GST" },
+  { value: "28", label: "28% GST" },
+];
+
+const TYPE_FILTERS: { value: ItemTypeFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "product", label: "Products" },
+  { value: "service", label: "Services" },
+];
+
+function ItemTypeBadge({ type }: { type: ItemType }) {
+  const cls =
+    type === "product"
+      ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+      : "bg-emerald-500/10 text-emerald-600";
+
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] uppercase font-mono font-medium tracking-wider ${cls}`}
+    >
+      {type}
+    </span>
+  );
+}
+
+function StockBadge({ item }: { item: AccountingItem }) {
+  if (!item.track_stock) {
+    return <span className="text-[var(--text-faint)] font-mono">—</span>;
+  }
+  const hasStock = item.stock_qty > 0;
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold ${
+        hasStock
+          ? "bg-emerald-500/10 text-emerald-600"
+          : "bg-rose-500/10 text-rose-600"
+      }`}
+    >
+      {item.stock_qty} {item.unit}
+    </span>
+  );
+}
+
+export function ItemsManager() {
+  const router = useRouter();
+  const toast = useToast();
+
+  const [items, setItems] = useState<AccountingItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<ItemTypeFilter>("all");
+
+  // Modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<AccountingItem | null>(null);
+  const [form, setForm] = useState<ItemFormState>(EMPTY_FORM);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [shakeForm, setShakeForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Delete state
+  const [deleteTarget, setDeleteTarget] = useState<AccountingItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const fetchItems = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({ limit: "100" });
+      if (typeFilter !== "all") qs.set("type", typeFilter);
+      if (debouncedSearch) qs.set("search", debouncedSearch);
+
+      const res = await fetch(`/api/accounting/items?${qs.toString()}`);
+      if (res.status === 401) {
+        router.push("/login?callbackUrl=/accounting/items");
+        return;
+      }
+      const data = (await res.json()) as {
+        success?: boolean;
+        items?: AccountingItem[];
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        toast.show({
+          title: data.error || "Failed to load items",
+          variant: "error",
+        });
+        return;
+      }
+      setItems(data.items || []);
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setLoading(false);
+    }
+  }, [typeFilter, debouncedSearch, router, toast]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const qs = new URLSearchParams({ limit: "100" });
+    if (typeFilter !== "all") qs.set("type", typeFilter);
+    if (debouncedSearch) qs.set("search", debouncedSearch);
+
+    fetch(`/api/accounting/items?${qs.toString()}`, {
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          router.push("/login?callbackUrl=/accounting/items");
+          return;
+        }
+        const data = (await res.json()) as {
+          success?: boolean;
+          items?: AccountingItem[];
+          error?: string;
+        };
+        if (!res.ok || !data.success) {
+          toast.show({
+            title: data.error || "Failed to load items",
+            variant: "error",
+          });
+          return;
+        }
+        setItems(data.items || []);
+      })
+      .catch((err) => {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        toast.show({ title: "Unable to reach server", variant: "error" });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [typeFilter, debouncedSearch, router, toast]);
+
+  const openCreateModal = () => {
+    setEditingItem(null);
+    setForm(EMPTY_FORM);
+    setNameError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (item: AccountingItem) => {
+    const rateStr = String(Math.round(item.gst_rate));
+    const safeRate = (
+      ["0", "5", "12", "18", "28"].includes(rateStr) ? rateStr : "18"
+    ) as "0" | "5" | "12" | "18" | "28";
+
+    setEditingItem(item);
+    setForm({
+      name: item.name,
+      type: item.type,
+      unit: item.unit || "pcs",
+      sale_price: String(item.sale_price ?? 0),
+      purchase_price:
+        item.purchase_price !== null && item.purchase_price !== undefined
+          ? String(item.purchase_price)
+          : "",
+      gst_rate: safeRate,
+      hsn_code: item.hsn_code || "",
+      track_stock: Boolean(item.track_stock),
+      stock_qty: String(item.stock_qty ?? 0),
+    });
+    setNameError(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = useCallback(() => {
+    if (saving) return;
+    setModalOpen(false);
+  }, [saving]);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeModal();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen, closeModal]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
+      setNameError("Item name is required");
+      setShakeForm(true);
+      setTimeout(() => setShakeForm(false), 300);
+      return;
+    }
+
+    const salePrice = Number(form.sale_price || "0");
+    if (!Number.isFinite(salePrice) || salePrice < 0) {
+      toast.show({ title: "Sale price must be 0 or greater", variant: "error" });
+      return;
+    }
+
+    const purchasePrice =
+      form.purchase_price.trim() === "" ? null : Number(form.purchase_price);
+    if (
+      purchasePrice !== null &&
+      (!Number.isFinite(purchasePrice) || purchasePrice < 0)
+    ) {
+      toast.show({
+        title: "Purchase price must be 0 or greater",
+        variant: "error",
+      });
+      return;
+    }
+
+    const stockQty = form.track_stock ? Number(form.stock_qty || "0") : 0;
+    if (!Number.isFinite(stockQty)) {
+      toast.show({ title: "Invalid stock quantity", variant: "error" });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        name: trimmedName,
+        type: form.type,
+        unit: form.unit.trim() || "pcs",
+        sale_price: salePrice,
+        purchase_price: purchasePrice,
+        gst_rate: Number(form.gst_rate),
+        hsn_code: form.hsn_code.trim() || null,
+        track_stock: form.track_stock,
+        stock_qty: stockQty,
+      };
+
+      const url = editingItem
+        ? `/api/accounting/items/${editingItem.id}`
+        : "/api/accounting/items";
+      const method = editingItem ? "PATCH" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.status === 401) {
+        router.push("/login?callbackUrl=/accounting/items");
+        return;
+      }
+
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        toast.show({
+          title: data.error || "Failed to save item",
+          variant: "error",
+        });
+        setSaving(false);
+        return;
+      }
+
+      toast.show({
+        title: editingItem ? "Item updated" : "Item created",
+        variant: "success",
+      });
+      setModalOpen(false);
+      setSaving(false);
+      await fetchItems();
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/accounting/items/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      if (res.status === 401) {
+        router.push("/login?callbackUrl=/accounting/items");
+        return;
+      }
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        toast.show({
+          title: data.error || "Failed to delete item",
+          variant: "error",
+        });
+        setDeleting(false);
+        return;
+      }
+      toast.show({ title: "Item deleted", variant: "success" });
+      setDeleteTarget(null);
+      setDeleting(false);
+      await fetchItems();
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Header Row */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-main)]">
+            Items &amp; Services
+          </h1>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            Manage products, services, GST slabs, HSN codes, and stock tracking.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1 sm:flex-initial sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, HSN code..."
+              className="w-full pl-8 pr-8 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B] transition-colors"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Type Filter Segmented Control */}
+          <div className="inline-flex p-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            {TYPE_FILTERS.map((f) => {
+              const active = typeFilter === f.value;
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  onClick={() => setTypeFilter(f.value)}
+                  className={`px-2.5 py-1.5 text-xs rounded-[2px] transition-all duration-150 cursor-pointer ${
+                    active
+                      ? "bg-[#6B5B7B] text-white shadow-xs font-semibold"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Primary Gold CTA */}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Item</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Content Area */}
+      {loading ? (
+        <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-3">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="h-11 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse"
+            />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="p-10 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-4">
+          <div className="w-10 h-10 mx-auto rounded-[2px] bg-[#6B5B7B]/10 border border-[#6B5B7B]/20 text-[#6B5B7B] flex items-center justify-center">
+            <Package className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-[var(--text-main)]">
+              No items found
+            </p>
+            <p className="text-xs text-[var(--text-muted)]">
+              {debouncedSearch || typeFilter !== "all"
+                ? "Try adjusting your search or filter."
+                : "Add your first product or service to use in invoices."}
+            </p>
+          </div>
+          {!debouncedSearch && typeFilter === "all" && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Item</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden md:block rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-mono uppercase tracking-wider text-[10px]">
+                  <th className="py-3 px-4">Name</th>
+                  <th className="py-3 px-4">Type</th>
+                  <th className="py-3 px-4">Unit</th>
+                  <th className="py-3 px-4 text-right">Sale Price</th>
+                  <th className="py-3 px-4 text-right">Purchase Price</th>
+                  <th className="py-3 px-4">GST Rate</th>
+                  <th className="py-3 px-4">HSN</th>
+                  <th className="py-3 px-4">Stock</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {items.map((item) => (
+                  <tr
+                    key={item.id}
+                    className="hover:bg-[var(--bg-elevated)]/50 transition-colors"
+                  >
+                    <td className="py-3 px-4 font-medium text-[var(--text-main)]">
+                      {item.name}
+                    </td>
+                    <td className="py-3 px-4">
+                      <ItemTypeBadge type={item.type} />
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
+                      {item.unit}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-right text-[var(--text-main)]">
+                      {formatINR(item.sale_price)}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-right text-[var(--text-muted)]">
+                      {item.purchase_price !== null
+                        ? formatINR(item.purchase_price)
+                        : "—"}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[var(--text-main)]">
+                      {item.gst_rate}%
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
+                      {item.hsn_code || "—"}
+                    </td>
+                    <td className="py-3 px-4">
+                      <StockBadge item={item} />
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                          title="Edit item"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                          title="Delete item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Card List */}
+          <div className="md:hidden space-y-3">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] transition-colors duration-150 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text-main)]">
+                      {item.name}
+                    </p>
+                    <div className="mt-1 flex items-center gap-2">
+                      <ItemTypeBadge type={item.type} />
+                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                        {item.gst_rate}% GST
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item)}
+                      className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                      aria-label="Edit item"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(item)}
+                      className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                      aria-label="Delete item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-[var(--border-subtle)]">
+                  <div>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      Sale Price
+                    </span>
+                    <span className="font-mono text-[var(--text-main)]">
+                      {formatINR(item.sale_price)} / {item.unit}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      Purchase Price
+                    </span>
+                    <span className="font-mono text-[var(--text-main)]">
+                      {item.purchase_price !== null
+                        ? formatINR(item.purchase_price)
+                        : "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      HSN Code
+                    </span>
+                    <span className="font-mono text-[var(--text-main)]">
+                      {item.hsn_code || "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      Stock
+                    </span>
+                    <StockBadge item={item} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Create / Edit Item Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-pop-in">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className={`w-full max-w-md max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] rounded-[2px] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5 ${
+              shakeForm ? "animate-shake" : ""
+            }`}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-bold text-[var(--text-main)]">
+                {editingItem ? "Edit Item" : "New Item"}
+              </h2>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={closeModal}
+                className="p-1 rounded-[2px] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40 transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={form.name}
+                  onChange={(e) => {
+                    setForm({ ...form, name: e.target.value });
+                    if (nameError) setNameError(null);
+                  }}
+                  placeholder="e.g. Consulting Retainer"
+                  className={`w-full px-3 py-2 text-sm rounded-[2px] border text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none transition-colors ${
+                    nameError
+                      ? "border-rose-500 bg-rose-500/5 focus:ring-1 focus:ring-rose-500"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  }`}
+                />
+                {nameError && (
+                  <p className="text-[11px] text-rose-500 font-medium">
+                    {nameError}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Type
+                  </label>
+                  <AccountingSelect
+                    ariaLabel="Item type"
+                    value={form.type}
+                    options={ITEM_TYPE_OPTIONS}
+                    onChange={(val) => setForm({ ...form, type: val })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Unit
+                  </label>
+                  <input
+                    type="text"
+                    value={form.unit}
+                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
+                    placeholder="pcs, kg, hr"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Sale Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.sale_price}
+                    onChange={(e) =>
+                      setForm({ ...form, sale_price: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Purchase Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.purchase_price}
+                    onChange={(e) =>
+                      setForm({ ...form, purchase_price: e.target.value })
+                    }
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    GST Rate
+                  </label>
+                  <AccountingSelect
+                    ariaLabel="GST Rate"
+                    value={form.gst_rate}
+                    options={GST_RATE_OPTIONS}
+                    onChange={(val) => setForm({ ...form, gst_rate: val })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    HSN / SAC Code
+                  </label>
+                  <input
+                    type="text"
+                    value={form.hsn_code}
+                    onChange={(e) =>
+                      setForm({ ...form, hsn_code: e.target.value })
+                    }
+                    placeholder="e.g. 998314"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+              </div>
+
+              {/* Rectangular 2px Track Stock Toggle */}
+              <div className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-main)]">
+                      Track Stock
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Monitor available inventory quantity
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.track_stock}
+                    onClick={() =>
+                      setForm({ ...form, track_stock: !form.track_stock })
+                    }
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                      form.track_stock
+                        ? "bg-[#6B5B7B]"
+                        : "bg-[var(--border-subtle)]"
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
+                        form.track_stock ? "translate-x-5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {form.track_stock && (
+                  <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)] animate-slide-down">
+                    <label className="block text-xs font-medium text-[var(--text-main)]">
+                      Stock Quantity ({form.unit || "pcs"})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={form.stock_qty}
+                      onChange={(e) =>
+                        setForm({ ...form, stock_qty: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={closeModal}
+                  className="px-4 py-2 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingItem ? "Save Changes" : "Create Item"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirm Modal */}
+      <DeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete item?"
+        description={`Are you sure you want to delete "${deleteTarget?.name || ""}"? Existing invoices keep their line-item snapshot.`}
+        deleting={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
+    </main>
+  );
+}

@@ -25,6 +25,12 @@ export const authConfig: NextAuthConfig = {
     async session({ session, token }) {
       if (token?.userId && session.user) {
         session.user.id = String(token.userId);
+        session.user.role =
+          token.role === "accountant" ||
+          token.role === "staff" ||
+          token.role === "owner"
+            ? token.role
+            : "owner";
       }
       return session;
     },

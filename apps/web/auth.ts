@@ -13,10 +13,19 @@ import {
 } from "./lib/auth/rate-limit";
 import { query, withTransaction } from "./lib/db";
 
+export type UserRole = "owner" | "accountant" | "staff";
+
+export function normalizeUserRole(val: unknown): UserRole {
+  return val === "accountant" || val === "staff" || val === "owner"
+    ? val
+    : "owner";
+}
+
 declare module "next-auth" {
   interface Session {
     user: {
       id: string;
+      role: UserRole;
     } & DefaultSession["user"];
   }
 }
@@ -224,6 +233,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user?.id) {
         token.userId = user.id;
         token.issuedAt = Date.now();
+        try {
+          const roleRes = await query<{ role: string | null }>(
+            `SELECT role FROM auth_users WHERE id = $1 LIMIT 1`,
+            [user.id]
+          );
+          token.role = normalizeUserRole(roleRes.rows[0]?.role);
+        } catch {
+          token.role = "owner";
+        }
         return token;
       }
 
@@ -233,12 +251,26 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           password_changed_at: string | null;
           name: string | null;
           image: string | null;
+          role?: string | null;
         }>(
-          `SELECT deleted_at, password_changed_at, name, image
+          `SELECT deleted_at, password_changed_at, name, image, role
            FROM auth_users
            WHERE id = $1
            LIMIT 1`,
           [String(token.userId)]
+        ).catch(() =>
+          query<{
+            deleted_at: string | null;
+            password_changed_at: string | null;
+            name: string | null;
+            image: string | null;
+          }>(
+            `SELECT deleted_at, password_changed_at, name, image
+             FROM auth_users
+             WHERE id = $1
+             LIMIT 1`,
+            [String(token.userId)]
+          )
         );
 
         const row = res.rows[0];
@@ -256,6 +288,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         token.name = row.name ?? token.name;
         token.picture = row.image ?? token.picture;
+        token.role = normalizeUserRole((row as { role?: string | null }).role);
       }
 
       return token;
@@ -266,6 +299,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       if (session.user) {
         session.user.id = String(token.userId);
+        session.user.role = normalizeUserRole(token.role);
         if (token.name) session.user.name = String(token.name);
         if (token.picture) session.user.image = String(token.picture);
       }
