@@ -7,7 +7,16 @@ import { BarChart3, Download, RefreshCw } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { formatINR, round2 } from "@/components/accounting/format";
+import {
+  Gstr1View,
+  Gstr3bView,
+  TrialBalanceView,
+  type Gstr1Data,
+  type Gstr3bData,
+  type TrialBalanceData,
+} from "@/components/accounting/gst-reports-views";
 
+type ReportView = "overview" | "gstr1" | "gstr3b" | "trial_balance";
 type DatePreset = "fy" | "month" | "last_month" | "quarter" | "custom";
 
 interface ReportSummary {
@@ -115,14 +124,20 @@ export function ReportsManager() {
   const toast = useToast();
 
   const [fyStartMonth, setFyStartMonth] = useState(4);
+  const [activeView, setActiveView] = useState<ReportView>("overview");
   const [preset, setPreset] = useState<DatePreset>("fy");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [asofDate, setAsofDate] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [summary, setSummary] = useState<ReportSummary | null>(null);
   const [invoices, setInvoices] = useState<InvoiceBucketRow[]>([]);
+  const [gstr1Data, setGstr1Data] = useState<Gstr1Data | null>(null);
+  const [gstr3bData, setGstr3bData] = useState<Gstr3bData | null>(null);
+  const [trialBalanceData, setTrialBalanceData] =
+    useState<TrialBalanceData | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   // Load financial year start month from settings once and initialize range client-side
@@ -139,12 +154,14 @@ export function ReportsManager() {
         const fyRange = computePresetRange("fy", m);
         setFromDate(fyRange.from);
         setToDate(fyRange.to);
+        setAsofDate(fyRange.to);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
         const fyRange = computePresetRange("fy", 4);
         setFromDate(fyRange.from);
         setToDate(fyRange.to);
+        setAsofDate(fyRange.to);
       });
     return () => controller.abort();
   }, []);
@@ -153,48 +170,133 @@ export function ReportsManager() {
     if (!fromDate || !toDate) return;
     const controller = new AbortController();
     const qs = new URLSearchParams({ from: fromDate, to: toDate });
-    const invQs = new URLSearchParams({ limit: "100", from: fromDate, to: toDate });
 
-    Promise.all([
-      fetch(`/api/accounting/reports/summary?${qs.toString()}`, {
+    if (activeView === "overview") {
+      const invQs = new URLSearchParams({ limit: "100", from: fromDate, to: toDate });
+      Promise.all([
+        fetch(`/api/accounting/reports/summary?${qs.toString()}`, {
+          signal: controller.signal,
+        }),
+        fetch(`/api/accounting/invoices?${invQs.toString()}`, {
+          signal: controller.signal,
+        }),
+      ])
+        .then(async ([sumRes, invRes]) => {
+          if (sumRes.status === 401 || invRes.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const [sumData, invData] = await Promise.all([
+            sumRes.json(),
+            invRes.json(),
+          ]);
+          if (!sumRes.ok || !sumData?.success) {
+            const msg = sumData?.error || "Failed to load report summary";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setSummary(sumData as ReportSummary);
+          setInvoices(
+            invData?.success ? ((invData.invoices || []) as InvoiceBucketRow[]) : []
+          );
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else if (activeView === "gstr1") {
+      fetch(`/api/accounting/reports/gstr1?${qs.toString()}`, {
         signal: controller.signal,
-      }),
-      fetch(`/api/accounting/invoices?${invQs.toString()}`, {
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            const msg = data?.error || "Failed to load GSTR-1 report";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setGstr1Data(data as Gstr1Data);
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else if (activeView === "gstr3b") {
+      fetch(`/api/accounting/reports/gstr3b?${qs.toString()}`, {
         signal: controller.signal,
-      }),
-    ])
-      .then(async ([sumRes, invRes]) => {
-        if (sumRes.status === 401 || invRes.status === 401) {
-          router.push("/login?callbackUrl=/accounting/reports");
-          return;
-        }
-        const [sumData, invData] = await Promise.all([
-          sumRes.json(),
-          invRes.json(),
-        ]);
-        if (!sumRes.ok || !sumData?.success) {
-          const msg = sumData?.error || "Failed to load report summary";
-          setErrorMsg(msg);
-          toast.show({ title: msg, variant: "error" });
-          return;
-        }
-        setErrorMsg(null);
-        setSummary(sumData as ReportSummary);
-        setInvoices(
-          invData?.success ? ((invData.invoices || []) as InvoiceBucketRow[]) : []
-        );
       })
-      .catch((err) => {
-        if ((err as { name?: string })?.name === "AbortError") return;
-        setErrorMsg("Unable to reach server");
-        toast.show({ title: "Unable to reach server", variant: "error" });
+        .then(async (res) => {
+          if (res.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            const msg = data?.error || "Failed to load GSTR-3B report";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setGstr3bData(data as Gstr3bData);
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else {
+      const tbQs = new URLSearchParams();
+      if (asofDate) tbQs.set("asof", asofDate);
+      fetch(`/api/accounting/reports/trial-balance?${tbQs.toString()}`, {
+        signal: controller.signal,
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+        .then(async (res) => {
+          if (res.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            const msg = data?.error || "Failed to load trial balance";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setTrialBalanceData(data as TrialBalanceData);
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }
 
     return () => controller.abort();
-  }, [fromDate, toDate, reloadTick, router, toast]);
+  }, [activeView, fromDate, toDate, asofDate, reloadTick, router, toast]);
 
   const handlePresetChange = (next: DatePreset) => {
     setPreset(next);
@@ -282,7 +384,108 @@ export function ReportsManager() {
     return { rows, max };
   }, [summary]);
 
+  const downloadCsv = (lines: string[], filename: string) => {
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleExportCsv = () => {
+    if (activeView === "gstr1" && gstr1Data) {
+      const lines: string[] = [];
+      lines.push(
+        ["GSTR-1 Outward Supplies", `${gstr1Data.range.from} to ${gstr1Data.range.to}`]
+          .map(csvCell)
+          .join(",")
+      );
+      lines.push("");
+      lines.push(
+        ["Rate %", "Taxable Value", "IGST", "CGST", "SGST", "Total Tax", "Invoices"]
+          .map(csvCell)
+          .join(",")
+      );
+      for (const r of gstr1Data.summary_by_rate) {
+        lines.push(
+          [r.gst_rate, r.taxable_value, r.igst_amount, r.cgst_amount, r.sgst_amount, r.total_tax, r.invoice_count]
+            .map(csvCell)
+            .join(",")
+        );
+      }
+      lines.push(
+        [
+          "TOTAL",
+          gstr1Data.totals.taxable_value,
+          gstr1Data.totals.igst,
+          gstr1Data.totals.cgst,
+          gstr1Data.totals.sgst,
+          gstr1Data.totals.total_tax,
+          gstr1Data.totals.invoice_count,
+        ]
+          .map(csvCell)
+          .join(",")
+      );
+      lines.push("");
+      lines.push(["B2B / B2C Invoices", "Invoice #", "Date", "Customer", "GSTIN", "Taxable", "Tax", "Total"].map(csvCell).join(","));
+      for (const row of gstr1Data.b2b) {
+        lines.push(["B2B", row.invoice_number, row.issue_date, row.customer_name, row.customer_gstin || "", row.taxable_value, row.tax_amount, row.total].map(csvCell).join(","));
+      }
+      for (const row of gstr1Data.b2c) {
+        lines.push(["B2C", row.invoice_number, row.issue_date, row.customer_name, "", row.taxable_value, row.tax_amount, row.total].map(csvCell).join(","));
+      }
+      downloadCsv(lines, `gluuu-gstr1-${gstr1Data.range.from}-${gstr1Data.range.to}.csv`);
+      toast.show({ title: "GSTR-1 CSV exported", variant: "success" });
+      return;
+    }
+
+    if (activeView === "gstr3b" && gstr3bData) {
+      const lines: string[] = [];
+      lines.push(
+        ["GSTR-3B Summary", `${gstr3bData.range.from} to ${gstr3bData.range.to}`]
+          .map(csvCell)
+          .join(",")
+      );
+      lines.push("");
+      lines.push(["3.1 Outward Taxable Supplies", "Amount"].map(csvCell).join(","));
+      lines.push(["Taxable Value", gstr3bData.outward.taxable_value].map(csvCell).join(","));
+      lines.push(["Nil / Exempt", gstr3bData.outward.nil_exempt].map(csvCell).join(","));
+      lines.push(["IGST", gstr3bData.outward.igst].map(csvCell).join(","));
+      lines.push(["CGST", gstr3bData.outward.cgst].map(csvCell).join(","));
+      lines.push(["SGST", gstr3bData.outward.sgst].map(csvCell).join(","));
+      lines.push(["Total Tax", gstr3bData.outward.total_tax].map(csvCell).join(","));
+      lines.push(["Total Outward", gstr3bData.outward.total].map(csvCell).join(","));
+      lines.push("");
+      lines.push(["4. Eligible ITC Category", "GST Amount"].map(csvCell).join(","));
+      for (const [cat, amt] of Object.entries(gstr3bData.itc.by_category)) {
+        lines.push([cat.toUpperCase(), amt].map(csvCell).join(","));
+      }
+      lines.push(["Total ITC", gstr3bData.itc.total].map(csvCell).join(","));
+      lines.push(["Net GST Payable", gstr3bData.net_payable].map(csvCell).join(","));
+      downloadCsv(lines, `gluuu-gstr3b-${gstr3bData.range.from}-${gstr3bData.range.to}.csv`);
+      toast.show({ title: "GSTR-3B CSV exported", variant: "success" });
+      return;
+    }
+
+    if (activeView === "trial_balance" && trialBalanceData) {
+      const lines: string[] = [];
+      lines.push(["Trial Balance", `As of ${trialBalanceData.asof}`].map(csvCell).join(","));
+      lines.push("");
+      lines.push(["Account", "Debit", "Credit"].map(csvCell).join(","));
+      for (const r of trialBalanceData.rows) {
+        lines.push([r.account, r.debit, r.credit].map(csvCell).join(","));
+      }
+      lines.push(["TOTAL", trialBalanceData.totals.debit, trialBalanceData.totals.credit].map(csvCell).join(","));
+      lines.push(["Difference", trialBalanceData.difference, trialBalanceData.balanced ? "Balanced" : "Unbalanced"].map(csvCell).join(","));
+      downloadCsv(lines, `gluuu-trial-balance-${trialBalanceData.asof}.csv`);
+      toast.show({ title: "Trial Balance CSV exported", variant: "success" });
+      return;
+    }
+
     if (!summary) return;
     const lines: string[] = [];
     lines.push(["Gluuu Accounting Report", `${summary.range.from} to ${summary.range.to}`].map(csvCell).join(","));
@@ -310,18 +513,24 @@ export function ReportsManager() {
       lines.push([row.name, row.invoice_count, row.pending_total].map(csvCell).join(","));
     }
 
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const today = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `gluuu-report-${today}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadCsv(lines, `gluuu-report-${today}.csv`);
     toast.show({ title: "Report CSV exported", variant: "success" });
   };
+
+  const exportDisabled =
+    loading ||
+    (activeView === "overview" && !summary) ||
+    (activeView === "gstr1" && !gstr1Data) ||
+    (activeView === "gstr3b" && !gstr3bData) ||
+    (activeView === "trial_balance" && !trialBalanceData);
+
+  const exportLabel =
+    activeView === "gstr1"
+      ? "Export GSTR-1 CSV"
+      : activeView === "gstr3b"
+      ? "Export GSTR-3B CSV"
+      : "Export CSV";
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -337,48 +546,101 @@ export function ReportsManager() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="w-44">
-            <AccountingSelect
-              ariaLabel="Date range preset"
-              value={preset}
-              options={PRESET_OPTIONS}
-              onChange={handlePresetChange}
-            />
-          </div>
+          {activeView === "trial_balance" ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-[var(--text-muted)]">As of</span>
+              <input
+                type="date"
+                aria-label="As of date"
+                value={asofDate}
+                onChange={(e) => {
+                  setLoading(true);
+                  setAsofDate(e.target.value);
+                }}
+                className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
+              />
+            </div>
+          ) : (
+            <>
+              <div className="w-44">
+                <AccountingSelect
+                  ariaLabel="Date range preset"
+                  value={preset}
+                  options={PRESET_OPTIONS}
+                  onChange={handlePresetChange}
+                />
+              </div>
 
-          <input
-            type="date"
-            aria-label="From date"
-            value={fromDate}
-            onChange={(e) => {
-              setPreset("custom");
-              setLoading(true);
-              setFromDate(e.target.value);
-            }}
-            className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
-          />
-          <span className="text-xs text-[var(--text-muted)]">to</span>
-          <input
-            type="date"
-            aria-label="To date"
-            value={toDate}
-            onChange={(e) => {
-              setPreset("custom");
-              setLoading(true);
-              setToDate(e.target.value);
-            }}
-            className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
-          />
+              <input
+                type="date"
+                aria-label="From date"
+                value={fromDate}
+                onChange={(e) => {
+                  setPreset("custom");
+                  setLoading(true);
+                  setFromDate(e.target.value);
+                }}
+                className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
+              />
+              <span className="text-xs text-[var(--text-muted)]">to</span>
+              <input
+                type="date"
+                aria-label="To date"
+                value={toDate}
+                onChange={(e) => {
+                  setPreset("custom");
+                  setLoading(true);
+                  setToDate(e.target.value);
+                }}
+                className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
+              />
+            </>
+          )}
 
           <button
             type="button"
-            disabled={!summary || loading}
+            disabled={exportDisabled}
             onClick={handleExportCsv}
             className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 min-h-[40px]"
           >
             <Download className="w-4 h-4" />
-            <span>Export CSV</span>
+            <span>{exportLabel}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Segmented View Switcher: Overview | GSTR-1 | GSTR-3B */}
+      <div>
+        <div className="inline-flex p-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+          {(
+            [
+              { id: "overview", label: "Overview" },
+              { id: "gstr1", label: "GSTR-1" },
+              { id: "gstr3b", label: "GSTR-3B" },
+              { id: "trial_balance", label: "Trial Balance" },
+            ] as const
+          ).map((tab) => {
+            const active = activeView === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  if (active) return;
+                  setLoading(true);
+                  setErrorMsg(null);
+                  setActiveView(tab.id);
+                }}
+                className={`px-3 py-1.5 text-xs rounded-[2px] transition-all duration-150 cursor-pointer min-h-[34px] ${
+                  active
+                    ? "bg-[#6B5B7B] text-white shadow-xs font-semibold"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -397,7 +659,11 @@ export function ReportsManager() {
             <div className="h-64 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
           </div>
         </div>
-      ) : errorMsg || !summary ? (
+      ) : errorMsg ||
+        (activeView === "overview" && !summary) ||
+        (activeView === "gstr1" && !gstr1Data) ||
+        (activeView === "gstr3b" && !gstr3bData) ||
+        (activeView === "trial_balance" && !trialBalanceData) ? (
         <div className="p-8 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-3">
           <p className="text-sm font-semibold text-[var(--text-main)]">
             {errorMsg || "Unable to load report"}
@@ -411,7 +677,13 @@ export function ReportsManager() {
             <span>Retry</span>
           </button>
         </div>
-      ) : (
+      ) : activeView === "gstr1" && gstr1Data ? (
+        <Gstr1View data={gstr1Data} />
+      ) : activeView === "gstr3b" && gstr3bData ? (
+        <Gstr3bView data={gstr3bData} />
+      ) : activeView === "trial_balance" && trialBalanceData ? (
+        <TrialBalanceView data={trialBalanceData} />
+      ) : summary ? (
         <>
           {/* 1. Top 4 Stat Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -703,7 +975,7 @@ export function ReportsManager() {
             </section>
           </div>
         </>
-      )}
+      ) : null}
     </main>
   );
 }

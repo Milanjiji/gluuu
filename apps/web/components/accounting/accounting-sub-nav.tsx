@@ -10,6 +10,7 @@ import {
   CreditCard,
   Receipt,
   BarChart3,
+  BookOpen,
   Settings,
 } from "lucide-react";
 
@@ -27,6 +28,7 @@ const SUB_NAV_ITEMS: SubNavItem[] = [
   { href: "/accounting/payments", label: "Payments", icon: CreditCard },
   { href: "/accounting/expenses", label: "Expenses", icon: Receipt },
   { href: "/accounting/reports", label: "Reports", icon: BarChart3 },
+  { href: "/accounting/journal", label: "Journal", icon: BookOpen },
   { href: "/accounting/settings", label: "Settings", icon: Settings },
 ];
 
