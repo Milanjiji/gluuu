@@ -1,27 +1,32 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
   optionalTrimmedString,
   parsePagination,
   requireAuthUser,
-  round2,
   serializeItem,
 } from "@/lib/accounting/helpers";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
+import { setOpeningStockMovement } from "@/lib/accounting/stock";
 
 const createItemSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(200),
   description: optionalTrimmedString,
   type: z.enum(["product", "service"]),
   unit: z.string().trim().min(1).max(30).optional().default("pcs"),
-  sale_price: z.number().finite().min(0).optional().default(0),
-  purchase_price: z.number().finite().min(0).nullable().optional(),
-  gst_rate: z.number().finite().min(0).max(100).optional().default(18),
+  sale_price: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
+  purchase_price: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .nullable()
+    .optional(),
+  gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional().default(18),
   hsn_code: optionalTrimmedString,
   track_stock: z.boolean().optional().default(false),
-  stock_qty: z.number().finite().optional().default(0),
+  stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),
+  is_active: z.boolean().optional().default(true),
 });
 
 export async function GET(request: Request) {
@@ -29,9 +34,13 @@ export async function GET(request: Request) {
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
 
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
   const url = new URL(request.url);
   const { page, limit, offset } = parsePagination(url);
   const typeParam = url.searchParams.get("type")?.trim() || "";
+  const activeParam = url.searchParams.get("active")?.trim() || "";
   const search = url.searchParams.get("search")?.trim() || "";
 
   const conditions = ["user_id = $1", "deleted_at IS NULL"];
@@ -40,6 +49,12 @@ export async function GET(request: Request) {
   if (typeParam && ["product", "service"].includes(typeParam)) {
     params.push(typeParam);
     conditions.push(`type = $${params.length}`);
+  }
+
+  if (activeParam === "true") {
+    conditions.push("is_active = TRUE");
+  } else if (activeParam === "false") {
+    conditions.push("is_active = FALSE");
   }
 
   if (search) {
@@ -95,32 +110,63 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
-  const res = await query(
-    `INSERT INTO accounting_items (
-       user_id, name, description, type, unit, sale_price,
-       purchase_price, gst_rate, hsn_code, track_stock, stock_qty
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-     RETURNING *`,
-    [
-      userId,
-      d.name,
-      d.description ?? null,
-      d.type,
-      d.unit,
-      round2(d.sale_price),
-      d.purchase_price !== undefined && d.purchase_price !== null
-        ? round2(d.purchase_price)
-        : null,
-      round2(d.gst_rate),
-      d.hsn_code ?? null,
-      d.track_stock,
-      round2(d.stock_qty),
-    ]
-  );
+  let salePriceStr = "0.00";
+  let purchasePriceStr: string | null = null;
+  let gstRateStr = "18.00";
+  try {
+    salePriceStr = fromPaise(toPaise(d.sale_price));
+    if (d.purchase_price !== undefined && d.purchase_price !== null) {
+      purchasePriceStr = fromPaise(toPaise(d.purchase_price));
+    }
+    const gstPaise = toPaise(d.gst_rate);
+    if (gstPaise < 0 || gstPaise > 10000) {
+      return badRequest("GST rate must be between 0 and 100");
+    }
+    gstRateStr = fromPaise(gstPaise);
+  } catch (err: unknown) {
+    return badRequest(err instanceof Error ? err.message : "Invalid numeric field");
+  }
+
+  const item = await withTransaction(async (client) => {
+    const res = await client.query(
+      `INSERT INTO accounting_items (
+         user_id, name, description, type, unit, sale_price,
+         purchase_price, gst_rate, hsn_code, track_stock, stock_qty, is_active
+       )
+       VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9, $10, 0, $11)
+       RETURNING *`,
+      [
+        userId,
+        d.name,
+        d.description ?? null,
+        d.type,
+        d.unit,
+        salePriceStr,
+        purchasePriceStr,
+        gstRateStr,
+        d.hsn_code ?? null,
+        d.track_stock,
+        d.is_active,
+      ]
+    );
+    const created = res.rows[0];
+    if (d.track_stock && d.stock_qty !== undefined && Number(d.stock_qty) !== 0) {
+      await setOpeningStockMovement(client, {
+        userId,
+        itemId: String(created.id),
+        quantity: d.stock_qty,
+      });
+      const updatedRes = await client.query(
+        `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
+        [created.id, userId]
+      );
+      return updatedRes.rows[0];
+    }
+    return created;
+  });
 
   return NextResponse.json(
-    { success: true, item: serializeItem(res.rows[0]) },
+    { success: true, item: serializeItem(item) },
     { status: 201 }
   );
 }

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   Edit3,
   Loader2,
@@ -32,6 +33,8 @@ interface AccountingContact {
   billing_address: string | null;
   shipping_address: string | null;
   opening_balance: number;
+  opening_balance_side?: "receivable" | "payable";
+  is_active?: boolean;
 }
 
 interface ContactFormState {
@@ -44,6 +47,7 @@ interface ContactFormState {
   billing_address: string;
   shipping_address: string;
   opening_balance: string;
+  opening_balance_side: "receivable" | "payable";
 }
 
 const EMPTY_FORM: ContactFormState = {
@@ -56,7 +60,13 @@ const EMPTY_FORM: ContactFormState = {
   billing_address: "",
   shipping_address: "",
   opening_balance: "0",
+  opening_balance_side: "receivable",
 };
+
+const OPENING_SIDE_OPTIONS: { value: "receivable" | "payable"; label: string }[] = [
+  { value: "receivable", label: "They owe you (Receivable)" },
+  { value: "payable", label: "You owe them (Payable)" },
+];
 
 const TYPE_OPTIONS: { value: ContactType; label: string }[] = [
   { value: "customer", label: "Customer" },
@@ -91,6 +101,10 @@ function ContactTypeBadge({ type }: { type: ContactType }) {
 export function ContactsManager() {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canWrite = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
   const [contacts, setContacts] = useState<AccountingContact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -211,6 +225,9 @@ export function ContactsManager() {
       billing_address: contact.billing_address || "",
       shipping_address: contact.shipping_address || "",
       opening_balance: String(contact.opening_balance ?? 0),
+      opening_balance_side:
+        contact.opening_balance_side ??
+        (contact.type === "vendor" ? "payable" : "receivable"),
     });
     setGstinError(null);
     setNameError(null);
@@ -279,6 +296,12 @@ export function ContactsManager() {
         billing_address: form.billing_address.trim() || null,
         shipping_address: form.shipping_address.trim() || null,
         opening_balance: parsedBalance,
+        opening_balance_side:
+          form.type === "customer"
+            ? "receivable"
+            : form.type === "vendor"
+              ? "payable"
+              : form.opening_balance_side,
       };
 
       const url = editingContact
@@ -411,15 +434,16 @@ export function ContactsManager() {
             })}
           </div>
 
-          {/* Primary Gold CTA */}
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Contact</span>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Contact</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -501,22 +525,26 @@ export function ContactsManager() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(c)}
-                          className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                          title="Edit contact"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(c)}
-                          className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                          title="Delete contact"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(c)}
+                            className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                            title="Edit contact"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(c)}
+                            className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                            title="Delete contact"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -744,17 +772,34 @@ export function ContactsManager() {
                 <label className="block text-xs font-medium text-[var(--text-main)]">
                   Opening Balance (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={form.opening_balance}
-                  onChange={(e) =>
-                    setForm({ ...form, opening_balance: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
-                />
+                <div className={form.type === "both" ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5" : ""}>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.opening_balance}
+                    onChange={(e) =>
+                      setForm({ ...form, opening_balance: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                  {form.type === "both" && (
+                    <AccountingSelect
+                      ariaLabel="Opening balance side"
+                      value={form.opening_balance_side}
+                      options={OPENING_SIDE_OPTIONS}
+                      onChange={(val) =>
+                        setForm({ ...form, opening_balance_side: val })
+                      }
+                    />
+                  )}
+                </div>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Positive balance at start of books.
+                  {form.type === "customer"
+                    ? "Amount they owe you"
+                    : form.type === "vendor"
+                      ? "Amount you owe them"
+                      : "Positive balance at start of books."}
                 </p>
               </div>
 

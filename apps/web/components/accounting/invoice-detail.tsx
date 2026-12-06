@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   ArrowLeft,
   Ban,
@@ -23,14 +24,20 @@ import { RecordPaymentModal } from "@/components/accounting/payment-modal";
 import {
   formatINR,
   formatIsoDate,
-  round2,
 } from "@/components/accounting/format";
+import {
+  fromPaiseNumber,
+  percentOfPaise,
+  toPaise,
+} from "@/lib/accounting/money";
 
 interface InvoiceRecord {
   id: string;
   contact_id: string;
   contact_name: string | null;
   contact_gstin: string | null;
+  customer_gstin_snapshot: string | null;
+  place_of_supply: string | null;
   invoice_number: string;
   status: InvoiceStatus;
   issue_date: string;
@@ -41,6 +48,7 @@ interface InvoiceRecord {
   tax_total: number;
   total: number;
   amount_paid: number;
+  amount_due?: number;
   is_inter_state: boolean;
   notes: string | null;
   terms: string | null;
@@ -81,6 +89,10 @@ export function InvoiceDetail({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canWrite = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
   const [loading, setLoading] = useState(true);
   const [invoice, setInvoice] = useState<InvoiceRecord | null>(null);
@@ -286,15 +298,26 @@ export function InvoiceDetail({
 
   if (!invoice) return null;
 
-  const discountAmount =
+  const subtotalPaise = toPaise(invoice.subtotal);
+  const discountPaise =
     invoice.discount > 0
       ? invoice.discount_type === "percent"
-        ? round2(invoice.subtotal * (Math.min(invoice.discount, 100) / 100))
-        : round2(Math.min(invoice.discount, invoice.subtotal))
+        ? percentOfPaise(subtotalPaise, Math.min(invoice.discount, 100))
+        : Math.min(toPaise(invoice.discount), subtotalPaise)
       : 0;
-  const halfTax = round2(invoice.tax_total / 2);
-  const balanceDue = round2(Math.max(0, invoice.total - invoice.amount_paid));
-  const canEdit = invoice.status === "draft" || invoice.status === "cancelled";
+  const discountAmount = fromPaiseNumber(discountPaise);
+  const taxTotalPaise = toPaise(invoice.tax_total);
+  const halfTaxPaise = Math.trunc(taxTotalPaise / 2);
+  const halfTax = fromPaiseNumber(halfTaxPaise);
+  const sgstTax = fromPaiseNumber(taxTotalPaise - halfTaxPaise);
+  const balanceDue =
+    invoice.amount_due !== undefined
+      ? invoice.amount_due
+      : fromPaiseNumber(
+          Math.max(0, toPaise(invoice.total) - toPaise(invoice.amount_paid))
+        );
+  const canEdit =
+    canWrite && (invoice.status === "draft" || invoice.status === "cancelled");
 
   return (
     <main
@@ -352,7 +375,7 @@ export function InvoiceDetail({
                 <span>Edit</span>
               </Link>
             )}
-            {invoice.status === "draft" && (
+            {canWrite && invoice.status === "draft" && (
               <button
                 type="button"
                 disabled={markingSent}
@@ -363,7 +386,8 @@ export function InvoiceDetail({
                 <span>Mark as Sent</span>
               </button>
             )}
-            {(invoice.status === "sent" || invoice.status === "partially_paid") &&
+            {canWrite &&
+              (invoice.status === "sent" || invoice.status === "partially_paid") &&
               balanceDue > 0 && (
                 <button
                   type="button"
@@ -390,7 +414,7 @@ export function InvoiceDetail({
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Print View</span>
             </Link>
-            {invoice.status !== "cancelled" && (
+            {canWrite && invoice.status !== "cancelled" && (
               <button
                 type="button"
                 onClick={() => setCancelOpen(true)}
@@ -400,14 +424,16 @@ export function InvoiceDetail({
                 <span>Cancel</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setDeleteOpen(true)}
-              className="px-3 py-2 text-xs font-medium rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete</span>
-            </button>
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => setDeleteOpen(true)}
+                className="px-3 py-2 text-xs font-medium rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -466,9 +492,14 @@ export function InvoiceDetail({
               {contact.billing_address}
             </p>
           )}
-          {(contact?.gstin || invoice.contact_gstin) && (
+          {invoice.customer_gstin_snapshot && (
             <p className="text-xs font-mono text-[#28282E]">
-              GSTIN: {contact?.gstin || invoice.contact_gstin}
+              GSTIN: {invoice.customer_gstin_snapshot}
+            </p>
+          )}
+          {invoice.place_of_supply && (
+            <p className="text-xs text-[#6C6877]">
+              Place of Supply: {invoice.place_of_supply}
             </p>
           )}
           {(contact?.phone || contact?.email) && (
@@ -550,7 +581,7 @@ export function InvoiceDetail({
                 <div className="flex justify-between">
                   <span className="text-[#6C6877]">SGST</span>
                   <span className="font-mono">
-                    {formatINR(round2(invoice.tax_total - halfTax))}
+                    {formatINR(sgstTax)}
                   </span>
                 </div>
               </>

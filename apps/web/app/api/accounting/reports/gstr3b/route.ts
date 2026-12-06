@@ -3,7 +3,6 @@ import { z } from "zod";
 import { query } from "@/lib/db";
 import {
   badRequest,
-  EXPENSE_CATEGORIES,
   requireAuthUser,
   round2,
   toNum,
@@ -123,19 +122,21 @@ export async function GET(request: Request) {
          AND i.issue_date <= $3::date`,
       [userId, from, to]
     ),
+    // rebuilt in F4
     query<{
       category: string;
       cat_gst: string | number;
     }>(
       `SELECT
-         category,
-         COALESCE(SUM(gst_amount), 0) AS cat_gst
-       FROM accounting_expenses
-       WHERE user_id = $1
-         AND deleted_at IS NULL
-         AND expense_date >= $2::date
-         AND expense_date <= $3::date
-       GROUP BY category`,
+         COALESCE(a.name, 'Other') AS category,
+         COALESCE(SUM(e.gst_amount), 0) AS cat_gst
+       FROM accounting_expenses e
+       LEFT JOIN accounting_accounts a ON a.id = e.expense_account_id
+       WHERE e.user_id = $1
+         AND e.deleted_at IS NULL
+         AND e.expense_date >= $2::date
+         AND e.expense_date <= $3::date
+       GROUP BY a.name`,
       [userId, from, to]
     ),
   ]);
@@ -212,21 +213,13 @@ export async function GET(request: Request) {
   const outwardTotalTax = round2(igst + cgst + sgst);
   const outwardTotal = round2(taxableValue + outwardTotalTax);
 
-  const byCategory: Record<(typeof EXPENSE_CATEGORIES)[number], number> = {
-    rent: 0,
-    salary: 0,
-    travel: 0,
-    office: 0,
-    utilities: 0,
-    other: 0,
-  };
+  // rebuilt in F4
+  const byCategory: Record<string, number> = {};
   let itcTotal = 0;
 
   for (const row of expensesRes.rows) {
     const gst = toNum(row.cat_gst);
-    if ((EXPENSE_CATEGORIES as readonly string[]).includes(row.category)) {
-      byCategory[row.category as (typeof EXPENSE_CATEGORIES)[number]] = gst;
-    }
+    byCategory[row.category] = round2((byCategory[row.category] ?? 0) + gst);
     itcTotal = round2(itcTotal + gst);
   }
 

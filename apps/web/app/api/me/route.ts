@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { MAX_WHATSAPP_ACCOUNTS_PER_USER } from "@/lib/auth/constants";
 import { query } from "@/lib/db";
 
@@ -8,6 +9,9 @@ export async function GET() {
   if (!session?.user?.id) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
+
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
 
   const [userRes, accountsRes] = await Promise.all([
     query<{

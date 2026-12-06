@@ -15,11 +15,10 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
-import {
-  computeClientInvoiceTotals,
-  formatINR,
-  round2,
-} from "@/components/accounting/format";
+import { formatINR, localTodayIso } from "@/components/accounting/format";
+import { INDIAN_STATES, normalizeStateCode } from "@/lib/accounting/indian-states";
+import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import { fromPaiseNumber } from "@/lib/accounting/money";
 
 interface ContactOption {
   id: string;
@@ -36,16 +35,25 @@ interface ItemOption {
   sale_price: number;
   gst_rate: number;
   unit: string;
+  hsn_code?: string | null;
+  track_stock?: boolean;
+  stock_qty?: number;
 }
 
 interface LineRow {
   key: string;
   item_id: string | null;
   description: string;
+  hsn_code: string;
   quantity: string;
   unit_price: string;
   gst_rate: "0" | "5" | "12" | "18" | "28";
 }
+
+const STATE_OPTIONS = [
+  { value: "", label: "Select state..." },
+  ...INDIAN_STATES.map((s) => ({ value: s.code, label: `${s.code} — ${s.name}` })),
+];
 
 type DiscountUiType = "none" | "flat" | "percent";
 
@@ -64,10 +72,10 @@ const DISCOUNT_OPTIONS: { value: DiscountUiType; label: string }[] = [
 ];
 
 function addDaysIso(baseIso: string, days: number): string {
-  const d = new Date(`${baseIso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return baseIso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = baseIso.split("-").map(Number);
+  if (!y || !m || !d) return baseIso;
+  const dt = new Date(y, m - 1, d + days);
+  return localTodayIso(dt);
 }
 
 function makeBlankRow(idx: number): LineRow {
@@ -75,6 +83,7 @@ function makeBlankRow(idx: number): LineRow {
     key: `row_${idx}`,
     item_id: null,
     description: "",
+    hsn_code: "",
     quantity: "1",
     unit_price: "0",
     gst_rate: "18",
@@ -109,6 +118,9 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
   const [contactId, setContactId] = useState("");
   const [issueDate, setIssueDate] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [businessState, setBusinessState] = useState<string | null>(null);
+  const [placeOfSupply, setPlaceOfSupply] = useState<string>("");
+  const [manualInterStateOverride, setManualInterStateOverride] = useState(false);
   const [isInterState, setIsInterState] = useState(false);
   const [discountUiType, setDiscountUiType] = useState<DiscountUiType>("none");
   const [discountVal, setDiscountVal] = useState("0");
@@ -139,8 +151,8 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
     const signal = controller.signal;
 
     const requests: Promise<Response>[] = [
-      fetch("/api/accounting/contacts?limit=100", { signal }),
-      fetch("/api/accounting/items?limit=100", { signal }),
+      fetch("/api/accounting/contacts?limit=100&active=true", { signal }),
+      fetch("/api/accounting/items?limit=100&active=true", { signal }),
       fetch("/api/accounting/settings", { signal }),
     ];
     if (invoiceId) {
@@ -179,17 +191,25 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
               invoice_prefix?: string;
               invoice_next_number?: number;
               default_payment_terms_days?: number;
+              business_state?: string | null;
             }
           | undefined;
 
+        const bizStateCode = normalizeStateCode(settings?.business_state) || null;
+        setBusinessState(bizStateCode);
+
         if (!invoiceId) {
-          const today = new Date().toISOString().slice(0, 10);
+          const today = localTodayIso();
           setIssueDate(today);
           const prefix = settings?.invoice_prefix || "INV-";
           const nextNum = settings?.invoice_next_number ?? 1;
           setPreviewNumber(`${prefix}${nextNum}`);
           const termDays = settings?.default_payment_terms_days ?? 15;
           setDueDate(addDaysIso(today, termDays));
+          if (bizStateCode) {
+            setPlaceOfSupply(bizStateCode);
+            setIsInterState(false);
+          }
         }
 
         if (invoiceId) {
@@ -204,6 +224,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
             issue_date: string;
             due_date: string | null;
             is_inter_state: boolean;
+            place_of_supply?: string | null;
             discount: number;
             discount_type: "flat" | "percent";
             notes: string | null;
@@ -213,6 +234,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
             id: string;
             item_id: string | null;
             description: string;
+            hsn_code?: string | null;
             quantity: number;
             unit_price: number;
             gst_rate: number;
@@ -222,7 +244,9 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
           setContactId(inv.contact_id);
           setIssueDate(inv.issue_date.slice(0, 10));
           setDueDate(inv.due_date ? inv.due_date.slice(0, 10) : "");
+          setPlaceOfSupply(normalizeStateCode(inv.place_of_supply) || "");
           setIsInterState(Boolean(inv.is_inter_state));
+          setManualInterStateOverride(true);
           if (inv.discount > 0) {
             setDiscountUiType(inv.discount_type);
             setDiscountVal(String(inv.discount));
@@ -238,6 +262,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                 key: it.id || `loaded_${idx}`,
                 item_id: it.item_id,
                 description: it.description,
+                hsn_code: it.hsn_code || "",
                 quantity: String(it.quantity),
                 unit_price: String(it.unit_price),
                 gst_rate: normalizeGstRate(it.gst_rate),
@@ -291,21 +316,34 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
   const selectedCustomer = contacts.find((c) => c.id === contactId);
 
   const computed = useMemo(() => {
-    const parsedLines = rows.map((r) => ({
-      quantity: Number(r.quantity || "0"),
-      unit_price: Number(r.unit_price || "0"),
-      gst_rate: Number(r.gst_rate),
-    }));
-    const rawDiscount =
-      discountUiType === "none" ? 0 : Number(discountVal || "0");
-    const effectiveDiscountType =
-      discountUiType === "percent" ? "percent" : "flat";
-    return computeClientInvoiceTotals(
-      parsedLines,
-      rawDiscount,
-      effectiveDiscountType
-    );
-  }, [rows, discountUiType, discountVal]);
+    try {
+      const parsedLines = rows.map((r) => ({
+        item_id: r.item_id,
+        description: r.description || "Item",
+        hsn_code: r.hsn_code || null,
+        quantity: Number(r.quantity || "0") > 0 ? r.quantity : "0.001",
+        unit_price: Number(r.unit_price || "0") >= 0 ? r.unit_price : "0",
+        gst_rate: r.gst_rate,
+      }));
+      const rawDiscount =
+        discountUiType === "none" ? 0 : Math.max(0, Number(discountVal || "0"));
+      const effectiveDiscountType =
+        discountUiType === "percent" ? "percent" : "flat";
+      return computeInvoicePaise({
+        items: parsedLines,
+        discount: Number.isFinite(rawDiscount) ? rawDiscount : 0,
+        discount_type: effectiveDiscountType,
+        is_inter_state: isInterState,
+      });
+    } catch {
+      return computeInvoicePaise({
+        items: [{ description: "Item", quantity: 1, unit_price: 0, gst_rate: 0 }],
+        discount: 0,
+        discount_type: "flat",
+        is_inter_state: isInterState,
+      });
+    }
+  }, [rows, discountUiType, discountVal, isInterState]);
 
   const handleQuickAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -362,6 +400,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
     updateRow(rowKey, {
       item_id: item.id,
       description: item.description ? `${item.name} — ${item.description}` : item.name,
+      hsn_code: item.hsn_code || "",
       unit_price: String(item.sale_price),
       gst_rate: normalizeGstRate(item.gst_rate),
     });
@@ -415,16 +454,18 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
         contact_id: contactId,
         issue_date: issueDate,
         due_date: dueDate || null,
+        place_of_supply: placeOfSupply || null,
         is_inter_state: isInterState,
-        discount: round2(cappedDiscount),
+        discount: cappedDiscount,
         discount_type: discountUiType === "percent" ? "percent" : "flat",
         notes: notes.trim() || null,
         terms: terms.trim() || null,
         items: rows.map((r) => ({
           item_id: r.item_id,
           description: r.description.trim(),
-          quantity: round2(Number(r.quantity)),
-          unit_price: round2(Number(r.unit_price)),
+          hsn_code: r.hsn_code.trim() || null,
+          quantity: Number(r.quantity),
+          unit_price: Number(r.unit_price),
           gst_rate: Number(r.gst_rate),
         })),
       };
@@ -476,8 +517,6 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
       </main>
     );
   }
-
-  const halfTax = round2(computed.tax_total / 2);
 
   return (
     <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -719,31 +758,70 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                 </div>
               </div>
 
-              {/* Inter-state IGST toggle */}
-              <div className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-medium text-[var(--text-main)]">
-                    IGST (inter-state)
-                  </div>
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    Off = intra-state CGST + SGST (50/50 split); On = inter-state IGST.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isInterState}
-                  onClick={() => setIsInterState((p) => !p)}
-                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
-                    isInterState ? "bg-[#6B5B7B]" : "bg-[var(--border-subtle)]"
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
-                      isInterState ? "translate-x-5" : "translate-x-0.5"
-                    }`}
+              {/* Place of Supply & Inter-state IGST */}
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Place of Supply
+                  </label>
+                  <AccountingSelect
+                    ariaLabel="Place of supply"
+                    value={placeOfSupply}
+                    options={STATE_OPTIONS}
+                    onChange={(val) => {
+                      setPlaceOfSupply(val);
+                      if (!manualInterStateOverride && businessState && val) {
+                        setIsInterState(val !== businessState);
+                      }
+                    }}
                   />
-                </button>
+                </div>
+
+                <div className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text-main)]">
+                        IGST (inter-state)
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        Off = intra-state CGST + SGST (50/50 split); On = inter-state IGST.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isInterState}
+                      onClick={() => {
+                        setManualInterStateOverride(true);
+                        setIsInterState((p) => !p);
+                      }}
+                      className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-[2px] border border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                        isInterState ? "bg-[#6B5B7B]" : "bg-[var(--border-subtle)]"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-[2px] bg-white dark:bg-[#28282E] shadow-sm transition duration-150 ease-in-out mt-[1px] ${
+                          isInterState ? "translate-x-5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={manualInterStateOverride}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setManualInterStateOverride(checked);
+                        if (!checked && businessState && placeOfSupply) {
+                          setIsInterState(placeOfSupply !== businessState);
+                        }
+                      }}
+                      className="rounded-[2px] border-[var(--border-subtle)] accent-[#6B5B7B]"
+                    />
+                    <span>Manual override (ignore state comparison)</span>
+                  </label>
+                </div>
               </div>
             </section>
 
@@ -772,10 +850,9 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
 
               <div className="space-y-3">
                 {rows.map((row, idx) => {
-                  const lineCalc = computed.lines[idx] || {
-                    line_total: 0,
-                    tax_amount: 0,
-                  };
+                  const lineCalc = computed.items[idx];
+                  const lineGross = lineCalc ? fromPaiseNumber(lineCalc.gross_paise) : 0;
+                  const lineTax = lineCalc ? fromPaiseNumber(lineCalc.tax_paise) : 0;
                   const isItemMenuOpen = openItemRowKey === row.key;
 
                   return (
@@ -867,7 +944,22 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 items-end">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-[var(--text-muted)]">
+                            HSN/SAC
+                          </label>
+                          <input
+                            type="text"
+                            value={row.hsn_code}
+                            onChange={(e) =>
+                              updateRow(row.key, { hsn_code: e.target.value })
+                            }
+                            placeholder="Optional"
+                            className="w-full px-2.5 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                          />
+                        </div>
+
                         <div className="space-y-1">
                           <label className="block text-[11px] text-[var(--text-muted)]">
                             Qty
@@ -875,7 +967,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                           <input
                             type="number"
                             step="any"
-                            min="0.01"
+                            min="0.001"
                             value={row.quantity}
                             onChange={(e) =>
                               updateRow(row.key, { quantity: e.target.value })
@@ -916,13 +1008,30 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
 
                         <div className="text-right py-1">
                           <div className="text-xs font-mono font-semibold text-[var(--text-main)]">
-                            {formatINR(lineCalc.line_total)}
+                            {formatINR(lineGross)}
                           </div>
                           <div className="text-[10px] font-mono text-[var(--text-muted)]">
-                            + {formatINR(lineCalc.tax_amount)} tax
+                            + {formatINR(lineTax)} tax
                           </div>
                         </div>
                       </div>
+                      {(() => {
+                        if (!row.item_id) return null;
+                        const matchedItem = itemsCatalog.find(
+                          (it) => it.id === row.item_id
+                        );
+                        if (
+                          !matchedItem?.track_stock ||
+                          !(Number(row.quantity) > (matchedItem.stock_qty ?? 0))
+                        ) {
+                          return null;
+                        }
+                        return (
+                          <p className="text-[11px] font-medium text-amber-600">
+                            Only {matchedItem.stock_qty ?? 0} in stock
+                          </p>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1006,21 +1115,21 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
               <div className="flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Subtotal</span>
                 <span className="font-mono text-[var(--text-main)]">
-                  {formatINR(computed.subtotal)}
+                  {formatINR(fromPaiseNumber(computed.subtotal_paise))}
                 </span>
               </div>
 
               <div className="flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Discount (−)</span>
                 <span className="font-mono text-[var(--text-main)]">
-                  -{formatINR(computed.discountAmount)}
+                  -{formatINR(fromPaiseNumber(computed.discount_paise))}
                 </span>
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
                 <span className="text-[var(--text-muted)]">Taxable Amount</span>
                 <span className="font-mono font-medium text-[var(--text-main)]">
-                  {formatINR(computed.taxable)}
+                  {formatINR(fromPaiseNumber(computed.taxable_paise))}
                 </span>
               </div>
 
@@ -1028,7 +1137,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--text-muted)]">IGST</span>
                   <span className="font-mono text-[var(--text-main)]">
-                    {formatINR(computed.tax_total)}
+                    {formatINR(fromPaiseNumber(computed.igst_paise))}
                   </span>
                 </div>
               ) : (
@@ -1036,13 +1145,13 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--text-muted)]">CGST</span>
                     <span className="font-mono text-[var(--text-main)]">
-                      {formatINR(halfTax)}
+                      {formatINR(fromPaiseNumber(computed.cgst_paise))}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--text-muted)]">SGST</span>
                     <span className="font-mono text-[var(--text-main)]">
-                      {formatINR(round2(computed.tax_total - halfTax))}
+                      {formatINR(fromPaiseNumber(computed.sgst_paise))}
                     </span>
                   </div>
                 </>
@@ -1053,7 +1162,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                   Total
                 </span>
                 <span className="text-xl font-bold font-mono text-[var(--text-main)]">
-                  {formatINR(computed.total)}
+                  {formatINR(fromPaiseNumber(computed.total_paise))}
                 </span>
               </div>
             </div>

@@ -1,25 +1,39 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
-  EXPENSE_CATEGORIES,
   notFound,
   optionalTrimmedString,
   PAYMENT_METHODS,
   requireAuthUser,
-  round2,
   serializeExpense,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
+import {
+  buildExpensePosting,
+  isAfterTomorrow,
+  repostSource,
+} from "@/lib/accounting/postings";
 
 const updateExpenseSchema = z
   .object({
     vendor_id: z.string().uuid().nullable().optional(),
-    category: z.enum(EXPENSE_CATEGORIES).optional(),
-    amount: z.number().finite().positive().optional(),
-    gst_amount: z.number().finite().min(0).optional(),
+    expense_account_id: z.string().uuid().optional(),
+    amount: z
+      .union([z.number().finite().positive(), z.string().trim().min(1)])
+      .optional(),
+    gst_amount: z
+      .union([z.number().finite().min(0), z.string().trim().min(1)])
+      .optional(),
+    is_inter_state: z.boolean().optional(),
     expense_date: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "expense_date must be YYYY-MM-DD")
@@ -39,11 +53,19 @@ export async function GET(
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
 
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid expense id");
 
   const res = await query(
-    `SELECT * FROM accounting_expenses WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL LIMIT 1`,
+    `SELECT e.*, c.name AS vendor_name, a.name AS expense_account_name, a.code AS expense_account_code
+     FROM accounting_expenses e
+     LEFT JOIN accounting_contacts c ON c.id = e.vendor_id
+     LEFT JOIN accounting_accounts a ON a.id = e.expense_account_id
+     WHERE e.id = $1 AND e.user_id = $2 AND e.deleted_at IS NULL
+     LIMIT 1`,
     [id, userId]
   );
   if (!res.rows[0]) return notFound("Expense");
@@ -75,47 +97,192 @@ export async function PATCH(
   }
 
   const d = parsed.data;
-
-  if (d.vendor_id) {
-    const vendorRes = await query<{ id: string }>(
-      `SELECT id FROM accounting_contacts
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-       LIMIT 1`,
-      [d.vendor_id, userId]
-    );
-    if (!vendorRes.rows[0]) return notFound("Vendor");
+  if (d.expense_date !== undefined && isAfterTomorrow(d.expense_date)) {
+    return badRequest("Expense date cannot be in the future (after tomorrow)");
   }
 
-  const sets: string[] = [];
-  const params: unknown[] = [id, userId];
-  const pushField = (col: string, val: unknown) => {
-    params.push(val);
-    sets.push(`${col} = $${params.length}`);
-  };
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        vendor_id: string | null;
+        expense_account_id: string;
+        amount: string | number;
+        gst_amount: string | number;
+        is_inter_state: boolean;
+        expense_date: string;
+        payment_method: string;
+        notes: string | null;
+      }>(
+        `SELECT id, vendor_id, expense_account_id, amount, gst_amount,
+                is_inter_state, expense_date::text AS expense_date, payment_method, notes
+         FROM accounting_expenses
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [id, userId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) return { error: "Expense not found", status: 404 as const };
 
-  if (d.vendor_id !== undefined) pushField("vendor_id", d.vendor_id);
-  if (d.category !== undefined) pushField("category", d.category);
-  if (d.amount !== undefined) pushField("amount", round2(d.amount));
-  if (d.gst_amount !== undefined) pushField("gst_amount", round2(d.gst_amount));
-  if (d.expense_date !== undefined) pushField("expense_date", d.expense_date);
-  if (d.payment_method !== undefined) pushField("payment_method", d.payment_method);
-  if (d.notes !== undefined) pushField("notes", d.notes);
-  sets.push("updated_at = NOW()");
+      const amountPaise =
+        d.amount !== undefined ? toPaise(d.amount) : toPaise(existing.amount);
+      const gstPaise =
+        d.gst_amount !== undefined
+          ? toPaise(d.gst_amount)
+          : toPaise(existing.gst_amount);
 
-  const res = await query(
-    `UPDATE accounting_expenses
-     SET ${sets.join(", ")}
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING *`,
-    params
-  );
+      if (amountPaise <= 0) {
+        return { error: "Amount before GST must be greater than 0", status: 400 as const };
+      }
+      if (gstPaise < 0) {
+        return { error: "GST amount cannot be negative", status: 400 as const };
+      }
 
-  if (!res.rows[0]) return notFound("Expense");
+      const effectiveAccountId =
+        d.expense_account_id ?? existing.expense_account_id;
+      const effectiveVendorId =
+        d.vendor_id !== undefined ? d.vendor_id : existing.vendor_id;
+      const effectiveInterState =
+        d.is_inter_state !== undefined
+          ? d.is_inter_state
+          : Boolean(existing.is_inter_state);
+      const effectiveDate =
+        d.expense_date ?? existing.expense_date.slice(0, 10);
+      const effectiveMethod = d.payment_method ?? existing.payment_method;
+      const effectiveNotes =
+        d.notes !== undefined ? d.notes : existing.notes;
 
-  return NextResponse.json({
-    success: true,
-    expense: serializeExpense(res.rows[0]),
-  });
+      const igstPaise = effectiveInterState ? gstPaise : 0;
+      const cgstPaise = effectiveInterState ? 0 : Math.floor(gstPaise / 2);
+      const sgstPaise = effectiveInterState ? 0 : gstPaise - cgstPaise;
+
+      const accRes = await client.query<{
+        id: string;
+        name: string;
+        type: string;
+        is_active: boolean;
+      }>(
+        `SELECT id, name, type, is_active
+         FROM accounting_accounts
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [effectiveAccountId, userId]
+      );
+      const expenseAcc = accRes.rows[0];
+      if (!expenseAcc) {
+        return { error: "Expense account not found", status: 404 as const };
+      }
+      if (expenseAcc.type !== "expense") {
+        return { error: "Chosen account must be of type expense", status: 400 as const };
+      }
+      if (!expenseAcc.is_active) {
+        return { error: "Cannot post to an inactive expense account", status: 400 as const };
+      }
+
+      let vendorName: string | null = null;
+      if (effectiveVendorId) {
+        const vendorRes = await client.query<{ id: string; name: string }>(
+          `SELECT id, name FROM accounting_contacts
+           WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+           LIMIT 1`,
+          [effectiveVendorId, userId]
+        );
+        if (!vendorRes.rows[0]) {
+          return { error: "Vendor not found", status: 404 as const };
+        }
+        vendorName = vendorRes.rows[0].name;
+      }
+
+      const updatedRes = await client.query(
+        `UPDATE accounting_expenses
+         SET vendor_id = $3,
+             expense_account_id = $4,
+             amount = $5,
+             gst_amount = $6,
+             is_inter_state = $7,
+             cgst_amount = $8,
+             sgst_amount = $9,
+             igst_amount = $10,
+             expense_date = $11::date,
+             payment_method = $12,
+             notes = $13,
+             updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING *`,
+        [
+          id,
+          userId,
+          effectiveVendorId,
+          effectiveAccountId,
+          fromPaise(amountPaise),
+          fromPaise(gstPaise),
+          effectiveInterState,
+          fromPaise(cgstPaise),
+          fromPaise(sgstPaise),
+          fromPaise(igstPaise),
+          effectiveDate,
+          effectiveMethod,
+          effectiveNotes,
+        ]
+      );
+
+      const posting = buildExpensePosting({
+        expenseDate: effectiveDate,
+        expenseAccountId: expenseAcc.id,
+        expenseAccountName: expenseAcc.name,
+        amountPaise,
+        cgstPaise,
+        sgstPaise,
+        igstPaise,
+        paymentMethod: effectiveMethod,
+        vendorId: effectiveVendorId,
+        vendorName,
+        createdBy: userId,
+      });
+
+      await repostSource(client, {
+        userId,
+        sourceType: "expense",
+        sourceId: id,
+        newPosting: posting,
+        reversalDate: effectiveDate,
+      });
+
+      return {
+        expense: serializeExpense({
+          ...updatedRes.rows[0],
+          vendor_name: vendorName,
+          expense_account_name: expenseAcc.name,
+        }),
+      };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      expense: txResult.expense,
+    });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }
 
 export async function DELETE(
@@ -132,15 +299,41 @@ export async function DELETE(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid expense id");
 
-  const res = await query(
-    `UPDATE accounting_expenses
-     SET deleted_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING id`,
-    [id, userId]
-  );
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const res = await client.query<{ id: string; expense_date: string }>(
+        `UPDATE accounting_expenses
+         SET deleted_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING id, expense_date::text AS expense_date`,
+        [id, userId]
+      );
+      const row = res.rows[0];
+      if (!row) return false;
 
-  if (!res.rows[0]) return notFound("Expense");
+      await repostSource(client, {
+        userId,
+        sourceType: "expense",
+        sourceId: id,
+        newPosting: null,
+        reversalDate: row.expense_date.slice(0, 10),
+      });
+      return true;
+    });
 
-  return NextResponse.json({ success: true });
+    if (!deleted) return notFound("Expense");
+
+    return NextResponse.json({ success: true });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

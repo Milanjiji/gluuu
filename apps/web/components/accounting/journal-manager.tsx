@@ -1,15 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   ArrowLeftRight,
-  ArrowRight,
   BookOpen,
   Edit3,
+  ExternalLink,
   Loader2,
   Plus,
-  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,1121 +18,781 @@ import { useToast } from "@/components/ui/toast-provider";
 import {
   AccountingSelect,
   DeleteConfirmModal,
+  type SelectOption,
 } from "@/components/accounting/accounting-ui";
-import {
-  formatINR,
-  formatIsoDate,
-  round2,
-} from "@/components/accounting/format";
+import { formatINR, formatIsoDate } from "@/components/accounting/format";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
 
-type ActiveTab = "journal" | "transfers";
-type AccountType = "cash" | "bank" | "upi";
-
-interface JournalLineRecord {
-  id?: string;
-  account_name: string;
-  is_debit: boolean;
-  amount: number;
-}
-
-interface JournalEntryRecord {
+interface LedgerEntrySummary {
   id: string;
+  entry_number: string;
   entry_date: string;
   narration: string;
-  lines: JournalLineRecord[];
+  source_type: string;
+  voucher_type: string;
+  is_reversal: boolean;
+  reversed_by_entry_id: string | null;
+  total_debit: string;
+  total_credit: string;
+  line_count: number;
+}
+
+interface AccountOption {
+  id: string;
+  code: string;
+  name: string;
+  type: "asset" | "liability" | "equity" | "income" | "expense";
+  subtype: string | null;
+}
+
+interface ContactOption {
+  id: string;
+  name: string;
 }
 
 interface TransferRecord {
   id: string;
-  from_account: AccountType;
-  to_account: AccountType;
+  from_account_id: string;
+  to_account_id: string;
+  from_account_name: string | null;
+  to_account_name: string | null;
   amount: number;
   transfer_date: string;
   notes: string | null;
 }
 
-interface JournalLineForm {
+interface JournalLineInput {
   key: string;
-  account_name: string;
-  dc: "debit" | "credit";
+  accountId: string;
+  side: "debit" | "credit";
   amount: string;
+  contactId: string;
+  narration: string;
 }
 
-interface PaginationState {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-}
-
-const ACCOUNT_OPTIONS: { value: AccountType; label: string }[] = [
-  { value: "cash", label: "Cash" },
-  { value: "bank", label: "Bank" },
-  { value: "upi", label: "UPI" },
-];
-
-const DC_OPTIONS: { value: "debit" | "credit"; label: string }[] = [
-  { value: "debit", label: "Debit" },
-  { value: "credit", label: "Credit" },
-];
-
-function AccountBadge({ account }: { account: AccountType }) {
-  const cls =
-    account === "cash"
-      ? "bg-emerald-500/10 text-emerald-600"
-      : account === "bank"
-      ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
-      : "bg-[#F2C14E]/20 text-[#B8891B]";
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] uppercase font-mono font-medium tracking-wider ${cls}`}
-    >
-      {account}
-    </span>
-  );
-}
-
-function summarizeLines(lines: JournalLineRecord[], isDebit: boolean): string {
-  const matching = lines.filter((l) => l.is_debit === isDebit);
-  if (matching.length === 0) return "—";
-  if (matching.length === 1) {
-    return `${matching[0].account_name} ${formatINR(matching[0].amount)}`;
-  }
-  const sum = round2(matching.reduce((acc, l) => acc + l.amount, 0));
-  return `${matching.length} ${isDebit ? "debits" : "credits"} (${formatINR(sum)})`;
-}
+const TYPE_GROUP_LABEL: Record<string, string> = {
+  asset: "Asset",
+  liability: "Liability",
+  equity: "Equity",
+  income: "Income",
+  expense: "Expense",
+};
 
 export function JournalManager() {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canEdit = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("journal");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [tab, setTab] = useState<"journal" | "transfers">("journal");
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
+  const [contacts, setContacts] = useState<ContactOption[]>([]);
 
-  // Journal state
-  const [entries, setEntries] = useState<JournalEntryRecord[]>([]);
-  const [journalPage, setJournalPage] = useState(1);
-  const [journalPagination, setJournalPagination] = useState<PaginationState>({
-    page: 1,
-    limit: 20,
-    total: 0,
-    totalPages: 1,
-  });
-
-  // Transfer state
-  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
-  const [transferPage, setTransferPage] = useState(1);
-  const [transferPagination, setTransferPagination] = useState<PaginationState>(
-    {
-      page: 1,
-      limit: 20,
-      total: 0,
-      totalPages: 1,
-    }
-  );
-
-  const [loading, setLoading] = useState(true);
-  const [reloadTick, setReloadTick] = useState(0);
-
-  // Journal Modal state
+  // Journal Entries state
+  const [entries, setEntries] = useState<LedgerEntrySummary[]>([]);
+  const [loadingEntries, setLoadingEntries] = useState(true);
   const [journalModalOpen, setJournalModalOpen] = useState(false);
-  const [editingJournal, setEditingJournal] =
-    useState<JournalEntryRecord | null>(null);
   const [entryDate, setEntryDate] = useState("");
   const [narration, setNarration] = useState("");
-  const [lines, setLines] = useState<JournalLineForm[]>([]);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [lines, setLines] = useState<JournalLineInput[]>([]);
   const [savingJournal, setSavingJournal] = useState(false);
-  const lineSeqRef = useRef(1);
 
-  // Transfer Modal state
+  // Transfers state
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
+  const [loadingTransfers, setLoadingTransfers] = useState(true);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
-  const [editingTransfer, setEditingTransfer] = useState<TransferRecord | null>(
-    null
-  );
-  const [fromAccount, setFromAccount] = useState<AccountType>("cash");
-  const [toAccount, setToAccount] = useState<AccountType>("bank");
+  const [editingTransfer, setEditingTransfer] = useState<TransferRecord | null>(null);
+  const [fromAccountId, setFromAccountId] = useState("");
+  const [toAccountId, setToAccountId] = useState("");
   const [transferAmount, setTransferAmount] = useState("");
   const [transferDate, setTransferDate] = useState("");
   const [transferNotes, setTransferNotes] = useState("");
   const [savingTransfer, setSavingTransfer] = useState(false);
+  const [deleteTransferTarget, setDeleteTransferTarget] = useState<TransferRecord | null>(null);
+  const [deletingTransfer, setDeletingTransfer] = useState(false);
 
-  // Delete state
-  const [deleteJournalTarget, setDeleteJournalTarget] =
-    useState<JournalEntryRecord | null>(null);
-  const [deleteTransferTarget, setDeleteTransferTarget] =
-    useState<TransferRecord | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const loadMetadata = useCallback(async () => {
+    try {
+      const [aRes, cRes] = await Promise.all([
+        fetch("/api/accounting/accounts?active=true"),
+        fetch("/api/accounting/contacts?limit=100&active=true"),
+      ]);
+      const [aData, cData] = await Promise.all([aRes.json(), cRes.json()]);
+      if (aData?.success) setAccounts(aData.accounts || []);
+      if (cData?.success) setContacts(cData.contacts || []);
+    } catch {}
+  }, []);
+
+  const loadEntries = useCallback(async () => {
+    setLoadingEntries(true);
+    try {
+      const res = await fetch("/api/accounting/ledger/entries?sourceType=manual&limit=50");
+      if (res.status === 401) {
+        router.push("/login?callbackUrl=/accounting/journal");
+        return;
+      }
+      const data = await res.json();
+      if (data?.success) setEntries(data.entries || []);
+    } catch {
+      toast.show({ title: "Failed to load journal entries", variant: "error" });
+    } finally {
+      setLoadingEntries(false);
+    }
+  }, [router, toast]);
+
+  const loadTransfers = useCallback(async () => {
+    setLoadingTransfers(true);
+    try {
+      const res = await fetch("/api/accounting/transfers?limit=50");
+      if (res.status === 401) {
+        router.push("/login?callbackUrl=/accounting/journal");
+        return;
+      }
+      const data = await res.json();
+      if (data?.success) setTransfers(data.transfers || []);
+    } catch {
+      toast.show({ title: "Failed to load transfers", variant: "error" });
+    } finally {
+      setLoadingTransfers(false);
+    }
+  }, [router, toast]);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-      setJournalPage(1);
-    }, 250);
+      void loadMetadata();
+      void loadEntries();
+      void loadTransfers();
+    }, 0);
     return () => clearTimeout(t);
-  }, [searchInput]);
+  }, [loadEntries, loadMetadata, loadTransfers]);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const filteredAccountOptions: SelectOption<string>[] = useMemo(() => {
+    const q = accountSearch.trim().toLowerCase();
+    const list = q
+      ? accounts.filter(
+          (a) =>
+            a.code.toLowerCase().includes(q) ||
+            a.name.toLowerCase().includes(q) ||
+            a.type.toLowerCase().includes(q)
+        )
+      : accounts;
+    return [
+      { value: "", label: "Select account..." },
+      ...list.map((a) => ({
+        value: a.id,
+        label: `[${TYPE_GROUP_LABEL[a.type] || a.type}] ${a.code} — ${a.name}`,
+      })),
+    ];
+  }, [accountSearch, accounts]);
 
-    if (activeTab === "journal") {
-      const qs = new URLSearchParams({
-        page: String(journalPage),
-        limit: "20",
-      });
-      if (fromDate) qs.set("from", fromDate);
-      if (toDate) qs.set("to", toDate);
-      if (debouncedSearch) qs.set("search", debouncedSearch);
+  const cashBankAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (a) =>
+          a.type === "asset" &&
+          (a.subtype === "cash" || a.subtype === "bank" || a.subtype === "upi")
+      ),
+    [accounts]
+  );
 
-      fetch(`/api/accounting/journal?${qs.toString()}`, {
-        signal: controller.signal,
-      })
-        .then(async (res) => {
-          if (res.status === 401) {
-            router.push("/login?callbackUrl=/accounting/journal");
-            return;
-          }
-          const data = (await res.json()) as {
-            success?: boolean;
-            entries?: JournalEntryRecord[];
-            pagination?: PaginationState;
-            error?: string;
-          };
-          if (!res.ok || !data.success) {
-            toast.show({
-              title: data.error || "Failed to load journal entries",
-              variant: "error",
-            });
-            return;
-          }
-          setEntries(data.entries || []);
-          if (data.pagination) setJournalPagination(data.pagination);
-        })
-        .catch((err) => {
-          if ((err as { name?: string })?.name === "AbortError") return;
-          toast.show({ title: "Unable to reach server", variant: "error" });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
-        });
-    } else {
-      const qs = new URLSearchParams({
-        page: String(transferPage),
-        limit: "20",
-      });
-      if (fromDate) qs.set("from", fromDate);
-      if (toDate) qs.set("to", toDate);
+  const transferAccountOptions: SelectOption<string>[] = useMemo(
+    () =>
+      cashBankAccounts.map((a) => ({
+        value: a.id,
+        label: `${a.code} — ${a.name}`,
+      })),
+    [cashBankAccounts]
+  );
 
-      fetch(`/api/accounting/transfers?${qs.toString()}`, {
-        signal: controller.signal,
-      })
-        .then(async (res) => {
-          if (res.status === 401) {
-            router.push("/login?callbackUrl=/accounting/journal");
-            return;
-          }
-          const data = (await res.json()) as {
-            success?: boolean;
-            transfers?: TransferRecord[];
-            pagination?: PaginationState;
-            error?: string;
-          };
-          if (!res.ok || !data.success) {
-            toast.show({
-              title: data.error || "Failed to load transfers",
-              variant: "error",
-            });
-            return;
-          }
-          setTransfers(data.transfers || []);
-          if (data.pagination) setTransferPagination(data.pagination);
-        })
-        .catch((err) => {
-          if ((err as { name?: string })?.name === "AbortError") return;
-          toast.show({ title: "Unable to reach server", variant: "error" });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
-        });
+  const contactOptions: SelectOption<string>[] = useMemo(
+    () => [
+      { value: "", label: "No contact" },
+      ...contacts.map((c) => ({ value: c.id, label: c.name })),
+    ],
+    [contacts]
+  );
+
+  const accountById = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a])),
+    [accounts]
+  );
+
+  const journalTotals = useMemo(() => {
+    let debit = 0;
+    let credit = 0;
+    let valid = lines.length >= 2 && narration.trim().length > 0;
+    for (const l of lines) {
+      if (!l.accountId) valid = false;
+      try {
+        const p = toPaise(l.amount.trim() || "0");
+        if (p <= 0) valid = false;
+        if (l.side === "debit") debit += p;
+        else credit += p;
+      } catch {
+        valid = false;
+      }
     }
+    return {
+      debit,
+      credit,
+      diff: debit - credit,
+      canSave: valid && debit > 0 && debit === credit,
+    };
+  }, [lines, narration]);
 
-    return () => controller.abort();
-  }, [
-    activeTab,
-    fromDate,
-    toDate,
-    debouncedSearch,
-    journalPage,
-    transferPage,
-    reloadTick,
-    router,
-    toast,
-  ]);
-
-  const triggerReload = useCallback(() => {
-    setLoading(true);
-    setReloadTick((t) => t + 1);
-  }, []);
-
-  const openCreateJournal = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    setEditingJournal(null);
-    setEntryDate(today);
+  const openNewJournal = () => {
+    setEntryDate(new Date().toISOString().slice(0, 10));
     setNarration("");
-    const k1 = `line_${lineSeqRef.current++}`;
-    const k2 = `line_${lineSeqRef.current++}`;
+    setAccountSearch("");
     setLines([
-      { key: k1, account_name: "", dc: "debit", amount: "" },
-      { key: k2, account_name: "", dc: "credit", amount: "" },
+      { key: "l1", accountId: "", side: "debit", amount: "", contactId: "", narration: "" },
+      { key: "l2", accountId: "", side: "credit", amount: "", contactId: "", narration: "" },
     ]);
     setJournalModalOpen(true);
   };
 
-  const openEditJournal = (entry: JournalEntryRecord) => {
-    setEditingJournal(entry);
-    setEntryDate(entry.entry_date.slice(0, 10));
-    setNarration(entry.narration);
-    setLines(
-      entry.lines.map((l) => ({
-        key: `line_${lineSeqRef.current++}`,
-        account_name: l.account_name,
-        dc: l.is_debit ? "debit" : "credit",
-        amount: String(l.amount),
-      }))
-    );
-    setJournalModalOpen(true);
+  const handleSaveJournal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEdit || !journalTotals.canSave || savingJournal) return;
+    setSavingJournal(true);
+    try {
+      const res = await fetch("/api/accounting/ledger/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entry_date: entryDate,
+          narration: narration.trim(),
+          lines: lines.map((l) => ({
+            accountId: l.accountId,
+            debit: l.side === "debit" ? l.amount.trim() : "0",
+            credit: l.side === "credit" ? l.amount.trim() : "0",
+            contactId: l.contactId || null,
+            narration: l.narration.trim() || null,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.show({ title: data.error || "Failed to post entry", variant: "error" });
+        return;
+      }
+      toast.show({ title: "Journal entry posted", variant: "success" });
+      setJournalModalOpen(false);
+      await loadEntries();
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setSavingJournal(false);
+    }
   };
 
-  const openCreateTransfer = () => {
-    const today = new Date().toISOString().slice(0, 10);
+  const openNewTransfer = () => {
     setEditingTransfer(null);
-    setFromAccount("cash");
-    setToAccount("bank");
+    setFromAccountId(cashBankAccounts[0]?.id || "");
+    setToAccountId(cashBankAccounts[1]?.id || cashBankAccounts[0]?.id || "");
     setTransferAmount("");
-    setTransferDate(today);
+    setTransferDate(new Date().toISOString().slice(0, 10));
     setTransferNotes("");
     setTransferModalOpen(true);
   };
 
-  const openEditTransfer = (tr: TransferRecord) => {
-    setEditingTransfer(tr);
-    setFromAccount(tr.from_account);
-    setToAccount(tr.to_account);
-    setTransferAmount(String(tr.amount));
-    setTransferDate(tr.transfer_date.slice(0, 10));
-    setTransferNotes(tr.notes || "");
+  const openEditTransfer = (t: TransferRecord) => {
+    setEditingTransfer(t);
+    setFromAccountId(t.from_account_id);
+    setToAccountId(t.to_account_id);
+    setTransferAmount(String(t.amount));
+    setTransferDate(t.transfer_date.slice(0, 10));
+    setTransferNotes(t.notes || "");
     setTransferModalOpen(true);
-  };
-
-  const handleOpenNew = () => {
-    if (activeTab === "journal") openCreateJournal();
-    else openCreateTransfer();
-  };
-
-  const journalBalance = useMemo(() => {
-    let debits = 0;
-    let credits = 0;
-    let allValid = lines.length >= 2;
-    for (const l of lines) {
-      const amt = round2(Number(l.amount || "0"));
-      if (!l.account_name.trim() || !Number.isFinite(amt) || amt <= 0) {
-        allValid = false;
-      }
-      if (l.dc === "debit") debits = round2(debits + (Number.isFinite(amt) ? amt : 0));
-      else credits = round2(credits + (Number.isFinite(amt) ? amt : 0));
-    }
-    const balanced = debits > 0 && debits === credits;
-    return { debits, credits, balanced, canSave: allValid && balanced };
-  }, [lines]);
-
-  const handleSaveJournal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingJournal || !journalBalance.canSave) return;
-    if (!narration.trim()) {
-      toast.show({ title: "Narration is required", variant: "error" });
-      return;
-    }
-
-    setSavingJournal(true);
-    try {
-      const payload = {
-        entry_date: entryDate || new Date().toISOString().slice(0, 10),
-        narration: narration.trim(),
-        lines: lines.map((l) => ({
-          account_name: l.account_name.trim(),
-          is_debit: l.dc === "debit",
-          amount: round2(Number(l.amount)),
-        })),
-      };
-
-      const url = editingJournal
-        ? `/api/accounting/journal/${editingJournal.id}`
-        : "/api/accounting/journal";
-      const method = editingJournal ? "PATCH" : "POST";
-
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.status === 401) {
-        router.push("/login?callbackUrl=/accounting/journal");
-        return;
-      }
-
-      const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data.success) {
-        toast.show({
-          title: data.error || "Failed to save journal entry",
-          variant: "error",
-        });
-        setSavingJournal(false);
-        return;
-      }
-
-      toast.show({
-        title: editingJournal ? "Journal entry updated" : "Journal entry saved",
-        variant: "success",
-      });
-      setJournalModalOpen(false);
-      setSavingJournal(false);
-      triggerReload();
-    } catch {
-      toast.show({ title: "Unable to reach server", variant: "error" });
-      setSavingJournal(false);
-    }
   };
 
   const handleSaveTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingTransfer) return;
-
-    const amt = round2(Number(transferAmount));
-    if (!Number.isFinite(amt) || amt <= 0) {
-      toast.show({ title: "Amount must be greater than 0", variant: "error" });
+    if (!canEdit || savingTransfer) return;
+    if (fromAccountId === toAccountId) {
+      toast.show({ title: "Source and destination must be different", variant: "error" });
       return;
     }
-    if (fromAccount === toAccount) {
-      toast.show({
-        title: "Source and destination accounts must be different",
-        variant: "error",
-      });
-      return;
-    }
-
     setSavingTransfer(true);
     try {
-      const payload = {
-        from_account: fromAccount,
-        to_account: toAccount,
-        amount: amt,
-        transfer_date: transferDate || new Date().toISOString().slice(0, 10),
-        notes: transferNotes.trim() || null,
-      };
-
       const url = editingTransfer
         ? `/api/accounting/transfers/${editingTransfer.id}`
         : "/api/accounting/transfers";
       const method = editingTransfer ? "PATCH" : "POST";
-
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          from_account_id: fromAccountId,
+          to_account_id: toAccountId,
+          amount: transferAmount.trim(),
+          transfer_date: transferDate,
+          notes: transferNotes.trim() || null,
+        }),
       });
-
-      if (res.status === 401) {
-        router.push("/login?callbackUrl=/accounting/journal");
-        return;
-      }
-
-      const data = (await res.json()) as { success?: boolean; error?: string };
+      const data = await res.json();
       if (!res.ok || !data.success) {
-        toast.show({
-          title: data.error || "Failed to save transfer",
-          variant: "error",
-        });
-        setSavingTransfer(false);
+        toast.show({ title: data.error || "Failed to save transfer", variant: "error" });
         return;
       }
-
       toast.show({
         title: editingTransfer ? "Transfer updated" : "Transfer recorded",
         variant: "success",
       });
       setTransferModalOpen(false);
-      setSavingTransfer(false);
-      triggerReload();
+      await loadTransfers();
     } catch {
       toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
       setSavingTransfer(false);
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (deleting) return;
-    const isJournal = Boolean(deleteJournalTarget);
-    const id = deleteJournalTarget?.id || deleteTransferTarget?.id;
-    if (!id) return;
-
-    setDeleting(true);
+  const handleDeleteTransfer = async () => {
+    if (!deleteTransferTarget || !canDelete || deletingTransfer) return;
+    setDeletingTransfer(true);
     try {
-      const res = await fetch(
-        `/api/accounting/${isJournal ? "journal" : "transfers"}/${id}`,
-        { method: "DELETE" }
-      );
-      if (res.status === 401) {
-        router.push("/login?callbackUrl=/accounting/journal");
-        return;
-      }
-      const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data.success) {
-        toast.show({
-          title: data.error || "Failed to delete entry",
-          variant: "error",
-        });
-        setDeleting(false);
-        return;
-      }
-
-      toast.show({
-        title: isJournal ? "Journal entry deleted" : "Transfer deleted",
-        variant: "success",
+      const res = await fetch(`/api/accounting/transfers/${deleteTransferTarget.id}`, {
+        method: "DELETE",
       });
-      setDeleteJournalTarget(null);
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.show({ title: data.error || "Failed to delete transfer", variant: "error" });
+        return;
+      }
+      toast.show({ title: "Transfer deleted", variant: "success" });
       setDeleteTransferTarget(null);
-      setDeleting(false);
-      triggerReload();
+      await loadTransfers();
     } catch {
       toast.show({ title: "Unable to reach server", variant: "error" });
-      setDeleting(false);
+    } finally {
+      setDeletingTransfer(false);
     }
   };
-
-  const toAccountOptions = ACCOUNT_OPTIONS.filter(
-    (o) => o.value !== fromAccount
-  );
 
   return (
-    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-main)]">
-            Journal &amp; Transfers
+          <h1 className="text-lg font-semibold text-[var(--text-main)] flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-[#6B5B7B]" />
+            <span>Journal &amp; Contra Transfers</span>
           </h1>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            {activeTab === "journal"
-              ? "Manual debit/credit journal adjustments (saved as records only; do not yet feed financial reports)."
-              : "Move funds between Cash, Bank, and UPI accounts without affecting profit or GST."}
+            Immutable double-entry manual journals and cash/bank/UPI transfers
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {activeTab === "journal" && (
-            <div className="relative flex-1 sm:flex-initial sm:w-56">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search narration, account..."
-                className="w-full pl-8 pr-8 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B]"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => setSearchInput("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          <input
-            type="date"
-            aria-label="From date"
-            value={fromDate}
-            onChange={(e) => {
-              setLoading(true);
-              setFromDate(e.target.value);
-            }}
-            className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
-          />
-          <span className="text-xs text-[var(--text-muted)]">to</span>
-          <input
-            type="date"
-            aria-label="To date"
-            value={toDate}
-            onChange={(e) => {
-              setLoading(true);
-              setToDate(e.target.value);
-            }}
-            className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
-          />
-
-          <button
-            type="button"
-            onClick={handleOpenNew}
-            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Entry</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Segmented View Switcher */}
-      <div>
-        <div className="inline-flex p-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
-          {(
-            [
-              { id: "journal", label: "Journal Entries" },
-              { id: "transfers", label: "Contra / Transfers" },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
+        {canEdit && (
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {tab === "journal" ? (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => {
-                  if (active) return;
-                  setLoading(true);
-                  setActiveTab(tab.id);
-                }}
-                className={`px-3 py-1.5 text-xs rounded-[2px] transition-all duration-150 cursor-pointer min-h-[34px] ${
-                  active
-                    ? "bg-[#6B5B7B] text-white shadow-xs font-semibold"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
-                }`}
+                onClick={openNewJournal}
+                className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {tab.label}
+                <Plus className="w-4 h-4" />
+                <span>New journal entry</span>
               </button>
-            );
-          })}
-        </div>
+            ) : (
+              <button
+                type="button"
+                onClick={openNewTransfer}
+                className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New transfer</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Content */}
-      {loading ? (
-        <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-3">
-          {[1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className="h-11 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse"
-            />
-          ))}
-        </div>
-      ) : activeTab === "journal" ? (
-        entries.length === 0 ? (
-          <div className="p-10 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-4">
-            <div className="w-10 h-10 mx-auto rounded-[2px] bg-[#6B5B7B]/10 border border-[#6B5B7B]/20 text-[#6B5B7B] flex items-center justify-center">
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm font-semibold text-[var(--text-main)]">
-                No journal entries yet
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                Record balanced debit and credit entries for manual adjustments.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={openCreateJournal}
-              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Entry</span>
-            </button>
+      {/* Tabs */}
+      <div className="flex items-center gap-1 border-b border-[var(--border-subtle)]">
+        <button
+          type="button"
+          onClick={() => setTab("journal")}
+          className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+            tab === "journal"
+              ? "border-[#6B5B7B] text-[#6B5B7B]"
+              : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]"
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>Journal Entries</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("transfers")}
+          className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+            tab === "transfers"
+              ? "border-[#6B5B7B] text-[#6B5B7B]"
+              : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]"
+          }`}
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5" />
+          <span>Contra Transfers</span>
+        </button>
+      </div>
+
+      {tab === "journal" ? (
+        loadingEntries ? (
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-12 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[#6B5B7B] mx-auto mb-2" />
+            <p className="text-xs text-[var(--text-muted)]">Loading journal entries...</p>
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-12 text-center space-y-2">
+            <BookOpen className="w-8 h-8 text-[var(--text-faint)] mx-auto" />
+            <p className="text-sm font-medium text-[var(--text-main)]">No journal entries yet</p>
           </div>
         ) : (
-          <>
-            <div className="hidden md:block rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-mono uppercase tracking-wider text-[10px]">
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Narration</th>
-                    <th className="py-3 px-4">Debit</th>
-                    <th className="py-3 px-4">Credit</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {entries.map((entry) => (
-                    <tr
-                      key={entry.id}
-                      className="hover:bg-[var(--bg-elevated)]/50 transition-colors"
-                    >
-                      <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
-                        {formatIsoDate(entry.entry_date)}
-                      </td>
-                      <td
-                        className="py-3 px-4 font-medium text-[var(--text-main)] max-w-[240px] truncate"
-                        title={entry.narration}
-                      >
-                        {entry.narration}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-[var(--text-main)]">
-                        {summarizeLines(entry.lines, true)}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
-                        {summarizeLines(entry.lines, false)}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] uppercase font-mono font-medium tracking-wider bg-emerald-500/10 text-emerald-600">
-                          Balanced
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditJournal(entry)}
-                            className="p-2 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                            title="Edit journal entry"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteJournalTarget(entry)}
-                            className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                            title="Delete journal entry"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="md:hidden space-y-3">
-              {entries.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[11px] font-mono text-[var(--text-muted)]">
-                        {formatIsoDate(entry.entry_date)}
-                      </span>
-                      <p className="text-sm font-semibold text-[var(--text-main)]">
-                        {entry.narration}
-                      </p>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-[2px] text-[10px] uppercase font-mono bg-emerald-500/10 text-emerald-600">
-                      Balanced
-                    </span>
-                  </div>
-                  <div className="text-xs font-mono space-y-1 pt-2 border-t border-[var(--border-subtle)]">
-                    <div>Dr: {summarizeLines(entry.lines, true)}</div>
-                    <div className="text-[var(--text-muted)]">
-                      Cr: {summarizeLines(entry.lines, false)}
-                    </div>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                    <button
-                      type="button"
-                      onClick={() => openEditJournal(entry)}
-                      className="p-2 rounded-[2px] border border-[var(--border-subtle)] text-[var(--text-muted)] cursor-pointer"
-                      aria-label="Edit journal entry"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteJournalTarget(entry)}
-                      className="p-2 rounded-[2px] bg-rose-600/10 text-rose-600 border border-rose-600/20 cursor-pointer"
-                      aria-label="Delete journal entry"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {journalPagination.totalPages > 1 && (
-              <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>
-                  Page {journalPagination.page} of{" "}
-                  {journalPagination.totalPages}
-                </span>
-                <div className="flex items-center gap-1 font-mono">
-                  <button
-                    type="button"
-                    disabled={journalPagination.page <= 1}
-                    onClick={() => setJournalPage((p) => Math.max(1, p - 1))}
-                    className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                  >
-                    Prev
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      journalPagination.page >= journalPagination.totalPages
-                    }
-                    onClick={() => setJournalPage((p) => p + 1)}
-                    className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        )
-      ) : transfers.length === 0 ? (
-        <div className="p-10 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-4">
-          <div className="w-10 h-10 mx-auto rounded-[2px] bg-[#6B5B7B]/10 border border-[#6B5B7B]/20 text-[#6B5B7B] flex items-center justify-center">
-            <ArrowLeftRight className="w-5 h-5" />
-          </div>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-[var(--text-main)]">
-              No contra transfers yet
-            </p>
-            <p className="text-xs text-[var(--text-muted)]">
-              Record movements between Cash, Bank, and UPI accounts.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={openCreateTransfer}
-            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Entry</span>
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="hidden md:block rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xs overflow-hidden">
+            <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-mono uppercase tracking-wider text-[10px]">
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Transfer</th>
-                  <th className="py-3 px-4 text-right">Amount</th>
-                  <th className="py-3 px-4">Notes</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <th className="py-2.5 px-4 w-28">Date</th>
+                  <th className="py-2.5 px-4 w-24">Entry #</th>
+                  <th className="py-2.5 px-4">Narration</th>
+                  <th className="py-2.5 px-4 w-32 text-right">Total</th>
+                  <th className="py-2.5 px-4 w-28">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {transfers.map((tr) => (
-                  <tr
-                    key={tr.id}
-                    className="hover:bg-[var(--bg-elevated)]/50 transition-colors"
-                  >
-                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
-                      {formatIsoDate(tr.transfer_date)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="inline-flex items-center gap-2">
-                        <AccountBadge account={tr.from_account} />
-                        <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                        <AccountBadge account={tr.to_account} />
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-right font-semibold text-[var(--text-main)]">
-                      {formatINR(tr.amount)}
-                    </td>
-                    <td
-                      className="py-3 px-4 text-[var(--text-muted)] max-w-[240px] truncate"
-                      title={tr.notes || undefined}
-                    >
-                      {tr.notes || "—"}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditTransfer(tr)}
-                          className="p-2 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                          title="Edit transfer"
+              <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                {entries.map((entry) => {
+                  const isActive = !entry.reversed_by_entry_id;
+                  return (
+                    <tr key={entry.id} className="hover:bg-[var(--bg-elevated)]/60">
+                      <td className="py-2.5 px-4 font-mono text-[var(--text-muted)]">
+                        {entry.entry_date}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono font-semibold">
+                        <Link
+                          href={`/accounting/journal/${entry.id}`}
+                          className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTransferTarget(tr)}
-                          className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                          title="Delete transfer"
+                          <span>#{entry.entry_number}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      </td>
+                      <td className="py-2.5 px-4 text-[var(--text-main)]">
+                        <Link
+                          href={`/accounting/journal/${entry.id}`}
+                          className="hover:underline"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {entry.narration}
+                        </Link>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-semibold text-[var(--text-main)]">
+                        ₹{entry.total_debit}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-mono uppercase rounded-[2px] ${
+                            isActive
+                              ? "bg-emerald-500/10 text-emerald-600"
+                              : "bg-amber-500/15 text-amber-600"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Reversed"}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-
-          <div className="md:hidden space-y-3">
-            {transfers.map((tr) => (
-              <div
-                key={tr.id}
-                className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-2.5"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="inline-flex items-center gap-2">
-                    <AccountBadge account={tr.from_account} />
-                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <AccountBadge account={tr.to_account} />
-                  </div>
-                  <span className="font-mono text-sm font-bold text-[var(--text-main)]">
-                    {formatINR(tr.amount)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--border-subtle)]">
-                  <span className="font-mono text-[var(--text-muted)]">
-                    {formatIsoDate(tr.transfer_date)}
-                  </span>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditTransfer(tr)}
-                      className="p-2 rounded-[2px] border border-[var(--border-subtle)] text-[var(--text-muted)] cursor-pointer"
-                      aria-label="Edit transfer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTransferTarget(tr)}
-                      className="p-2 rounded-[2px] bg-rose-600/10 text-rose-600 border border-rose-600/20 cursor-pointer"
-                      aria-label="Delete transfer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {transferPagination.totalPages > 1 && (
-            <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>
-                Page {transferPagination.page} of{" "}
-                {transferPagination.totalPages}
-              </span>
-              <div className="flex items-center gap-1 font-mono">
-                <button
-                  type="button"
-                  disabled={transferPagination.page <= 1}
-                  onClick={() => setTransferPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                >
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    transferPagination.page >= transferPagination.totalPages
-                  }
-                  onClick={() => setTransferPage((p) => p + 1)}
-                  className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-        </>
+        )
+      ) : loadingTransfers ? (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-12 text-center">
+          <Loader2 className="w-6 h-6 animate-spin text-[#6B5B7B] mx-auto mb-2" />
+          <p className="text-xs text-[var(--text-muted)]">Loading transfers...</p>
+        </div>
+      ) : transfers.length === 0 ? (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-12 text-center space-y-2">
+          <ArrowLeftRight className="w-8 h-8 text-[var(--text-faint)] mx-auto" />
+          <p className="text-sm font-medium text-[var(--text-main)]">No contra transfers yet</p>
+        </div>
+      ) : (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xs overflow-hidden">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <th className="py-2.5 px-4 w-28">Date</th>
+                <th className="py-2.5 px-4">From</th>
+                <th className="py-2.5 px-4">To</th>
+                <th className="py-2.5 px-4">Notes</th>
+                <th className="py-2.5 px-4 w-32 text-right">Amount</th>
+                {(canEdit || canDelete) && (
+                  <th className="py-2.5 px-4 w-24 text-right">Actions</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+              {transfers.map((t) => (
+                <tr key={t.id} className="hover:bg-[var(--bg-elevated)]/60">
+                  <td className="py-2.5 px-4 font-mono text-[var(--text-muted)]">
+                    {formatIsoDate(t.transfer_date)}
+                  </td>
+                  <td className="py-2.5 px-4 font-medium text-[var(--text-main)]">
+                    {t.from_account_name || "Source"}
+                  </td>
+                  <td className="py-2.5 px-4 font-medium text-[var(--text-main)]">
+                    {t.to_account_name || "Destination"}
+                  </td>
+                  <td className="py-2.5 px-4 text-[var(--text-muted)]">
+                    {t.notes || "—"}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono font-semibold text-[var(--text-main)]">
+                    {formatINR(t.amount)}
+                  </td>
+                  {(canEdit || canDelete) && (
+                    <td className="py-2.5 px-4 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTransfer(t)}
+                            className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-[#6B5B7B] cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTransferTarget(t)}
+                            className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
-      {/* New / Edit Journal Modal */}
+      {/* New Journal Entry Modal */}
       {journalModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-pop-in">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => !savingJournal && setJournalModalOpen(false)}
+        >
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] rounded-[2px] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5"
+            className="w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xl overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-              <h2 className="text-sm font-bold text-[var(--text-main)]">
-                {editingJournal ? "Edit Journal Entry" : "New Journal Entry"}
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--text-main)]">
+                New journal entry
               </h2>
               <button
                 type="button"
-                disabled={savingJournal}
-                onClick={() => setJournalModalOpen(false)}
-                className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                aria-label="Close modal"
+                onClick={() => !savingJournal && setJournalModalOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveJournal} className="space-y-4">
+            <form
+              onSubmit={(e) => void handleSaveJournal(e)}
+              className="p-5 space-y-4 overflow-y-auto"
+            >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[var(--text-main)]">
-                    Entry Date
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                    Date
                   </label>
                   <input
                     type="date"
                     value={entryDate}
                     onChange={(e) => setEntryDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   />
                 </div>
-                <div className="sm:col-span-2 space-y-1.5">
-                  <label className="block text-xs font-medium text-[var(--text-main)]">
-                    Narration <span className="text-rose-500">*</span>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                    Narration *
                   </label>
                   <input
                     type="text"
-                    required
                     value={narration}
                     onChange={(e) => setNarration(e.target.value)}
-                    placeholder="e.g. Monthly office rent adjustment"
-                    className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    placeholder="e.g. Monthly depreciation adjustment"
+                    className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   />
                 </div>
               </div>
 
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    Lines
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const k = `line_${lineSeqRef.current++}`;
-                      setLines((prev) => [
-                        ...prev,
-                        { key: k, account_name: "", dc: "debit", amount: "" },
-                      ]);
-                    }}
-                    className="px-2.5 py-1.5 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Line</span>
-                  </button>
-                </div>
-
-                {lines.map((line) => (
-                  <div
-                    key={line.key}
-                    className="grid grid-cols-12 gap-2 items-center"
-                  >
-                    <input
-                      type="text"
-                      value={line.account_name}
-                      onChange={(e) =>
-                        setLines((prev) =>
-                          prev.map((l) =>
-                            l.key === line.key
-                              ? { ...l, account_name: e.target.value }
-                              : l
-                          )
-                        )
-                      }
-                      placeholder="Account (e.g. Rent)"
-                      className="col-span-5 px-2.5 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
-                    />
-                    <div className="col-span-3">
-                      <AccountingSelect
-                        ariaLabel="Debit or Credit"
-                        value={line.dc}
-                        options={DC_OPTIONS}
-                        onChange={(val) =>
-                          setLines((prev) =>
-                            prev.map((l) =>
-                              l.key === line.key ? { ...l, dc: val } : l
-                            )
-                          )
-                        }
-                      />
-                    </div>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      value={line.amount}
-                      onChange={(e) =>
-                        setLines((prev) =>
-                          prev.map((l) =>
-                            l.key === line.key
-                              ? { ...l, amount: e.target.value }
-                              : l
-                          )
-                        )
-                      }
-                      placeholder="0.00"
-                      className="col-span-3 px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
-                    />
-                    <button
-                      type="button"
-                      disabled={lines.length <= 2}
-                      onClick={() =>
-                        setLines((prev) =>
-                          prev.filter((l) => l.key !== line.key)
-                        )
-                      }
-                      className="col-span-1 p-2 rounded-[2px] text-rose-600 hover:bg-rose-600/10 disabled:opacity-30 cursor-pointer flex items-center justify-center"
-                      aria-label="Remove line"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+              <div>
+                <input
+                  type="text"
+                  value={accountSearch}
+                  onChange={(e) => setAccountSearch(e.target.value)}
+                  placeholder="Filter account dropdowns by code, name, or type..."
+                  className="w-full px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                />
               </div>
 
-              {/* Live Balance Footer */}
-              <div
-                className={`p-3 rounded-[2px] border text-xs flex items-center justify-between ${
-                  journalBalance.balanced
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600"
-                    : "border-rose-500/30 bg-rose-500/10 text-rose-600"
-                }`}
-              >
-                <div className="font-mono">
-                  Dr {formatINR(journalBalance.debits)} · Cr{" "}
-                  {formatINR(journalBalance.credits)}
-                </div>
-                <span className="font-medium">
-                  {journalBalance.balanced
-                    ? "Balanced"
-                    : "Debits must equal credits"}
+              <div className="space-y-2.5">
+                {lines.map((row, idx) => {
+                  const selectedAcc = accountById.get(row.accountId);
+                  const needsContact =
+                    selectedAcc?.subtype === "receivable" ||
+                    selectedAcc?.subtype === "payable";
+                  return (
+                    <div
+                      key={row.key}
+                      className="p-2.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 space-y-2"
+                    >
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <div className="col-span-5">
+                          <AccountingSelect
+                            value={row.accountId}
+                            options={filteredAccountOptions}
+                            onChange={(val) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, accountId: val, contactId: "" } : r
+                                )
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <AccountingSelect
+                            value={row.side}
+                            options={[
+                              { value: "debit", label: "Debit" },
+                              { value: "credit", label: "Credit" },
+                            ]}
+                            onChange={(val) =>
+                              setLines((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, side: val } : r))
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="col-span-4">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            placeholder="0.00"
+                            value={row.amount}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, amount: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="w-full px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                          />
+                        </div>
+                        <div className="col-span-1 text-right">
+                          <button
+                            type="button"
+                            disabled={lines.length <= 2}
+                            onClick={() =>
+                              setLines((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1.5 text-rose-500 disabled:opacity-30 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={row.narration}
+                          onChange={(e) =>
+                            setLines((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, narration: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="Line note (optional)"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                        />
+                        {needsContact && (
+                          <AccountingSelect
+                            value={row.contactId}
+                            options={contactOptions}
+                            onChange={(val) =>
+                              setLines((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, contactId: val } : r))
+                              )
+                            }
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLines((prev) => [
+                      ...prev,
+                      {
+                        key: `l_${Date.now()}`,
+                        accountId: "",
+                        side: "debit",
+                        amount: "",
+                        contactId: "",
+                        narration: "",
+                      },
+                    ])
+                  }
+                  className="text-xs text-[#6B5B7B] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add line</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-[var(--border-subtle)] text-xs font-mono">
+                <span>
+                  Debit: ₹{fromPaise(journalTotals.debit)} · Credit: ₹{fromPaise(journalTotals.credit)}
+                </span>
+                <span className={journalTotals.diff === 0 ? "text-emerald-600" : "text-rose-500"}>
+                  Difference: ₹{fromPaise(Math.abs(journalTotals.diff))}
                 </span>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={savingJournal}
                   onClick={() => setJournalModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] cursor-pointer min-h-[40px]"
+                  className="px-4 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingJournal || !journalBalance.canSave}
-                  className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px]"
+                  disabled={!journalTotals.canSave || savingJournal}
+                  className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {savingJournal && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  )}
-                  <span>{editingJournal ? "Save Changes" : "Save Entry"}</span>
+                  {savingJournal && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Save Entry</span>
                 </button>
               </div>
             </form>
@@ -1139,88 +800,77 @@ export function JournalManager() {
         </div>
       )}
 
-      {/* New / Edit Transfer Modal */}
+      {/* Contra Transfer Modal */}
       {transferModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-pop-in">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => !savingTransfer && setTransferModalOpen(false)}
+        >
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-md bg-[var(--bg-surface)] rounded-[2px] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5"
+            className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-              <h2 className="text-sm font-bold text-[var(--text-main)]">
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--text-main)]">
                 {editingTransfer ? "Edit Transfer" : "New Contra Transfer"}
               </h2>
               <button
                 type="button"
-                disabled={savingTransfer}
-                onClick={() => setTransferModalOpen(false)}
-                className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
-                aria-label="Close modal"
+                onClick={() => !savingTransfer && setTransferModalOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveTransfer} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[var(--text-main)]">
-                    From Account
-                  </label>
-                  <AccountingSelect
-                    ariaLabel="From account"
-                    value={fromAccount}
-                    options={ACCOUNT_OPTIONS}
-                    onChange={(val) => {
-                      setFromAccount(val);
-                      if (toAccount === val) {
-                        const fallback = ACCOUNT_OPTIONS.find(
-                          (o) => o.value !== val
-                        );
-                        if (fallback) setToAccount(fallback.value);
-                      }
-                    }}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[var(--text-main)]">
-                    To Account
-                  </label>
-                  <AccountingSelect
-                    ariaLabel="To account"
-                    value={toAccount}
-                    options={toAccountOptions}
-                    onChange={(val) => setToAccount(val)}
-                  />
-                </div>
+            <form onSubmit={(e) => void handleSaveTransfer(e)} className="p-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  From Account
+                </label>
+                <AccountingSelect
+                  value={fromAccountId}
+                  options={transferAccountOptions}
+                  onChange={setFromAccountId}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  To Account
+                </label>
+                <AccountingSelect
+                  value={toAccountId}
+                  options={transferAccountOptions}
+                  onChange={setToAccountId}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
-                    Amount (₹) <span className="text-rose-500">*</span>
+                    Amount (₹) *
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0.01"
-                    required
                     value={transferAmount}
                     onChange={(e) => setTransferAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
-                    Transfer Date
+                    Date
                   </label>
                   <input
                     type="date"
                     value={transferDate}
                     onChange={(e) => setTransferDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   />
                 </div>
               </div>
@@ -1229,40 +879,31 @@ export function JournalManager() {
                 <label className="block text-xs font-medium text-[var(--text-main)]">
                   Notes
                 </label>
-                <textarea
-                  rows={2}
+                <input
+                  type="text"
                   value={transferNotes}
                   onChange={(e) => setTransferNotes(e.target.value)}
-                  placeholder="Optional reference or notes"
-                  className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                  placeholder="Optional note"
+                  className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                 />
               </div>
 
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Moves money between your own accounts — doesn&apos;t affect
-                profit or GST.
-              </p>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={savingTransfer}
                   onClick={() => setTransferModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] cursor-pointer min-h-[40px]"
+                  className="px-4 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingTransfer}
-                  className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 min-h-[40px]"
+                  className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {savingTransfer && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  )}
-                  <span>
-                    {editingTransfer ? "Save Changes" : "Record Transfer"}
-                  </span>
+                  {savingTransfer && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingTransfer ? "Save Changes" : "Record Transfer"}</span>
                 </button>
               </div>
             </form>
@@ -1271,21 +912,12 @@ export function JournalManager() {
       )}
 
       <DeleteConfirmModal
-        open={Boolean(deleteJournalTarget || deleteTransferTarget)}
-        title={
-          deleteJournalTarget ? "Delete journal entry?" : "Delete transfer?"
-        }
-        description={
-          deleteJournalTarget
-            ? `Are you sure you want to delete "${deleteJournalTarget.narration}"?`
-            : "Are you sure you want to delete this contra transfer?"
-        }
-        deleting={deleting}
-        onCancel={() => {
-          setDeleteJournalTarget(null);
-          setDeleteTransferTarget(null);
-        }}
-        onConfirm={handleConfirmDelete}
+        open={Boolean(deleteTransferTarget)}
+        title="Delete transfer?"
+        description="This reverses its ledger entry and soft-deletes the transfer."
+        deleting={deletingTransfer}
+        onCancel={() => !deletingTransfer && setDeleteTransferTarget(null)}
+        onConfirm={() => void handleDeleteTransfer()}
       />
     </main>
   );

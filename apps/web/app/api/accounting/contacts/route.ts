@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
@@ -8,9 +8,19 @@ import {
   optionalTrimmedString,
   parsePagination,
   requireAuthUser,
-  round2,
   serializeContact,
 } from "@/lib/accounting/helpers";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
+import {
+  buildContactOpeningPosting,
+  getOpeningBalanceDate,
+  postEntry,
+} from "@/lib/accounting/postings";
 
 const createContactSchema = z.object({
   type: z.enum(["customer", "vendor", "both"]),
@@ -30,7 +40,11 @@ const createContactSchema = z.object({
   pan: optionalTrimmedString,
   billing_address: optionalTrimmedString,
   shipping_address: optionalTrimmedString,
-  opening_balance: z.number().finite().optional().default(0),
+  opening_balance: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .optional()
+    .default(0),
+  opening_balance_side: z.enum(["receivable", "payable"]).optional(),
 });
 
 export async function GET(request: Request) {
@@ -38,9 +52,13 @@ export async function GET(request: Request) {
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
 
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
   const url = new URL(request.url);
   const { page, limit, offset } = parsePagination(url);
   const typeParam = url.searchParams.get("type")?.trim() || "";
+  const activeParam = url.searchParams.get("active")?.trim() || "";
   const search = url.searchParams.get("search")?.trim() || "";
 
   const conditions = ["user_id = $1", "deleted_at IS NULL"];
@@ -49,6 +67,12 @@ export async function GET(request: Request) {
   if (typeParam && ["customer", "vendor", "both"].includes(typeParam)) {
     params.push(typeParam);
     conditions.push(`type = $${params.length}`);
+  }
+
+  if (activeParam === "true") {
+    conditions.push("is_active = TRUE");
+  } else if (activeParam === "false") {
+    conditions.push("is_active = FALSE");
   }
 
   if (search) {
@@ -104,29 +128,85 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
-  const res = await query(
-    `INSERT INTO accounting_contacts (
-       user_id, type, name, email, phone, gstin, pan,
-       billing_address, shipping_address, opening_balance
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING *`,
-    [
-      userId,
-      d.type,
-      d.name,
-      d.email ?? null,
-      d.phone ?? null,
-      d.gstin ?? null,
-      d.pan ?? null,
-      d.billing_address ?? null,
-      d.shipping_address ?? null,
-      round2(d.opening_balance),
-    ]
-  );
+  let openingPaise: number;
+  try {
+    openingPaise = toPaise(d.opening_balance);
+  } catch (err: unknown) {
+    return badRequest(err instanceof Error ? err.message : "Invalid opening balance");
+  }
+  if (openingPaise < 0) {
+    return badRequest("Opening balance cannot be negative");
+  }
 
-  return NextResponse.json(
-    { success: true, contact: serializeContact(res.rows[0]) },
-    { status: 201 }
-  );
+  const effectiveSide: "receivable" | "payable" =
+    d.type === "customer"
+      ? "receivable"
+      : d.type === "vendor"
+        ? "payable"
+        : d.opening_balance_side ?? "receivable";
+
+  try {
+    const contact = await withTransaction(async (client) => {
+      const res = await client.query<{ id: string; [key: string]: unknown }>(
+        `INSERT INTO accounting_contacts (
+           user_id, type, name, email, phone, gstin, pan,
+           billing_address, shipping_address, opening_balance, opening_balance_side, is_active
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)
+         RETURNING *`,
+        [
+          userId,
+          d.type,
+          d.name,
+          d.email ?? null,
+          d.phone ?? null,
+          d.gstin ?? null,
+          d.pan ?? null,
+          d.billing_address ?? null,
+          d.shipping_address ?? null,
+          fromPaise(openingPaise),
+          effectiveSide,
+        ]
+      );
+      const created = res.rows[0];
+
+      if (openingPaise > 0) {
+        const entryDate = await getOpeningBalanceDate(client, userId);
+        const posting = buildContactOpeningPosting({
+          entryDate,
+          contactId: created.id,
+          contactName: d.name,
+          side: effectiveSide,
+          amountPaise: openingPaise,
+          createdBy: userId,
+        });
+        if (posting) {
+          await postEntry(client, {
+            ...posting,
+            userId,
+            sourceType: "opening_balance",
+            sourceId: created.id,
+          });
+        }
+      }
+
+      return serializeContact(created);
+    });
+
+    return NextResponse.json({ success: true, contact }, { status: 201 });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

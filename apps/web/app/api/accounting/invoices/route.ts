@@ -4,7 +4,6 @@ import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
-  computeInvoiceTotals,
   INVOICE_STATUSES,
   optionalTrimmedString,
   parsePagination,
@@ -13,6 +12,14 @@ import {
   serializeInvoiceItem,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { buildInvoicePosting, postEntry } from "@/lib/accounting/postings";
+import { applyInvoiceStock } from "@/lib/accounting/stock";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -20,6 +27,7 @@ const invoiceLineSchema = z.object({
   quantity: z.number().finite().positive("Quantity must be greater than 0"),
   unit_price: z.number().finite().min(0, "Unit price cannot be negative"),
   gst_rate: z.number().finite().min(0).max(100),
+  hsn_code: optionalTrimmedString,
 });
 
 const createInvoiceSchema = z.object({
@@ -37,6 +45,7 @@ const createInvoiceSchema = z.object({
   discount: z.number().finite().min(0).optional().default(0),
   discount_type: z.enum(["flat", "percent"]).optional().default("flat"),
   is_inter_state: z.boolean().optional().default(false),
+  place_of_supply: optionalTrimmedString,
   notes: optionalTrimmedString,
   terms: optionalTrimmedString,
   items: z
@@ -49,6 +58,9 @@ export async function GET(request: Request) {
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
 
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
   const url = new URL(request.url);
   const { page, limit, offset } = parsePagination(url);
   const status = url.searchParams.get("status")?.trim() || "";
@@ -60,10 +72,7 @@ export async function GET(request: Request) {
   const conditions = ["i.user_id = $1", "i.deleted_at IS NULL"];
   const params: unknown[] = [userId];
 
-  if (
-    status &&
-    (INVOICE_STATUSES as readonly string[]).includes(status)
-  ) {
+  if (status && (INVOICE_STATUSES as readonly string[]).includes(status)) {
     params.push(status);
     conditions.push(`i.status = $${params.length}`);
   }
@@ -144,134 +153,210 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
-  const computed = computeInvoiceTotals(d.items, d.discount, d.discount_type);
-
-  const txResult = await withTransaction(async (client) => {
-    // Verify contact belongs to user
-    const contactRes = await client.query<{ id: string }>(
-      `SELECT id FROM accounting_contacts
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-       LIMIT 1`,
-      [d.contact_id, userId]
-    );
-    if (!contactRes.rows[0]) {
-      return { error: "Contact not found", status: 404 as const };
-    }
-
-    // Verify any referenced item_id belongs to user
-    const itemIds = Array.from(
-      new Set(computed.items.map((i) => i.item_id).filter(Boolean) as string[])
-    );
-    if (itemIds.length > 0) {
-      const itemsRes = await client.query<{ id: string }>(
-        `SELECT id FROM accounting_items
-         WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
-        [itemIds, userId]
-      );
-      if (itemsRes.rows.length !== itemIds.length) {
-        return { error: "One or more referenced items not found", status: 400 as const };
-      }
-    }
-
-    // Ensure settings row exists, then lock it FOR UPDATE for atomic numbering
-    await client.query(
-      `INSERT INTO accounting_settings (user_id)
-       VALUES ($1)
-       ON CONFLICT (user_id) DO NOTHING`,
-      [userId]
-    );
-
-    const settingsRes = await client.query<{
-      invoice_prefix: string;
-      invoice_next_number: number;
-    }>(
-      `SELECT invoice_prefix, invoice_next_number
-       FROM accounting_settings
-       WHERE user_id = $1
-       FOR UPDATE`,
-      [userId]
-    );
-
-    const settings = settingsRes.rows[0];
-    const invoiceNumber = `${settings.invoice_prefix}${settings.invoice_next_number}`;
-
-    await client.query(
-      `UPDATE accounting_settings
-       SET invoice_next_number = invoice_next_number + 1, updated_at = NOW()
-       WHERE user_id = $1`,
-      [userId]
-    );
-
-    const invRes = await client.query(
-      `INSERT INTO accounting_invoices (
-         user_id, contact_id, invoice_number, status, issue_date, due_date,
-         subtotal, discount, discount_type, tax_total, total, amount_paid,
-         is_inter_state, notes, terms
-       )
-       VALUES (
-         $1, $2, $3, $4, COALESCE($5::date, CURRENT_DATE), $6::date,
-         $7, $8, $9, $10, $11, 0,
-         $12, $13, $14
-       )
-       RETURNING *`,
-      [
-        userId,
-        d.contact_id,
-        invoiceNumber,
-        d.status,
-        d.issue_date ?? null,
-        d.due_date ?? null,
-        computed.subtotal,
-        computed.discount,
-        d.discount_type,
-        computed.tax_total,
-        computed.total,
-        d.is_inter_state,
-        d.notes ?? null,
-        d.terms ?? null,
-      ]
-    );
-
-    const invoice = invRes.rows[0];
-    const insertedItems: Record<string, unknown>[] = [];
-
-    for (const line of computed.items) {
-      const lineRes = await client.query(
-        `INSERT INTO accounting_invoice_items (
-           invoice_id, item_id, description, quantity, unit_price,
-           gst_rate, line_total, tax_amount
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING *`,
-        [
-          invoice.id,
-          line.item_id,
-          line.description,
-          line.quantity,
-          line.unit_price,
-          line.gst_rate,
-          line.line_total,
-          line.tax_amount,
-        ]
-      );
-      insertedItems.push(lineRes.rows[0]);
-    }
-
-    return {
-      invoice: serializeInvoice(invoice),
-      items: insertedItems.map(serializeInvoiceItem),
-    };
+  const computed = computeInvoicePaise({
+    items: d.items,
+    discount: d.discount,
+    discount_type: d.discount_type,
+    is_inter_state: d.is_inter_state,
   });
 
-  if ("error" in txResult) {
-    return NextResponse.json(
-      { success: false, error: txResult.error },
-      { status: txResult.status }
-    );
-  }
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const contactRes = await client.query<{
+        id: string;
+        name: string;
+        gstin: string | null;
+      }>(
+        `SELECT id, name, gstin FROM accounting_contacts
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [d.contact_id, userId]
+      );
+      const contact = contactRes.rows[0];
+      if (!contact) {
+        return { error: "Contact not found", status: 404 as const };
+      }
 
-  return NextResponse.json(
-    { success: true, invoice: txResult.invoice, items: txResult.items },
-    { status: 201 }
-  );
+      const itemIds = Array.from(
+        new Set(computed.items.map((i) => i.item_id).filter(Boolean) as string[])
+      );
+      const itemHsnMap = new Map<string, string | null>();
+      if (itemIds.length > 0) {
+        const itemsRes = await client.query<{ id: string; hsn_code: string | null }>(
+          `SELECT id, hsn_code FROM accounting_items
+           WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
+          [itemIds, userId]
+        );
+        if (itemsRes.rows.length !== itemIds.length) {
+          return { error: "One or more referenced items not found", status: 400 as const };
+        }
+        for (const r of itemsRes.rows) {
+          itemHsnMap.set(r.id, r.hsn_code);
+        }
+      }
+
+      await client.query(
+        `INSERT INTO accounting_settings (user_id)
+         VALUES ($1)
+         ON CONFLICT (user_id) DO NOTHING`,
+        [userId]
+      );
+
+      const settingsRes = await client.query<{
+        invoice_prefix: string;
+        invoice_next_number: number;
+        business_state: string | null;
+      }>(
+        `SELECT invoice_prefix, invoice_next_number, business_state
+         FROM accounting_settings
+         WHERE user_id = $1
+         FOR UPDATE`,
+        [userId]
+      );
+
+      const settings = settingsRes.rows[0];
+      const invoiceNumber = `${settings.invoice_prefix}${settings.invoice_next_number}`;
+      const issueDate = d.issue_date || new Date().toISOString().slice(0, 10);
+      const placeOfSupply = d.place_of_supply ?? settings.business_state ?? null;
+
+      await client.query(
+        `UPDATE accounting_settings
+         SET invoice_next_number = invoice_next_number + 1, updated_at = NOW()
+         WHERE user_id = $1`,
+        [userId]
+      );
+
+      const invRes = await client.query<{ id: string; [key: string]: unknown }>(
+        `INSERT INTO accounting_invoices (
+           user_id, contact_id, invoice_number, status, issue_date, due_date,
+           subtotal, discount, discount_type, tax_total, total, amount_paid,
+           is_inter_state, place_of_supply, customer_gstin_snapshot, notes, terms
+         )
+         VALUES (
+           $1, $2, $3, $4, $5::date, $6::date,
+           $7, $8, $9, $10, $11, 0,
+           $12, $13, $14, $15, $16
+         )
+         RETURNING *`,
+        [
+          userId,
+          d.contact_id,
+          invoiceNumber,
+          d.status,
+          issueDate,
+          d.due_date ?? null,
+          computed.subtotal,
+          computed.discount,
+          d.discount_type,
+          computed.tax_total,
+          computed.total,
+          d.is_inter_state,
+          placeOfSupply,
+          contact.gstin ?? null,
+          d.notes ?? null,
+          d.terms ?? null,
+        ]
+      );
+
+      const invoice = invRes.rows[0];
+      const insertedItems: Record<string, unknown>[] = [];
+
+      for (const line of computed.items) {
+        const hsn =
+          line.hsn_code ??
+          (line.item_id ? itemHsnMap.get(line.item_id) ?? null : null);
+        const lineRes = await client.query(
+          `INSERT INTO accounting_invoice_items (
+             invoice_id, item_id, description, quantity, unit_price,
+             gst_rate, line_total, tax_amount,
+             taxable_value, cgst_amount, sgst_amount, igst_amount, hsn_code
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING *`,
+          [
+            invoice.id,
+            line.item_id,
+            line.description,
+            line.quantity,
+            line.unit_price,
+            line.gst_rate,
+            line.line_total,
+            line.tax_amount,
+            line.taxable_value,
+            line.cgst_amount,
+            line.sgst_amount,
+            line.igst_amount,
+            hsn,
+          ]
+        );
+        insertedItems.push(serializeInvoiceItem(lineRes.rows[0]));
+      }
+
+      if (d.status !== "draft") {
+        const posting = buildInvoicePosting({
+          invoiceNumber,
+          issueDate,
+          contactId: d.contact_id,
+          customerName: contact.name,
+          computed,
+          createdBy: userId,
+        });
+        if (posting) {
+          const entryId = await postEntry(client, {
+            ...posting,
+            userId,
+            sourceType: "invoice",
+            sourceId: invoice.id,
+          });
+          await client.query(
+            `UPDATE accounting_invoices SET posted_entry_id = $1 WHERE id = $2`,
+            [entryId, invoice.id]
+          );
+          invoice.posted_entry_id = entryId;
+        }
+      }
+
+      const warnings = await applyInvoiceStock(client, {
+        userId,
+        invoiceId: invoice.id,
+      });
+
+      return {
+        invoice: serializeInvoice(invoice),
+        items: insertedItems,
+        warnings,
+      };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        invoice: txResult.invoice,
+        items: txResult.items,
+        warnings: txResult.warnings,
+      },
+      { status: 201 }
+    );
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

@@ -1,0 +1,80 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  badRequest,
+  optionalTrimmedString,
+  requireAuthUser,
+  uuidSchema,
+} from "@/lib/accounting/helpers";
+import {
+  LedgerValidationError,
+  PeriodLockedError,
+  reverseEntry,
+} from "@/lib/accounting/ledger";
+import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
+import { withTransaction } from "@/lib/db";
+
+const reverseSchema = z
+  .object({
+    entry_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "entry_date must be YYYY-MM-DD")
+      .optional(),
+    narration: optionalTrimmedString,
+  })
+  .optional()
+  .default({});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const authResult = await requireAuthUser();
+  if ("response" in authResult) return authResult.response;
+  const { userId } = authResult;
+
+  const roleCheck = await requireRole(["owner", "accountant"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
+  const { id } = await context.params;
+  if (!uuidSchema.safeParse(id).success) {
+    return badRequest("Invalid entry id");
+  }
+
+  const rawBody = await request.json().catch(() => ({}));
+  const parsed = reverseSchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    return badRequest(parsed.error.issues[0]?.message || "Invalid reversal payload");
+  }
+
+  try {
+    const reversalId = await withTransaction((client) =>
+      reverseEntry(client, {
+        userId,
+        entryId: id,
+        entryDate: parsed.data.entry_date,
+        narration: parsed.data.narration ?? undefined,
+        createdBy: userId,
+      })
+    );
+
+    return NextResponse.json(
+      { success: true, reversal_entry_id: reversalId },
+      { status: 201 }
+    );
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: 409 }
+      );
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
+}

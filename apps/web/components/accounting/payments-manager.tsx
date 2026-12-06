@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   CreditCard,
   Edit3,
@@ -16,8 +17,8 @@ import { DeleteConfirmModal } from "@/components/accounting/accounting-ui";
 import {
   formatINR,
   formatIsoDate,
-  round2,
 } from "@/components/accounting/format";
+import { fromPaiseNumber, sumPaise, toPaise } from "@/lib/accounting/money";
 import {
   RecordPaymentModal,
   type PaymentDirection,
@@ -64,6 +65,10 @@ function MethodBadge({ method }: { method: string }) {
 export function PaymentsManager() {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canWrite = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [invoiceNumbers, setInvoiceNumbers] = useState<Record<string, string>>(
@@ -207,18 +212,19 @@ export function PaymentsManager() {
   }, [directionFilter, debouncedSearch, page, router, toast]);
 
   const stats = useMemo(() => {
-    let received = 0;
-    let paid = 0;
+    const recList: number[] = [];
+    const paidList: number[] = [];
     for (const p of payments) {
-      if (p.direction === "received") received += p.amount;
-      else paid += p.amount;
+      const paise = toPaise(p.amount);
+      if (p.direction === "received") recList.push(paise);
+      else paidList.push(paise);
     }
-    received = round2(received);
-    paid = round2(paid);
+    const recPaise = sumPaise(recList);
+    const paidPaise = sumPaise(paidList);
     return {
-      received,
-      paid,
-      net: round2(received - paid),
+      received: fromPaiseNumber(recPaise),
+      paid: fromPaiseNumber(paidPaise),
+      net: fromPaiseNumber(recPaise - paidPaise),
     };
   }, [payments]);
 
@@ -317,18 +323,19 @@ export function PaymentsManager() {
             })}
           </div>
 
-          {/* Single Gold Primary CTA */}
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPayment(null);
-              setModalOpen(true);
-            }}
-            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Record Payment</span>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPayment(null);
+                setModalOpen(true);
+              }}
+              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer min-h-[40px]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record Payment</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -464,25 +471,29 @@ export function PaymentsManager() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingPayment(p);
-                            setModalOpen(true);
-                          }}
-                          className="p-2 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                          title="Edit payment"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(p)}
-                          className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                          title="Delete payment"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPayment(p);
+                              setModalOpen(true);
+                            }}
+                            className="p-2 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                            title="Edit payment"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(p)}
+                            className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                            title="Delete payment"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

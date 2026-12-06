@@ -1,17 +1,25 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
-  notFound,
   requireAuthUser,
   serializeInvoice,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import { buildInvoicePosting, repostSource } from "@/lib/accounting/postings";
+import { applyInvoiceStock } from "@/lib/accounting/stock";
 
 const statusSchema = z.object({
-  status: z.enum(["draft", "sent", "partially_paid", "paid", "cancelled"]),
+  status: z.enum(["draft", "sent", "cancelled"]),
 });
 
 export async function PATCH(
@@ -31,21 +39,184 @@ export async function PATCH(
   const body = await request.json().catch(() => null);
   const parsed = statusSchema.safeParse(body);
   if (!parsed.success) {
-    return badRequest(parsed.error.issues[0]?.message || "Invalid status");
+    return badRequest(
+      parsed.error.issues[0]?.message ||
+        "Status can only be set to draft, sent, or cancelled manually"
+    );
   }
 
-  const res = await query(
-    `UPDATE accounting_invoices
-     SET status = $3, updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING *`,
-    [id, userId, parsed.data.status]
-  );
+  const nextStatus = parsed.data.status;
 
-  if (!res.rows[0]) return notFound("Invoice");
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const invRes = await client.query<{
+        id: string;
+        invoice_number: string;
+        contact_id: string;
+        status: string;
+        issue_date: string;
+        discount: string | number;
+        discount_type: "flat" | "percent";
+        is_inter_state: boolean;
+      }>(
+        `SELECT id, invoice_number, contact_id, status, issue_date::text AS issue_date,
+                discount, discount_type, is_inter_state
+         FROM accounting_invoices
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [id, userId]
+      );
+      const inv = invRes.rows[0];
+      if (!inv) {
+        return { status: 404 as const, error: "Invoice not found" };
+      }
 
-  return NextResponse.json({
-    success: true,
-    invoice: serializeInvoice(res.rows[0]),
-  });
+      if (inv.status === nextStatus) {
+        const cur = await client.query(
+          `SELECT * FROM accounting_invoices WHERE id = $1 AND user_id = $2`,
+          [id, userId]
+        );
+        return { invoice: serializeInvoice(cur.rows[0]) };
+      }
+
+      const payCheck = await client.query<{ id: string }>(
+        `SELECT id FROM accounting_payments
+         WHERE invoice_id = $1 AND user_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [id, userId]
+      );
+      const hasPayments = Boolean(payCheck.rows[0]);
+
+      if (hasPayments && (nextStatus === "cancelled" || nextStatus === "draft")) {
+        return {
+          status: 400 as const,
+          error: "Delete or unlink the payments first.",
+        };
+      }
+
+      // Allowed manual transitions:
+      // draft -> sent
+      // sent -> cancelled
+      // cancelled -> draft
+      // sent -> draft (only if no payments, checked above)
+      const allowed =
+        (inv.status === "draft" && nextStatus === "sent") ||
+        (inv.status === "sent" && nextStatus === "cancelled") ||
+        (inv.status === "cancelled" && nextStatus === "draft") ||
+        (inv.status === "sent" && nextStatus === "draft");
+
+      if (!allowed) {
+        return {
+          status: 400 as const,
+          error: `Cannot change invoice status from ${inv.status} to ${nextStatus}`,
+        };
+      }
+
+      const issueDate = inv.issue_date.slice(0, 10);
+      let postedEntryId: string | null = null;
+
+      if (nextStatus === "sent") {
+        const [contactRes, linesRes] = await Promise.all([
+          client.query<{ name: string }>(
+            `SELECT name FROM accounting_contacts WHERE id = $1 AND user_id = $2 LIMIT 1`,
+            [inv.contact_id, userId]
+          ),
+          client.query<{
+            item_id: string | null;
+            description: string;
+            quantity: string | number;
+            unit_price: string | number;
+            gst_rate: string | number;
+            hsn_code: string | null;
+          }>(
+            `SELECT item_id, description, quantity, unit_price, gst_rate, hsn_code
+             FROM accounting_invoice_items
+             WHERE invoice_id = $1 AND deleted_at IS NULL
+             ORDER BY created_at ASC`,
+            [id]
+          ),
+        ]);
+
+        const computed = computeInvoicePaise({
+          items: linesRes.rows.map((r) => ({
+            item_id: r.item_id,
+            description: r.description,
+            quantity: Number(r.quantity),
+            unit_price: fromPaiseNumber(toPaise(r.unit_price)),
+            gst_rate: fromPaiseNumber(toPaise(r.gst_rate)),
+            hsn_code: r.hsn_code,
+          })),
+          discount: fromPaiseNumber(toPaise(inv.discount as string | number)),
+          discount_type: inv.discount_type,
+          is_inter_state: Boolean(inv.is_inter_state),
+        });
+
+        const posting = buildInvoicePosting({
+          invoiceNumber: inv.invoice_number,
+          issueDate,
+          contactId: inv.contact_id,
+          customerName: contactRes.rows[0]?.name || "Customer",
+          computed,
+          createdBy: userId,
+        });
+
+        postedEntryId = await repostSource(client, {
+          userId,
+          sourceType: "invoice",
+          sourceId: id,
+          newPosting: posting,
+          reversalDate: issueDate,
+        });
+      } else {
+        // Moving to draft or cancelled: reverse any live posting
+        await repostSource(client, {
+          userId,
+          sourceType: "invoice",
+          sourceId: id,
+          newPosting: null,
+          reversalDate: issueDate,
+        });
+        postedEntryId = null;
+      }
+
+      const updated = await client.query(
+        `UPDATE accounting_invoices
+         SET status = $3, posted_entry_id = $4, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING *`,
+        [id, userId, nextStatus, postedEntryId]
+      );
+
+      const warnings = await applyInvoiceStock(client, { userId, invoiceId: id });
+
+      return { invoice: serializeInvoice(updated.rows[0]), warnings };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      invoice: txResult.invoice,
+      warnings: txResult.warnings,
+    });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

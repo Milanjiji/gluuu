@@ -1,24 +1,36 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import {
   badRequest,
+  formatPlainDate,
   notFound,
   optionalTrimmedString,
   requireAuthUser,
-  round2,
-  toNum,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import {
+  buildTransferPosting,
+  isAfterTomorrow,
+  repostSource,
+} from "@/lib/accounting/postings";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 
-const ACCOUNTS = ["cash", "bank", "upi"] as const;
+const ALLOWED_TRANSFER_SUBTYPES = new Set(["cash", "bank", "upi"]);
 
 const updateTransferSchema = z
   .object({
-    from_account: z.enum(ACCOUNTS).optional(),
-    to_account: z.enum(ACCOUNTS).optional(),
-    amount: z.number().finite().positive().optional(),
+    from_account_id: z.string().uuid().optional(),
+    to_account_id: z.string().uuid().optional(),
+    amount: z
+      .union([z.number().finite().positive(), z.string().trim().min(1)])
+      .optional(),
     transfer_date: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "transfer_date must be YYYY-MM-DD")
@@ -32,7 +44,8 @@ const updateTransferSchema = z
 function serializeTransfer(row: Record<string, unknown>) {
   return {
     ...row,
-    amount: toNum(row.amount),
+    transfer_date: formatPlainDate(row.transfer_date) ?? row.transfer_date,
+    amount: fromPaiseNumber(toPaise((row.amount as string | number) ?? 0)),
   };
 }
 
@@ -44,11 +57,21 @@ export async function GET(
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
 
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid transfer id");
 
   const res = await query(
-    `SELECT * FROM accounting_transfers WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL LIMIT 1`,
+    `SELECT t.*,
+            fa.name AS from_account_name, fa.code AS from_account_code,
+            ta.name AS to_account_name, ta.code AS to_account_code
+     FROM accounting_transfers t
+     LEFT JOIN accounting_accounts fa ON fa.id = t.from_account_id
+     LEFT JOIN accounting_accounts ta ON ta.id = t.to_account_id
+     WHERE t.id = $1 AND t.user_id = $2 AND t.deleted_at IS NULL
+     LIMIT 1`,
     [id, userId]
   );
   if (!res.rows[0]) return notFound("Transfer");
@@ -79,54 +102,148 @@ export async function PATCH(
     return badRequest(parsed.error.issues[0]?.message || "Invalid transfer update");
   }
 
-  const existingRes = await query<{
-    from_account: string;
-    to_account: string;
-  }>(
-    `SELECT from_account, to_account
-     FROM accounting_transfers
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     LIMIT 1`,
-    [id, userId]
-  );
-  const existing = existingRes.rows[0];
-  if (!existing) return notFound("Transfer");
-
   const d = parsed.data;
-  const nextFrom = d.from_account ?? existing.from_account;
-  const nextTo = d.to_account ?? existing.to_account;
-  if (nextFrom === nextTo) {
-    return badRequest("Source and destination accounts must be different");
+  if (d.transfer_date !== undefined && isAfterTomorrow(d.transfer_date)) {
+    return badRequest("Transfer date cannot be in the future (after tomorrow)");
   }
 
-  const sets: string[] = [];
-  const params: unknown[] = [id, userId];
-  const pushField = (col: string, val: unknown) => {
-    params.push(val);
-    sets.push(`${col} = $${params.length}`);
-  };
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        from_account_id: string;
+        to_account_id: string;
+        amount: string | number;
+        transfer_date: string;
+        notes: string | null;
+      }>(
+        `SELECT id, from_account_id, to_account_id, amount,
+                transfer_date::text AS transfer_date, notes
+         FROM accounting_transfers
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [id, userId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) return { error: "Transfer not found", status: 404 as const };
 
-  if (d.from_account !== undefined) pushField("from_account", d.from_account);
-  if (d.to_account !== undefined) pushField("to_account", d.to_account);
-  if (d.amount !== undefined) pushField("amount", round2(d.amount));
-  if (d.transfer_date !== undefined) pushField("transfer_date", d.transfer_date);
-  if (d.notes !== undefined) pushField("notes", d.notes);
-  sets.push("updated_at = NOW()");
+      const fromId = d.from_account_id ?? existing.from_account_id;
+      const toId = d.to_account_id ?? existing.to_account_id;
+      if (fromId === toId) {
+        return {
+          error: "Source and destination accounts must be different",
+          status: 400 as const,
+        };
+      }
 
-  const res = await query(
-    `UPDATE accounting_transfers
-     SET ${sets.join(", ")}
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING *`,
-    params
-  );
+      const amountPaise =
+        d.amount !== undefined ? toPaise(d.amount) : toPaise(existing.amount);
+      if (amountPaise <= 0) {
+        return { error: "Amount must be greater than 0", status: 400 as const };
+      }
 
-  if (!res.rows[0]) return notFound("Transfer");
+      const transferDate = d.transfer_date ?? existing.transfer_date.slice(0, 10);
+      const notes = d.notes !== undefined ? d.notes : existing.notes;
 
-  return NextResponse.json({
-    success: true,
-    transfer: serializeTransfer(res.rows[0]),
-  });
+      const accsRes = await client.query<{
+        id: string;
+        name: string;
+        type: string;
+        subtype: string | null;
+        is_active: boolean;
+      }>(
+        `SELECT id, name, type, subtype, is_active
+         FROM accounting_accounts
+         WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
+        [[fromId, toId], userId]
+      );
+      const fromAcc = accsRes.rows.find((a) => a.id === fromId);
+      const toAcc = accsRes.rows.find((a) => a.id === toId);
+      if (!fromAcc || !toAcc) {
+        return { error: "Account not found", status: 404 as const };
+      }
+      if (!fromAcc.is_active || !toAcc.is_active) {
+        return { error: "Cannot transfer using an inactive account", status: 400 as const };
+      }
+      if (
+        fromAcc.type !== "asset" ||
+        toAcc.type !== "asset" ||
+        !ALLOWED_TRANSFER_SUBTYPES.has(fromAcc.subtype || "") ||
+        !ALLOWED_TRANSFER_SUBTYPES.has(toAcc.subtype || "")
+      ) {
+        return {
+          error: "Transfers are only allowed between cash, bank, and UPI asset accounts",
+          status: 400 as const,
+        };
+      }
+
+      const updatedRes = await client.query(
+        `UPDATE accounting_transfers
+         SET from_account_id = $3,
+             to_account_id = $4,
+             amount = $5,
+             transfer_date = $6::date,
+             notes = $7,
+             updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING *`,
+        [id, userId, fromId, toId, fromPaise(amountPaise), transferDate, notes]
+      );
+
+      const posting = buildTransferPosting({
+        transferDate,
+        fromAccountId: fromAcc.id,
+        fromAccountName: fromAcc.name,
+        toAccountId: toAcc.id,
+        toAccountName: toAcc.name,
+        amountPaise,
+        notes,
+        createdBy: userId,
+      });
+
+      await repostSource(client, {
+        userId,
+        sourceType: "transfer",
+        sourceId: id,
+        newPosting: posting,
+        reversalDate: transferDate,
+      });
+
+      return {
+        transfer: serializeTransfer({
+          ...updatedRes.rows[0],
+          from_account_name: fromAcc.name,
+          to_account_name: toAcc.name,
+        }),
+      };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      transfer: txResult.transfer,
+    });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }
 
 export async function DELETE(
@@ -143,15 +260,41 @@ export async function DELETE(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid transfer id");
 
-  const res = await query(
-    `UPDATE accounting_transfers
-     SET deleted_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING id`,
-    [id, userId]
-  );
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const res = await client.query<{ id: string; transfer_date: string }>(
+        `UPDATE accounting_transfers
+         SET deleted_at = NOW(), updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING id, transfer_date::text AS transfer_date`,
+        [id, userId]
+      );
+      const row = res.rows[0];
+      if (!row) return false;
 
-  if (!res.rows[0]) return notFound("Transfer");
+      await repostSource(client, {
+        userId,
+        sourceType: "transfer",
+        sourceId: id,
+        newPosting: null,
+        reversalDate: row.transfer_date.slice(0, 10),
+      });
+      return true;
+    });
 
-  return NextResponse.json({ success: true });
+    if (!deleted) return notFound("Transfer");
+
+    return NextResponse.json({ success: true });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

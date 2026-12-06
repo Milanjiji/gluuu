@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   Ban,
   Edit3,
@@ -23,8 +24,8 @@ import {
   formatINR,
   formatIsoDate,
   isInvoiceOverdue,
-  round2,
 } from "@/components/accounting/format";
+import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 
 type StatusFilter = "all" | InvoiceStatus | "overdue";
 
@@ -60,6 +61,10 @@ const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
 export function InvoicesManager() {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canWrite = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
   const [invoices, setInvoices] = useState<AccountingInvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -347,14 +352,15 @@ export function InvoicesManager() {
               )}
             </div>
 
-            {/* Single Gold Primary CTA */}
-            <Link
-              href="/accounting/invoices/new"
-              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 min-h-[40px]"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Invoice</span>
-            </Link>
+            {canWrite && (
+              <Link
+                href="/accounting/invoices/new"
+                className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 min-h-[40px]"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Invoice</span>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -440,13 +446,14 @@ export function InvoicesManager() {
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {invoices.map((inv) => {
-                  const balanceDue = round2(
-                    Math.max(0, inv.total - inv.amount_paid)
+                  const balanceDue = fromPaiseNumber(
+                    Math.max(0, toPaise(inv.total) - toPaise(inv.amount_paid))
                   );
                   const canEdit =
-                    inv.status === "draft" || inv.status === "cancelled";
-                  const canSend = inv.status === "draft";
-                  const canCancel = inv.status !== "cancelled";
+                    canWrite &&
+                    (inv.status === "draft" || inv.status === "cancelled");
+                  const canSend = canWrite && inv.status === "draft";
+                  const canCancel = canWrite && inv.status !== "cancelled";
 
                   return (
                     <tr
@@ -523,14 +530,16 @@ export function InvoicesManager() {
                               <Ban className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(inv)}
-                            className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                            title="Delete invoice"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(inv)}
+                              className="p-2 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                              title="Delete invoice"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -543,11 +552,12 @@ export function InvoicesManager() {
           {/* Mobile Card List */}
           <div className="md:hidden space-y-3">
             {invoices.map((inv) => {
-              const balanceDue = round2(
-                Math.max(0, inv.total - inv.amount_paid)
+              const balanceDue = fromPaiseNumber(
+                Math.max(0, toPaise(inv.total) - toPaise(inv.amount_paid))
               );
               const canEdit =
-                inv.status === "draft" || inv.status === "cancelled";
+                canWrite &&
+                (inv.status === "draft" || inv.status === "cancelled");
 
               return (
                 <div

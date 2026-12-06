@@ -4,16 +4,26 @@ import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
-  computeInvoiceTotals,
   notFound,
   optionalTrimmedString,
-  recalculateInvoicePaymentState,
   requireAuthUser,
   serializeInvoice,
   serializeInvoiceItem,
-  toNum,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import {
+  buildInvoicePosting,
+  recalculateInvoicePaymentStatePaise,
+  repostSource,
+} from "@/lib/accounting/postings";
+import { applyInvoiceStock } from "@/lib/accounting/stock";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -21,6 +31,7 @@ const invoiceLineSchema = z.object({
   quantity: z.number().finite().positive(),
   unit_price: z.number().finite().min(0),
   gst_rate: z.number().finite().min(0).max(100),
+  hsn_code: optionalTrimmedString,
 });
 
 const updateInvoiceSchema = z
@@ -38,6 +49,7 @@ const updateInvoiceSchema = z
     discount: z.number().finite().min(0).optional(),
     discount_type: z.enum(["flat", "percent"]).optional(),
     is_inter_state: z.boolean().optional(),
+    place_of_supply: optionalTrimmedString,
     notes: optionalTrimmedString,
     terms: optionalTrimmedString,
     items: z.array(invoiceLineSchema).min(1).optional(),
@@ -53,6 +65,9 @@ export async function GET(
   const authResult = await requireAuthUser();
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
+
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid invoice id");
@@ -105,175 +120,265 @@ export async function PATCH(
 
   const d = parsed.data;
 
-  const txResult = await withTransaction(async (client) => {
-    const existingRes = await client.query<{
-      id: string;
-      discount: string | number;
-      discount_type: "flat" | "percent";
-    }>(
-      `SELECT id, discount, discount_type
-       FROM accounting_invoices
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-       FOR UPDATE`,
-      [id, userId]
-    );
-    const existing = existingRes.rows[0];
-    if (!existing) {
-      return { error: "Invoice not found", status: 404 as const };
-    }
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        invoice_number: string;
+        contact_id: string;
+        status: string;
+        issue_date: string;
+        discount: string | number;
+        discount_type: "flat" | "percent";
+        is_inter_state: boolean;
+        amount_paid: string | number;
+      }>(
+        `SELECT id, invoice_number, contact_id, status, issue_date::text AS issue_date,
+                discount, discount_type, is_inter_state, amount_paid
+         FROM accounting_invoices
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [id, userId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        return { error: "Invoice not found", status: 404 as const };
+      }
 
-    if (d.contact_id) {
-      const contactRes = await client.query<{ id: string }>(
-        `SELECT id FROM accounting_contacts
+      const effectiveContactId = d.contact_id ?? existing.contact_id;
+      const contactRes = await client.query<{
+        id: string;
+        name: string;
+        gstin: string | null;
+      }>(
+        `SELECT id, name, gstin FROM accounting_contacts
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          LIMIT 1`,
-        [d.contact_id, userId]
+        [effectiveContactId, userId]
       );
-      if (!contactRes.rows[0]) {
+      const contact = contactRes.rows[0];
+      if (!contact) {
         return { error: "Contact not found", status: 404 as const };
       }
-    }
 
-    const effectiveDiscount =
-      d.discount !== undefined ? d.discount : toNum(existing.discount);
-    const effectiveDiscountType =
-      d.discount_type !== undefined ? d.discount_type : existing.discount_type;
+      const effectiveDiscount =
+        d.discount !== undefined
+          ? d.discount
+          : fromPaiseNumber(toPaise(existing.discount as string | number));
+      const effectiveDiscountType =
+        d.discount_type !== undefined ? d.discount_type : existing.discount_type;
+      const effectiveIsInterState =
+        d.is_inter_state !== undefined
+          ? d.is_inter_state
+          : Boolean(existing.is_inter_state);
+      const effectiveIssueDate =
+        d.issue_date ?? existing.issue_date.slice(0, 10);
 
-    let itemsToCompute = d.items;
-    if (!itemsToCompute && (d.discount !== undefined || d.discount_type !== undefined)) {
       const currLinesRes = await client.query<{
         item_id: string | null;
         description: string;
         quantity: string | number;
         unit_price: string | number;
         gst_rate: string | number;
+        hsn_code: string | null;
       }>(
-        `SELECT item_id, description, quantity, unit_price, gst_rate
+        `SELECT item_id, description, quantity, unit_price, gst_rate, hsn_code
          FROM accounting_invoice_items
-         WHERE invoice_id = $1 AND deleted_at IS NULL`,
+         WHERE invoice_id = $1 AND deleted_at IS NULL
+         ORDER BY created_at ASC`,
         [id]
       );
-      itemsToCompute = currLinesRes.rows.map((r) => ({
-        item_id: r.item_id,
-        description: r.description,
-        quantity: toNum(r.quantity),
-        unit_price: toNum(r.unit_price),
-        gst_rate: toNum(r.gst_rate),
-      }));
-    }
 
-    const sets: string[] = [];
-    const params: unknown[] = [id, userId];
-    const pushField = (col: string, val: unknown) => {
-      params.push(val);
-      sets.push(`${col} = $${params.length}`);
-    };
+      const itemsToCompute = d.items
+        ? d.items
+        : currLinesRes.rows.map((r) => ({
+            item_id: r.item_id,
+            description: r.description,
+            quantity: Number(r.quantity),
+            unit_price: fromPaiseNumber(toPaise(r.unit_price)),
+            gst_rate: fromPaiseNumber(toPaise(r.gst_rate)),
+            hsn_code: r.hsn_code,
+          }));
 
-    if (d.contact_id !== undefined) pushField("contact_id", d.contact_id);
-    if (d.issue_date !== undefined) pushField("issue_date", d.issue_date);
-    if (d.due_date !== undefined) pushField("due_date", d.due_date);
-    if (d.is_inter_state !== undefined) pushField("is_inter_state", d.is_inter_state);
-    if (d.notes !== undefined) pushField("notes", d.notes);
-    if (d.terms !== undefined) pushField("terms", d.terms);
+      const computed = computeInvoicePaise({
+        items: itemsToCompute,
+        discount: effectiveDiscount,
+        discount_type: effectiveDiscountType,
+        is_inter_state: effectiveIsInterState,
+      });
 
-    if (itemsToCompute) {
-      const computed = computeInvoiceTotals(
-        itemsToCompute,
-        effectiveDiscount,
-        effectiveDiscountType
+      const paidRes = await client.query<{ total_paid: string | number }>(
+        `SELECT COALESCE(SUM(amount), 0) AS total_paid
+         FROM accounting_payments
+         WHERE invoice_id = $1 AND user_id = $2 AND direction = 'received' AND deleted_at IS NULL`,
+        [id, userId]
       );
+      const paidPaise = toPaise(paidRes.rows[0]?.total_paid ?? "0");
+      if (computed.total_paise < paidPaise) {
+        return {
+          error: `Invoice total cannot be less than amount already paid (₹${fromPaise(paidPaise)})`,
+          status: 400 as const,
+        };
+      }
+
+      const sets: string[] = [];
+      const params: unknown[] = [id, userId];
+      const pushField = (col: string, val: unknown) => {
+        params.push(val);
+        sets.push(`${col} = $${params.length}`);
+      };
+
+      if (d.contact_id !== undefined) {
+        pushField("contact_id", d.contact_id);
+        pushField("customer_gstin_snapshot", contact.gstin ?? null);
+      }
+      if (d.issue_date !== undefined) pushField("issue_date", d.issue_date);
+      if (d.due_date !== undefined) pushField("due_date", d.due_date);
+      if (d.place_of_supply !== undefined) pushField("place_of_supply", d.place_of_supply);
+      if (d.notes !== undefined) pushField("notes", d.notes);
+      if (d.terms !== undefined) pushField("terms", d.terms);
+
+      pushField("is_inter_state", effectiveIsInterState);
       pushField("subtotal", computed.subtotal);
       pushField("discount", computed.discount);
       pushField("discount_type", effectiveDiscountType);
       pushField("tax_total", computed.tax_total);
       pushField("total", computed.total);
 
-      if (d.items) {
-        const itemIds = Array.from(
-          new Set(computed.items.map((i) => i.item_id).filter(Boolean) as string[])
+      const itemIds = Array.from(
+        new Set(computed.items.map((i) => i.item_id).filter(Boolean) as string[])
+      );
+      const itemHsnMap = new Map<string, string | null>();
+      if (itemIds.length > 0) {
+        const itemsRes = await client.query<{ id: string; hsn_code: string | null }>(
+          `SELECT id, hsn_code FROM accounting_items
+           WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
+          [itemIds, userId]
         );
-        if (itemIds.length > 0) {
-          const itemsRes = await client.query<{ id: string }>(
-            `SELECT id FROM accounting_items
-             WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
-            [itemIds, userId]
-          );
-          if (itemsRes.rows.length !== itemIds.length) {
-            return { error: "One or more referenced items not found", status: 400 as const };
-          }
+        if (itemsRes.rows.length !== itemIds.length) {
+          return { error: "One or more referenced items not found", status: 400 as const };
         }
-
-        await client.query(
-          `UPDATE accounting_invoice_items
-           SET deleted_at = NOW(), updated_at = NOW()
-           WHERE invoice_id = $1 AND deleted_at IS NULL`,
-          [id]
-        );
-
-        for (const line of computed.items) {
-          await client.query(
-            `INSERT INTO accounting_invoice_items (
-               invoice_id, item_id, description, quantity, unit_price,
-               gst_rate, line_total, tax_amount
-             )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-            [
-              id,
-              line.item_id,
-              line.description,
-              line.quantity,
-              line.unit_price,
-              line.gst_rate,
-              line.line_total,
-              line.tax_amount,
-            ]
-          );
+        for (const r of itemsRes.rows) {
+          itemHsnMap.set(r.id, r.hsn_code);
         }
       }
+
+      await client.query(
+        `UPDATE accounting_invoice_items
+         SET deleted_at = NOW(), updated_at = NOW()
+         WHERE invoice_id = $1 AND deleted_at IS NULL`,
+        [id]
+      );
+
+      for (const line of computed.items) {
+        const hsn =
+          line.hsn_code ??
+          (line.item_id ? itemHsnMap.get(line.item_id) ?? null : null);
+        await client.query(
+          `INSERT INTO accounting_invoice_items (
+             invoice_id, item_id, description, quantity, unit_price,
+             gst_rate, line_total, tax_amount,
+             taxable_value, cgst_amount, sgst_amount, igst_amount, hsn_code
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [
+            id,
+            line.item_id,
+            line.description,
+            line.quantity,
+            line.unit_price,
+            line.gst_rate,
+            line.line_total,
+            line.tax_amount,
+            line.taxable_value,
+            line.cgst_amount,
+            line.sgst_amount,
+            line.igst_amount,
+            hsn,
+          ]
+        );
+      }
+
+      if (existing.status !== "draft" && existing.status !== "cancelled") {
+        const posting = buildInvoicePosting({
+          invoiceNumber: existing.invoice_number,
+          issueDate: effectiveIssueDate,
+          contactId: effectiveContactId,
+          customerName: contact.name,
+          computed,
+          createdBy: userId,
+        });
+        const newEntryId = await repostSource(client, {
+          userId,
+          sourceType: "invoice",
+          sourceId: id,
+          newPosting: posting,
+          reversalDate: effectiveIssueDate,
+        });
+        pushField("posted_entry_id", newEntryId);
+      }
+
+      sets.push("updated_at = NOW()");
+
+      await client.query(
+        `UPDATE accounting_invoices
+         SET ${sets.join(", ")}
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        params
+      );
+
+      await recalculateInvoicePaymentStatePaise(client, userId, id);
+
+      const warnings = await applyInvoiceStock(client, { userId, invoiceId: id });
+
+      const [updatedInv, updatedItems] = await Promise.all([
+        client.query(
+          `SELECT * FROM accounting_invoices WHERE id = $1 AND user_id = $2 LIMIT 1`,
+          [id, userId]
+        ),
+        client.query(
+          `SELECT * FROM accounting_invoice_items
+           WHERE invoice_id = $1 AND deleted_at IS NULL
+           ORDER BY created_at ASC`,
+          [id]
+        ),
+      ]);
+
+      return {
+        invoice: serializeInvoice(updatedInv.rows[0]),
+        items: updatedItems.rows.map(serializeInvoiceItem),
+        warnings,
+      };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
     }
 
-    sets.push("updated_at = NOW()");
-
-    await client.query(
-      `UPDATE accounting_invoices
-       SET ${sets.join(", ")}
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
-      params
-    );
-
-    await recalculateInvoicePaymentState(client, userId, id);
-
-    const [updatedInv, updatedItems] = await Promise.all([
-      client.query(
-        `SELECT * FROM accounting_invoices WHERE id = $1 AND user_id = $2 LIMIT 1`,
-        [id, userId]
-      ),
-      client.query(
-        `SELECT * FROM accounting_invoice_items
-         WHERE invoice_id = $1 AND deleted_at IS NULL
-         ORDER BY created_at ASC`,
-        [id]
-      ),
-    ]);
-
-    return {
-      invoice: serializeInvoice(updatedInv.rows[0]),
-      items: updatedItems.rows.map(serializeInvoiceItem),
-    };
-  });
-
-  if ("error" in txResult) {
-    return NextResponse.json(
-      { success: false, error: txResult.error },
-      { status: txResult.status }
-    );
+    return NextResponse.json({
+      success: true,
+      invoice: txResult.invoice,
+      items: txResult.items,
+      warnings: txResult.warnings,
+    });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
   }
-
-  return NextResponse.json({
-    success: true,
-    invoice: txResult.invoice,
-    items: txResult.items,
-  });
 }
 
 export async function DELETE(
@@ -290,26 +395,79 @@ export async function DELETE(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid invoice id");
 
-  const deleted = await withTransaction(async (client) => {
-    const res = await client.query(
-      `UPDATE accounting_invoices
-       SET deleted_at = NOW(), updated_at = NOW()
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-       RETURNING id`,
-      [id, userId]
-    );
-    if (!res.rows[0]) return false;
+  try {
+    const txResult = await withTransaction(async (client) => {
+      const invRes = await client.query<{
+        id: string;
+        issue_date: string;
+      }>(
+        `SELECT id, issue_date::text AS issue_date
+         FROM accounting_invoices
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [id, userId]
+      );
+      const inv = invRes.rows[0];
+      if (!inv) return { status: 404 as const, error: "Invoice not found" };
 
-    await client.query(
-      `UPDATE accounting_invoice_items
-       SET deleted_at = NOW(), updated_at = NOW()
-       WHERE invoice_id = $1 AND deleted_at IS NULL`,
-      [id]
-    );
-    return true;
-  });
+      const payCheck = await client.query<{ id: string }>(
+        `SELECT id FROM accounting_payments
+         WHERE invoice_id = $1 AND user_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [id, userId]
+      );
+      if (payCheck.rows[0]) {
+        return {
+          status: 400 as const,
+          error: "Delete or unlink the payments first.",
+        };
+      }
 
-  if (!deleted) return notFound("Invoice");
+      await repostSource(client, {
+        userId,
+        sourceType: "invoice",
+        sourceId: id,
+        newPosting: null,
+        reversalDate: inv.issue_date.slice(0, 10),
+      });
 
-  return NextResponse.json({ success: true });
+      await client.query(
+        `UPDATE accounting_invoices
+         SET deleted_at = NOW(), posted_entry_id = NULL, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        [id, userId]
+      );
+
+      await client.query(
+        `UPDATE accounting_invoice_items
+         SET deleted_at = NOW(), updated_at = NOW()
+         WHERE invoice_id = $1 AND deleted_at IS NULL`,
+        [id]
+      );
+
+      await applyInvoiceStock(client, { userId, invoiceId: id });
+
+      return { ok: true as const };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

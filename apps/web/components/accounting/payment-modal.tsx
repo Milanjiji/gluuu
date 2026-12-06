@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
-import { formatINR, round2 } from "@/components/accounting/format";
+import { formatINR, localTodayIso } from "@/components/accounting/format";
+import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 
 export type PaymentDirection = "received" | "paid";
 export type PaymentMethod =
@@ -117,7 +118,7 @@ function RecordPaymentModalInner({
     editingPayment
       ? String(editingPayment.amount)
       : preset?.amount !== undefined && preset.amount > 0
-      ? String(round2(preset.amount))
+      ? String(fromPaiseNumber(toPaise(preset.amount)))
       : ""
   );
   const [method, setMethod] = useState<PaymentMethod>(
@@ -156,7 +157,7 @@ function RecordPaymentModalInner({
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    fetch("/api/accounting/contacts?limit=100", { signal: controller.signal })
+    fetch("/api/accounting/contacts?limit=100&active=true", { signal: controller.signal })
       .then(async (res) => {
         if (res.status === 401) {
           router.push("/login");
@@ -168,7 +169,7 @@ function RecordPaymentModalInner({
         };
         if (data?.success) setContacts(data.contacts || []);
         if (!editingPayment) {
-          setPaymentDate((prev) => prev || new Date().toISOString().slice(0, 10));
+          setPaymentDate((prev) => prev || localTodayIso());
         }
       })
       .catch(() => {});
@@ -198,7 +199,6 @@ function RecordPaymentModalInner({
             (inv) =>
               inv.status === "sent" ||
               inv.status === "partially_paid" ||
-              inv.status === "draft" ||
               inv.id === editingPayment?.invoice_id ||
               inv.id === preset?.invoice_id
           );
@@ -278,16 +278,17 @@ function RecordPaymentModalInner({
 
   const maxAllowedForInvoice = useMemo(() => {
     if (!selectedInvoice) return null;
-    const baseDue = round2(
-      Math.max(0, selectedInvoice.total - selectedInvoice.amount_paid)
+    const baseDuePaise = Math.max(
+      0,
+      toPaise(selectedInvoice.total) - toPaise(selectedInvoice.amount_paid)
     );
     if (
       editingPayment &&
       editingPayment.invoice_id === selectedInvoice.id
     ) {
-      return round2(baseDue + editingPayment.amount);
+      return fromPaiseNumber(baseDuePaise + toPaise(editingPayment.amount));
     }
-    return baseDue;
+    return fromPaiseNumber(baseDuePaise);
   }, [selectedInvoice, editingPayment]);
 
   const handleQuickAddContact = async (e: React.FormEvent) => {
@@ -338,7 +339,12 @@ function RecordPaymentModalInner({
     e.preventDefault();
     if (saving) return;
 
-    const numAmount = round2(Number(amount));
+    let numAmount = 0;
+    try {
+      numAmount = fromPaiseNumber(toPaise(amount));
+    } catch {
+      numAmount = 0;
+    }
     if (!Number.isFinite(numAmount) || numAmount <= 0) {
       setAmountError("Amount must be greater than 0");
       setShake(true);
@@ -367,7 +373,7 @@ function RecordPaymentModalInner({
         contact_id: contactId || null,
         invoice_id: linkedInvId,
         amount: numAmount,
-        payment_date: paymentDate || new Date().toISOString().slice(0, 10),
+        payment_date: paymentDate || localTodayIso(),
         method,
         reference: reference.trim() || null,
         notes: notes.trim() || null,
@@ -620,8 +626,8 @@ function RecordPaymentModalInner({
                         None (no linked invoice)
                       </button>
                       {filteredInvoices.map((inv) => {
-                        const due = round2(
-                          Math.max(0, inv.total - inv.amount_paid)
+                        const due = fromPaiseNumber(
+                          Math.max(0, toPaise(inv.total) - toPaise(inv.amount_paid))
                         );
                         const selected = inv.id === invoiceId;
                         return (

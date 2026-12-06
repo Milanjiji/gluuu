@@ -7,18 +7,27 @@ import {
   optionalTrimmedString,
   parsePagination,
   PAYMENT_METHODS,
-  recalculateInvoicePaymentState,
   requireAuthUser,
-  round2,
   serializePayment,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import {
+  LedgerImbalanceError,
+  LedgerValidationError,
+  PeriodLockedError,
+} from "@/lib/accounting/ledger";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
+import {
+  buildPaymentPosting,
+  postEntry,
+  recalculateInvoicePaymentStatePaise,
+} from "@/lib/accounting/postings";
 
 const createPaymentSchema = z.object({
   direction: z.enum(["received", "paid"]),
   contact_id: z.string().uuid().nullable().optional(),
   invoice_id: z.string().uuid().nullable().optional(),
-  amount: z.number().finite().positive("Amount must be greater than 0"),
+  amount: z.union([z.number().finite().positive(), z.string().trim().min(1)]),
   payment_date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "payment_date must be YYYY-MM-DD")
@@ -28,10 +37,20 @@ const createPaymentSchema = z.object({
   notes: optionalTrimmedString,
 });
 
+function isAfterTomorrow(dateStr: string): boolean {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  return dateStr > tomorrow;
+}
+
 export async function GET(request: Request) {
   const authResult = await requireAuthUser();
   if ("response" in authResult) return authResult.response;
   const { userId } = authResult;
+
+  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  if (!roleCheck.ok) return forbiddenResponse();
 
   const url = new URL(request.url);
   const { page, limit, offset } = parsePagination(url);
@@ -113,73 +132,176 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
+  let amountPaise: number;
+  try {
+    amountPaise = toPaise(d.amount);
+  } catch (err: unknown) {
+    return badRequest(err instanceof Error ? err.message : "Invalid amount");
+  }
+  if (amountPaise <= 0) {
+    return badRequest("Amount must be greater than 0");
+  }
 
-  const txResult = await withTransaction(async (client) => {
-    let contactId = d.contact_id ?? null;
+  const paymentDate = d.payment_date || new Date().toISOString().slice(0, 10);
+  if (isAfterTomorrow(paymentDate)) {
+    return badRequest("Payment date cannot be in the future (after tomorrow)");
+  }
 
-    if (contactId) {
-      const contactRes = await client.query<{ id: string }>(
-        `SELECT id FROM accounting_contacts
+  if (d.direction === "paid" && d.invoice_id) {
+    return badRequest("Paid payments cannot be linked to a customer invoice");
+  }
+
+  try {
+    const txResult = await withTransaction(async (client) => {
+      let contactId = d.contact_id ?? null;
+      let invoiceNumber: string | null = null;
+
+      if (d.invoice_id) {
+        const invRes = await client.query<{
+          id: string;
+          invoice_number: string;
+          contact_id: string;
+          status: string;
+          total: string | number;
+        }>(
+          `SELECT id, invoice_number, contact_id, status, total
+           FROM accounting_invoices
+           WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+           FOR UPDATE`,
+          [d.invoice_id, userId]
+        );
+        const inv = invRes.rows[0];
+        if (!inv) {
+          return { error: "Invoice not found", status: 404 as const };
+        }
+        if (inv.status === "draft" || inv.status === "cancelled") {
+          return {
+            error: `Cannot record payment against a ${inv.status} invoice`,
+            status: 400 as const,
+          };
+        }
+        if (contactId && contactId !== inv.contact_id) {
+          return {
+            error: "Payment contact must match the invoice customer",
+            status: 400 as const,
+          };
+        }
+        contactId = inv.contact_id;
+        invoiceNumber = inv.invoice_number;
+
+        const paidRes = await client.query<{ total_paid: string | number }>(
+          `SELECT COALESCE(SUM(amount), 0) AS total_paid
+           FROM accounting_payments
+           WHERE invoice_id = $1 AND user_id = $2 AND direction = 'received' AND deleted_at IS NULL`,
+          [inv.id, userId]
+        );
+        const alreadyPaidPaise = toPaise(paidRes.rows[0]?.total_paid ?? "0");
+        const invTotalPaise = toPaise(inv.total);
+        const outstandingPaise = invTotalPaise - alreadyPaidPaise;
+        if (amountPaise > outstandingPaise) {
+          return {
+            error: `Payment ₹${fromPaise(amountPaise)} exceeds invoice outstanding balance ₹${fromPaise(Math.max(0, outstandingPaise))}`,
+            status: 400 as const,
+          };
+        }
+      }
+
+      if (!contactId) {
+        return { error: "Contact is required for a payment", status: 400 as const };
+      }
+
+      const contactRes = await client.query<{
+        id: string;
+        name: string;
+        type: string;
+      }>(
+        `SELECT id, name, type FROM accounting_contacts
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          LIMIT 1`,
         [contactId, userId]
       );
-      if (!contactRes.rows[0]) {
+      const contact = contactRes.rows[0];
+      if (!contact) {
         return { error: "Contact not found", status: 404 as const };
       }
-    }
+      if (d.direction === "paid" && contact.type === "customer") {
+        return {
+          error: "Paid payments can only be recorded for vendors",
+          status: 400 as const,
+        };
+      }
 
-    if (d.invoice_id) {
-      const invRes = await client.query<{ id: string; contact_id: string }>(
-        `SELECT id, contact_id FROM accounting_invoices
-         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-         LIMIT 1`,
-        [d.invoice_id, userId]
+      const res = await client.query<{ id: string; [key: string]: unknown }>(
+        `INSERT INTO accounting_payments (
+           user_id, direction, contact_id, invoice_id, amount,
+           payment_date, method, reference, notes
+         )
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9)
+         RETURNING *`,
+        [
+          userId,
+          d.direction,
+          contactId,
+          d.invoice_id ?? null,
+          fromPaise(amountPaise),
+          paymentDate,
+          d.method,
+          d.reference ?? null,
+          d.notes ?? null,
+        ]
       );
-      if (!invRes.rows[0]) {
-        return { error: "Invoice not found", status: 404 as const };
-      }
-      if (!contactId) {
-        contactId = invRes.rows[0].contact_id;
-      }
-    }
+      const payment = res.rows[0];
 
-    const res = await client.query(
-      `INSERT INTO accounting_payments (
-         user_id, direction, contact_id, invoice_id, amount,
-         payment_date, method, reference, notes
-       )
-       VALUES ($1, $2, $3, $4, $5, COALESCE($6::date, CURRENT_DATE), $7, $8, $9)
-       RETURNING *`,
-      [
-        userId,
-        d.direction,
+      const posting = buildPaymentPosting({
+        direction: d.direction,
+        paymentDate,
+        amountPaise,
+        method: d.method,
         contactId,
-        d.invoice_id ?? null,
-        round2(d.amount),
-        d.payment_date ?? null,
-        d.method,
-        d.reference ?? null,
-        d.notes ?? null,
-      ]
-    );
+        contactName: contact.name,
+        invoiceNumber,
+        reference: d.reference ?? null,
+        createdBy: userId,
+      });
 
-    if (d.invoice_id) {
-      await recalculateInvoicePaymentState(client, userId, d.invoice_id);
+      await postEntry(client, {
+        ...posting,
+        userId,
+        sourceType: "payment",
+        sourceId: payment.id,
+      });
+
+      if (d.invoice_id) {
+        await recalculateInvoicePaymentStatePaise(client, userId, d.invoice_id);
+      }
+
+      return { payment: serializePayment(payment) };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { success: false, error: txResult.error },
+        { status: txResult.status }
+      );
     }
 
-    return { payment: serializePayment(res.rows[0]) };
-  });
-
-  if ("error" in txResult) {
     return NextResponse.json(
-      { success: false, error: txResult.error },
-      { status: txResult.status }
+      { success: true, payment: txResult.payment },
+      { status: 201 }
     );
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerImbalanceError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 400 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
   }
-
-  return NextResponse.json(
-    { success: true, payment: txResult.payment },
-    { status: 201 }
-  );
 }

@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AlertTriangle, Loader2, RotateCcw, Save, Shield } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { GSTIN_REGEX } from "@/components/accounting/format";
+import { INDIAN_STATES } from "@/lib/accounting/indian-states";
 
 interface SettingsPayload {
   business_name: string;
@@ -19,6 +21,9 @@ interface SettingsPayload {
   default_payment_terms_days: string;
   financial_year_start_month: "4" | "1" | "7";
   currency: "INR";
+  lock_date: string;
+  opening_balance_date: string;
+  business_state: string;
 }
 
 const DEFAULT_FORM: SettingsPayload = {
@@ -32,7 +37,15 @@ const DEFAULT_FORM: SettingsPayload = {
   default_payment_terms_days: "15",
   financial_year_start_month: "4",
   currency: "INR",
+  lock_date: "",
+  opening_balance_date: "",
+  business_state: "",
 };
+
+const STATE_OPTIONS = [
+  { value: "", label: "Select state..." },
+  ...INDIAN_STATES.map((s) => ({ value: s.code, label: `${s.code} — ${s.name}` })),
+];
 
 const FY_OPTIONS: { value: "4" | "1" | "7"; label: string }[] = [
   { value: "4", label: "April–March" },
@@ -83,6 +96,9 @@ export function AccountingSettingsManager() {
             default_payment_terms_days: number;
             financial_year_start_month: number;
             currency: string;
+            lock_date?: string | null;
+            opening_balance_date?: string | null;
+            business_state?: string | null;
           };
           error?: string;
         };
@@ -113,6 +129,11 @@ export function AccountingSettingsManager() {
             ),
             financial_year_start_month: safeFy,
             currency: "INR",
+            lock_date: s.lock_date ? String(s.lock_date).slice(0, 10) : "",
+            opening_balance_date: s.opening_balance_date
+              ? String(s.opening_balance_date).slice(0, 10)
+              : "",
+            business_state: s.business_state ? String(s.business_state) : "",
           };
           setForm(loaded);
           setSavedSnapshot(loaded);
@@ -200,6 +221,9 @@ export function AccountingSettingsManager() {
         default_payment_terms_days: termsDays,
         financial_year_start_month: Number(form.financial_year_start_month),
         currency: "INR",
+        lock_date: form.lock_date.trim() || null,
+        opening_balance_date: form.opening_balance_date.trim() || null,
+        business_state: form.business_state.trim() || null,
       };
 
       const res = await fetch("/api/accounting/settings", {
@@ -505,6 +529,63 @@ export function AccountingSettingsManager() {
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   More currencies coming soon
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Business State (for GST)
+                </label>
+                <AccountingSelect
+                  ariaLabel="Business state"
+                  value={form.business_state}
+                  options={STATE_OPTIONS}
+                  onChange={(val) => setForm({ ...form, business_state: val })}
+                />
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Used as default Place of Supply and auto IGST detection
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Books locked up to
+                </label>
+                <input
+                  type="date"
+                  value={form.lock_date}
+                  disabled={role !== "owner"}
+                  onChange={(e) =>
+                    setForm({ ...form, lock_date: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Owner only: entries on or before this date cannot be posted or reversed
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Opening balances as of
+                </label>
+                <input
+                  type="date"
+                  value={form.opening_balance_date}
+                  disabled={role !== "owner"}
+                  onChange={(e) =>
+                    setForm({ ...form, opening_balance_date: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Owner only: changing this reposts all opening balances to this date.{" "}
+                  <Link
+                    href="/accounting/accounts/opening-balances"
+                    className="text-[#6B5B7B] hover:underline font-medium"
+                  >
+                    Edit own-account opening balances →
+                  </Link>
                 </p>
               </div>
             </div>

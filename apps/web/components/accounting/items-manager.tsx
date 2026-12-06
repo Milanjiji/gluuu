@@ -1,12 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   Edit3,
+  ExternalLink,
+  History,
   Loader2,
   Package,
   Plus,
+  Power,
   Search,
   Trash2,
   X,
@@ -16,7 +21,7 @@ import {
   AccountingSelect,
   DeleteConfirmModal,
 } from "@/components/accounting/accounting-ui";
-import { formatINR } from "@/components/accounting/format";
+import { formatINR, localTodayIso } from "@/components/accounting/format";
 
 type ItemType = "product" | "service";
 type ItemTypeFilter = "all" | ItemType;
@@ -33,6 +38,18 @@ interface AccountingItem {
   hsn_code: string | null;
   track_stock: boolean;
   stock_qty: number;
+  is_active?: boolean;
+}
+
+interface StockMovementRow {
+  id: string;
+  qty_change: string;
+  source_type: string;
+  source_id: string | null;
+  movement_date: string;
+  note: string | null;
+  reversed_at: string | null;
+  invoice_number: string | null;
 }
 
 interface ItemFormState {
@@ -117,6 +134,10 @@ function StockBadge({ item }: { item: AccountingItem }) {
 export function ItemsManager() {
   const router = useRouter();
   const toast = useToast();
+  const { data: session } = useSession();
+  const role = session?.user?.role || "owner";
+  const canWrite = role === "owner" || role === "accountant";
+  const canDelete = role === "owner";
 
   const [items, setItems] = useState<AccountingItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,6 +156,99 @@ export function ItemsManager() {
   // Delete state
   const [deleteTarget, setDeleteTarget] = useState<AccountingItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Active toggle & Stock History modal state
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [stockItem, setStockItem] = useState<AccountingItem | null>(null);
+  const [movements, setMovements] = useState<StockMovementRow[]>([]);
+  const [loadingMovements, setLoadingMovements] = useState(false);
+  const [adjQty, setAdjQty] = useState("");
+  const [adjDate, setAdjDate] = useState(() => localTodayIso());
+  const [adjNote, setAdjNote] = useState("");
+  const [adjAllowNeg, setAdjAllowNeg] = useState(false);
+  const [savingAdj, setSavingAdj] = useState(false);
+
+  const loadStockMovements = useCallback(async (item: AccountingItem) => {
+    setStockItem(item);
+    setLoadingMovements(true);
+    try {
+      const res = await fetch(
+        `/api/accounting/items/${encodeURIComponent(item.id)}/stock-movements?limit=50`
+      );
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setMovements(data.movements || []);
+      } else {
+        toast.show({ title: data.error || "Failed to load stock history", variant: "error" });
+      }
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setLoadingMovements(false);
+    }
+  }, [toast]);
+
+  const handleToggleActive = async (item: AccountingItem) => {
+    if (!canWrite || togglingId) return;
+    setTogglingId(item.id);
+    try {
+      const nextActive = !(item.is_active ?? true);
+      const res = await fetch(`/api/accounting/items/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: nextActive }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.show({ title: data.error || "Failed to update item", variant: "error" });
+        return;
+      }
+      toast.show({
+        title: nextActive ? "Item reactivated" : "Item deactivated",
+        variant: "success",
+      });
+      await fetchItems();
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleAddAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stockItem || !canWrite || savingAdj || !adjQty.trim()) return;
+    setSavingAdj(true);
+    try {
+      const res = await fetch(
+        `/api/accounting/items/${encodeURIComponent(stockItem.id)}/stock-adjustments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            quantity: adjQty.trim(),
+            date: adjDate || localTodayIso(),
+            note: adjNote.trim() || null,
+            allow_negative: adjAllowNeg,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.show({ title: data.error || "Failed to save adjustment", variant: "error" });
+        return;
+      }
+      toast.show({ title: "Stock adjusted", variant: "success" });
+      setAdjQty("");
+      setAdjNote("");
+      setAdjAllowNeg(false);
+      await Promise.all([fetchItems(), loadStockMovements(stockItem)]);
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setSavingAdj(false);
+    }
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
@@ -434,15 +548,16 @@ export function ItemsManager() {
             })}
           </div>
 
-          {/* Primary Gold CTA */}
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Item</span>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Item</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -471,7 +586,7 @@ export function ItemsManager() {
                 : "Add your first product or service to use in invoices."}
             </p>
           </div>
-          {!debouncedSearch && typeFilter === "all" && (
+          {canWrite && !debouncedSearch && typeFilter === "all" && (
             <button
               type="button"
               onClick={openCreateModal}
@@ -507,7 +622,12 @@ export function ItemsManager() {
                     className="hover:bg-[var(--bg-elevated)]/50 transition-colors"
                   >
                     <td className="py-3 px-4 font-medium text-[var(--text-main)]">
-                      {item.name}
+                      <span>{item.name}</span>
+                      {item.is_active === false && (
+                        <span className="ml-2 px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                          Inactive
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <ItemTypeBadge type={item.type} />
@@ -534,22 +654,47 @@ export function ItemsManager() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                          title="Edit item"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(item)}
-                          className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
-                          title="Delete item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {item.track_stock && (
+                          <button
+                            type="button"
+                            onClick={() => void loadStockMovements(item)}
+                            className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                            title="Stock history & adjust"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canWrite && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item)}
+                              className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                              title="Edit item"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={togglingId === item.id}
+                              onClick={() => void handleToggleActive(item)}
+                              className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer disabled:opacity-50"
+                              title={item.is_active === false ? "Reactivate item" : "Deactivate item"}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            className="p-1.5 rounded-[2px] bg-rose-600/10 hover:bg-rose-600/20 text-rose-600 border border-rose-600/20 transition-colors cursor-pointer"
+                            title="Delete item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -858,6 +1003,154 @@ export function ItemsManager() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
       />
+
+      {/* Stock History & Adjustment Modal */}
+      {stockItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-main)]">
+                  Stock History — {stockItem.name}
+                </h2>
+                <p className="text-[11px] text-[var(--text-muted)] font-mono">
+                  Current Stock: {stockItem.stock_qty} {stockItem.unit}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStockItem(null)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                aria-label="Close stock history"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {canWrite && (
+                <form
+                  onSubmit={handleAddAdjustment}
+                  className="p-3.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-3"
+                >
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+                    New Stock Adjustment
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="number"
+                      step="0.001"
+                      required
+                      value={adjQty}
+                      onChange={(e) => setAdjQty(e.target.value)}
+                      placeholder="Qty (+/- e.g. 5 or -2)"
+                      className="px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    />
+                    <input
+                      type="date"
+                      value={adjDate}
+                      onChange={(e) => setAdjDate(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    />
+                    <input
+                      type="text"
+                      value={adjNote}
+                      onChange={(e) => setAdjNote(e.target.value)}
+                      placeholder="Reason / note"
+                      className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={adjAllowNeg}
+                        onChange={(e) => setAdjAllowNeg(e.target.checked)}
+                      />
+                      <span>Allow negative stock</span>
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={savingAdj}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAdj ? "Saving..." : "Apply Adjustment"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {loadingMovements ? (
+                <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  Loading movements...
+                </div>
+              ) : movements.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  No stock movements recorded yet.
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 px-3">Type</th>
+                      <th className="py-2 px-3 text-right">Change</th>
+                      <th className="py-2 px-3">Note / Source</th>
+                      <th className="py-2 pl-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {movements.map((m) => {
+                      const qtyNum = Number(m.qty_change);
+                      return (
+                        <tr key={m.id}>
+                          <td className="py-2 pr-3 font-mono text-[var(--text-muted)]">
+                            {m.movement_date}
+                          </td>
+                          <td className="py-2 px-3 uppercase font-mono text-[10px]">
+                            {m.source_type}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-semibold ${
+                              qtyNum >= 0 ? "text-emerald-600" : "text-rose-600"
+                            }`}
+                          >
+                            {qtyNum > 0 ? `+${m.qty_change}` : m.qty_change}
+                          </td>
+                          <td className="py-2 px-3 text-[var(--text-main)]">
+                            {m.source_type === "invoice" && m.source_id ? (
+                              <Link
+                                href={`/accounting/invoices/${m.source_id}`}
+                                className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{m.invoice_number || m.note || "Invoice"}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            ) : (
+                              m.note || "—"
+                            )}
+                          </td>
+                          <td className="py-2 pl-3 text-right">
+                            {m.reversed_at ? (
+                              <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-amber-500/15 text-amber-600">
+                                Reversed
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-emerald-500/10 text-emerald-600">
+                                Live
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

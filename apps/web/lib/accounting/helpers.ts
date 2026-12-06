@@ -1,7 +1,9 @@
-import { NextResponse } from "next/server";
-import type { PoolClient } from "pg";
+import type { NextResponse } from "next/server";
+import { NextResponse as NextRes } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import { ensureDefaultAccounts } from "@/lib/accounting/chart";
 
 export const GSTIN_REGEX =
   /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -12,15 +14,6 @@ export const PAYMENT_METHODS = [
   "bank_transfer",
   "card",
   "cheque",
-  "other",
-] as const;
-
-export const EXPENSE_CATEGORIES = [
-  "rent",
-  "salary",
-  "travel",
-  "office",
-  "utilities",
   "other",
 ] as const;
 
@@ -51,6 +44,19 @@ export const optionalTrimmedString = z
   .nullable()
   .optional();
 
+export function formatPlainDate(value: unknown): string | null {
+  if (value instanceof Date) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    return value.slice(0, 10);
+  }
+  return null;
+}
+
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -64,28 +70,19 @@ export function toNum(value: unknown): number {
   return 0;
 }
 
-export function toNullableNum(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "number") return Number.isFinite(value) ? round2(value) : null;
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? round2(parsed) : null;
-  }
-  return null;
-}
-
 export async function requireAuthUser(): Promise<
   { userId: string } | { response: NextResponse }
 > {
   const session = await auth();
   if (!session?.user?.id) {
     return {
-      response: NextResponse.json(
+      response: NextRes.json(
         { success: false, error: "Unauthorized" },
         { status: 401 }
       ),
     };
   }
+  await ensureDefaultAccounts(session.user.id);
   return { userId: session.user.id };
 }
 
@@ -105,152 +102,42 @@ export function parsePagination(url: URL): {
 }
 
 export function badRequest(message: string) {
-  return NextResponse.json({ success: false, error: message }, { status: 400 });
+  return NextRes.json({ success: false, error: message }, { status: 400 });
 }
 
 export function notFound(entity = "Record") {
-  return NextResponse.json(
+  return NextRes.json(
     { success: false, error: `${entity} not found` },
     { status: 404 }
   );
 }
 
-export interface InvoiceLineInput {
-  item_id?: string | null;
-  description: string;
-  quantity: number;
-  unit_price: number;
-  gst_rate: number;
+function paiseNum(value: unknown): number {
+  if (value === null || value === undefined || value === "") return 0;
+  return fromPaiseNumber(toPaise(value as string | number));
 }
 
-export interface ComputedInvoiceLine extends InvoiceLineInput {
-  line_total: number;
-  tax_amount: number;
-}
-
-export function computeInvoiceTotals(
-  items: InvoiceLineInput[],
-  discountInput: number,
-  discountType: "flat" | "percent"
-): {
-  items: ComputedInvoiceLine[];
-  subtotal: number;
-  discount: number;
-  tax_total: number;
-  total: number;
-} {
-  const computedItems: ComputedInvoiceLine[] = items.map((item) => {
-    const qty = round2(item.quantity);
-    const unitPrice = round2(item.unit_price);
-    const gstRate = round2(item.gst_rate);
-    const lineTotal = round2(qty * unitPrice);
-    const taxAmount = round2(lineTotal * (gstRate / 100));
-    return {
-      item_id: item.item_id ?? null,
-      description: item.description,
-      quantity: qty,
-      unit_price: unitPrice,
-      gst_rate: gstRate,
-      line_total: lineTotal,
-      tax_amount: taxAmount,
-    };
-  });
-
-  const subtotal = round2(
-    computedItems.reduce((acc, item) => acc + item.line_total, 0)
-  );
-
-  const safeDiscountInput = Math.max(0, round2(discountInput));
-  const discountAmount =
-    discountType === "percent"
-      ? round2(subtotal * (Math.min(safeDiscountInput, 100) / 100))
-      : round2(Math.min(safeDiscountInput, subtotal));
-
-  const taxable = round2(Math.max(0, subtotal - discountAmount));
-  const rawTaxSum = computedItems.reduce((acc, item) => acc + item.tax_amount, 0);
-
-  const taxTotal =
-    subtotal > 0 && discountAmount > 0
-      ? round2(rawTaxSum * (taxable / subtotal))
-      : round2(rawTaxSum);
-
-  const total = round2(taxable + taxTotal);
-
-  return {
-    items: computedItems,
-    subtotal,
-    discount: round2(safeDiscountInput),
-    tax_total: taxTotal,
-    total,
-  };
-}
-
-export async function recalculateInvoicePaymentState(
-  client: PoolClient,
-  userId: string,
-  invoiceId: string
-): Promise<void> {
-  const invRes = await client.query<{
-    id: string;
-    total: string | number;
-    status: string;
-  }>(
-    `SELECT id, total, status
-     FROM accounting_invoices
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     FOR UPDATE`,
-    [invoiceId, userId]
-  );
-
-  const inv = invRes.rows[0];
-  if (!inv) return;
-
-  const payRes = await client.query<{ total_paid: string | number }>(
-    `SELECT COALESCE(SUM(amount), 0) AS total_paid
-     FROM accounting_payments
-     WHERE invoice_id = $1
-       AND user_id = $2
-       AND direction = 'received'
-       AND deleted_at IS NULL`,
-    [invoiceId, userId]
-  );
-
-  const amountPaid = toNum(payRes.rows[0]?.total_paid ?? 0);
-  const total = toNum(inv.total);
-
-  let nextStatus = inv.status;
-  if (inv.status !== "cancelled") {
-    if (total > 0 && amountPaid >= total) {
-      nextStatus = "paid";
-    } else if (amountPaid > 0) {
-      nextStatus = "partially_paid";
-    } else if (inv.status === "paid" || inv.status === "partially_paid") {
-      nextStatus = "sent";
-    }
-  }
-
-  await client.query(
-    `UPDATE accounting_invoices
-     SET amount_paid = $1, status = $2, updated_at = NOW()
-     WHERE id = $3 AND user_id = $4`,
-    [amountPaid, nextStatus, invoiceId, userId]
-  );
+function nullablePaiseNum(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  return fromPaiseNumber(toPaise(value as string | number));
 }
 
 export function serializeContact(row: Record<string, unknown>) {
   return {
     ...row,
-    opening_balance: toNum(row.opening_balance),
+    opening_balance: paiseNum(row.opening_balance),
   };
 }
 
 export function serializeItem(row: Record<string, unknown>) {
+  const stockNum = Number(row.stock_qty ?? 0);
   return {
     ...row,
-    sale_price: toNum(row.sale_price),
-    purchase_price: toNullableNum(row.purchase_price),
-    gst_rate: toNum(row.gst_rate),
-    stock_qty: toNum(row.stock_qty),
+    sale_price: paiseNum(row.sale_price),
+    purchase_price: nullablePaiseNum(row.purchase_price),
+    gst_rate: paiseNum(row.gst_rate),
+    stock_qty: Number.isFinite(stockNum) ? stockNum : 0,
+    is_active: Boolean(row.is_active ?? true),
   };
 }
 
@@ -260,42 +147,64 @@ export function serializeSettings(row: Record<string, unknown>) {
     invoice_next_number: Number(row.invoice_next_number),
     financial_year_start_month: Number(row.financial_year_start_month),
     default_payment_terms_days: Number(row.default_payment_terms_days),
+    lock_date: formatPlainDate(row.lock_date),
+    opening_balance_date: formatPlainDate(row.opening_balance_date),
+    business_state:
+      typeof row.business_state === "string" && row.business_state.trim()
+        ? row.business_state.trim()
+        : null,
   };
 }
 
 export function serializeInvoice(row: Record<string, unknown>) {
+  const totalPaise = toPaise((row.total as string | number) ?? 0);
+  const paidPaise = toPaise((row.amount_paid as string | number) ?? 0);
+  const duePaise = Math.max(0, totalPaise - paidPaise);
   return {
     ...row,
-    subtotal: toNum(row.subtotal),
-    discount: toNum(row.discount),
-    tax_total: toNum(row.tax_total),
-    total: toNum(row.total),
-    amount_paid: toNum(row.amount_paid),
+    issue_date: formatPlainDate(row.issue_date) ?? row.issue_date,
+    due_date: formatPlainDate(row.due_date),
+    subtotal: paiseNum(row.subtotal),
+    discount: paiseNum(row.discount),
+    tax_total: paiseNum(row.tax_total),
+    total: fromPaiseNumber(totalPaise),
+    amount_paid: fromPaiseNumber(paidPaise),
+    amount_due: fromPaiseNumber(duePaise),
   };
 }
 
 export function serializeInvoiceItem(row: Record<string, unknown>) {
+  const qty = Number(row.quantity ?? 0);
   return {
     ...row,
-    quantity: toNum(row.quantity),
-    unit_price: toNum(row.unit_price),
-    gst_rate: toNum(row.gst_rate),
-    line_total: toNum(row.line_total),
-    tax_amount: toNum(row.tax_amount),
+    quantity: Number.isFinite(qty) ? qty : 0,
+    unit_price: paiseNum(row.unit_price),
+    gst_rate: paiseNum(row.gst_rate),
+    line_total: paiseNum(row.line_total),
+    tax_amount: paiseNum(row.tax_amount),
+    taxable_value: paiseNum(row.taxable_value),
+    cgst_amount: paiseNum(row.cgst_amount),
+    sgst_amount: paiseNum(row.sgst_amount),
+    igst_amount: paiseNum(row.igst_amount),
   };
 }
 
 export function serializePayment(row: Record<string, unknown>) {
   return {
     ...row,
-    amount: toNum(row.amount),
+    payment_date: formatPlainDate(row.payment_date) ?? row.payment_date,
+    amount: paiseNum(row.amount),
   };
 }
 
 export function serializeExpense(row: Record<string, unknown>) {
   return {
     ...row,
-    amount: toNum(row.amount),
-    gst_amount: toNum(row.gst_amount),
+    expense_date: formatPlainDate(row.expense_date) ?? row.expense_date,
+    amount: paiseNum(row.amount),
+    gst_amount: paiseNum(row.gst_amount),
+    cgst_amount: paiseNum(row.cgst_amount),
+    sgst_amount: paiseNum(row.sgst_amount),
+    igst_amount: paiseNum(row.igst_amount),
   };
 }

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { query } from "@/lib/db";
 import { proxyToService } from "@/lib/whatsapp/proxy";
 
@@ -17,6 +18,9 @@ export async function POST(request: Request) {
   if (!session?.user?.id) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
+
+  const roleCheck = await requireRole(["owner"]);
+  if (!roleCheck.ok) return forbiddenResponse();
 
   const body = await request.json().catch(() => null);
   const parsed = deleteSchema.safeParse(body);

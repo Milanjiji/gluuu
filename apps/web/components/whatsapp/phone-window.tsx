@@ -450,9 +450,7 @@ export default function PhoneWindow({
   const [visibleChatCount, setVisibleChatCount] = useState<number>(50);
 
   const syncSilenceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastChatFetchTimeRef = useRef<number>(0);
   const chatBatchTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastContactsFetchTimeRef = useRef<number>(0);
   const contactsBatchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const prevChatsCountRef = useRef<number | undefined>(instance.chatsCount);
   const hasSeenChatsRef = useRef<boolean>(Boolean(chats.length > 0 || (instance.chatsCount ?? 0) > 0));
