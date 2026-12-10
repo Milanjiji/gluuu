@@ -6,23 +6,37 @@ import { useRouter } from "next/navigation";
 import { Download, RefreshCw, Wallet } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
-import {
-  Gstr1View,
-  Gstr3bView,
-  type Gstr1Data,
-  type Gstr3bData,
-} from "@/components/accounting/gst-reports-views";
+import { AgingView } from "@/components/accounting/aging-view";
 import { TrialBalanceView } from "@/components/accounting/trial-balance-view";
+import { InventoryValuationView } from "@/components/accounting/inventory-valuation-view";
+import { ProfitAndLossView } from "@/components/accounting/profit-and-loss-view";
+import { BalanceSheetView } from "@/components/accounting/balance-sheet-view";
+import { CashFlowView } from "@/components/accounting/cash-flow-view";
 import type {
   DashboardSummaryResult,
+  InventoryValuationResult,
   TrialBalanceResult,
 } from "@/lib/accounting/reports";
+import type {
+  BalanceSheetResult,
+  CashFlowResult,
+  ProfitAndLossResult,
+} from "@/lib/accounting/statements";
 
-type ReportView = "overview" | "gstr1" | "gstr3b" | "trial_balance";
-type DatePreset = "fy" | "month" | "last_month" | "quarter" | "custom";
+type ReportView =
+  | "overview"
+  | "profit_and_loss"
+  | "balance_sheet"
+  | "cash_flow"
+  | "trial_balance"
+  | "inventory_valuation"
+  | "receivables_aging"
+  | "payables_aging";
+type DatePreset = "fy" | "last_fy" | "month" | "last_month" | "quarter" | "custom";
 
 const PRESET_OPTIONS: { value: DatePreset; label: string }[] = [
   { value: "fy", label: "This Financial Year" },
+  { value: "last_fy", label: "Last Financial Year" },
   { value: "month", label: "This Month" },
   { value: "last_month", label: "Last Month" },
   { value: "quarter", label: "This Quarter" },
@@ -40,6 +54,14 @@ function computePresetRange(
 
   if (preset === "fy") {
     const fyYear = m >= fyStartMonth ? y : y - 1;
+    const endDt = new Date(Date.UTC(fyYear + 1, fyStartMonth - 1, 0));
+    return {
+      from: `${fyYear}-${String(fyStartMonth).padStart(2, "0")}-01`,
+      to: endDt.toISOString().slice(0, 10),
+    };
+  }
+  if (preset === "last_fy") {
+    const fyYear = (m >= fyStartMonth ? y : y - 1) - 1;
     const endDt = new Date(Date.UTC(fyYear + 1, fyStartMonth - 1, 0));
     return {
       from: `${fyYear}-${String(fyStartMonth).padStart(2, "0")}-01`,
@@ -116,10 +138,16 @@ export function ReportsManager() {
   const [reloadTick, setReloadTick] = useState(0);
 
   const [summary, setSummary] = useState<DashboardSummaryResult | null>(null);
-  const [gstr1Data, setGstr1Data] = useState<Gstr1Data | null>(null);
-  const [gstr3bData, setGstr3bData] = useState<Gstr3bData | null>(null);
   const [trialBalanceData, setTrialBalanceData] =
     useState<TrialBalanceResult | null>(null);
+  const [inventoryValuationData, setInventoryValuationData] =
+    useState<InventoryValuationResult | null>(null);
+  const [pnlData, setPnlData] = useState<ProfitAndLossResult | null>(null);
+  const [bsData, setBsData] = useState<BalanceSheetResult | null>(null);
+  const [cfData, setCfData] = useState<CashFlowResult | null>(null);
+  const [comparePnl, setComparePnl] = useState(false);
+  const [compareAsofDate, setCompareAsofDate] = useState<string>("");
+  const [businessName, setBusinessName] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,6 +157,7 @@ export function ReportsManager() {
         const startMonth =
           Number(data?.settings?.financial_year_start_month) || 4;
         setFyStartMonth(startMonth);
+        setBusinessName(data?.settings?.business_name ?? null);
         const fyRange = computePresetRange("fy", startMonth);
         setFromDate(fyRange.from);
         setToDate(fyRange.to);
@@ -174,8 +203,22 @@ export function ReportsManager() {
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    } else if (activeView === "gstr1") {
-      fetch(`/api/accounting/reports/gstr1?${qs.toString()}`, {
+    } else if (activeView === "profit_and_loss") {
+      const pnlQs = new URLSearchParams({ from: fromDate, to: toDate });
+      if (comparePnl) {
+        const fromDt = new Date(`${fromDate}T00:00:00Z`);
+        const toDt = new Date(`${toDate}T00:00:00Z`);
+        const spanDays = Math.round(
+          (toDt.getTime() - fromDt.getTime()) / (1000 * 60 * 60 * 24)
+        );
+        const cmpToDt = new Date(fromDt.getTime() - 24 * 60 * 60 * 1000);
+        const cmpFromDt = new Date(
+          cmpToDt.getTime() - spanDays * 24 * 60 * 60 * 1000
+        );
+        pnlQs.set("compareFrom", cmpFromDt.toISOString().slice(0, 10));
+        pnlQs.set("compareTo", cmpToDt.toISOString().slice(0, 10));
+      }
+      fetch(`/api/accounting/reports/profit-and-loss?${pnlQs.toString()}`, {
         signal: controller.signal,
       })
         .then(async (res) => {
@@ -185,13 +228,13 @@ export function ReportsManager() {
           }
           const data = await res.json();
           if (!res.ok || !data?.success) {
-            const msg = data?.error || "Failed to load GSTR-1 report";
+            const msg = data?.error || "Failed to load profit and loss";
             setErrorMsg(msg);
             toast.show({ title: msg, variant: "error" });
             return;
           }
           setErrorMsg(null);
-          setGstr1Data(data as Gstr1Data);
+          setPnlData(data as ProfitAndLossResult);
         })
         .catch((err) => {
           if ((err as { name?: string })?.name === "AbortError") return;
@@ -201,8 +244,11 @@ export function ReportsManager() {
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
         });
-    } else if (activeView === "gstr3b") {
-      fetch(`/api/accounting/reports/gstr3b?${qs.toString()}`, {
+    } else if (activeView === "balance_sheet") {
+      const bsQs = new URLSearchParams();
+      if (asofDate) bsQs.set("asOf", asofDate);
+      if (compareAsofDate) bsQs.set("compareAsOf", compareAsofDate);
+      fetch(`/api/accounting/reports/balance-sheet?${bsQs.toString()}`, {
         signal: controller.signal,
       })
         .then(async (res) => {
@@ -212,13 +258,69 @@ export function ReportsManager() {
           }
           const data = await res.json();
           if (!res.ok || !data?.success) {
-            const msg = data?.error || "Failed to load GSTR-3B report";
+            const msg = data?.error || "Failed to load balance sheet";
             setErrorMsg(msg);
             toast.show({ title: msg, variant: "error" });
             return;
           }
           setErrorMsg(null);
-          setGstr3bData(data as Gstr3bData);
+          setBsData(data as BalanceSheetResult);
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else if (activeView === "cash_flow") {
+      fetch(`/api/accounting/reports/cash-flow?${qs.toString()}`, {
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            const msg = data?.error || "Failed to load cash flow";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setCfData(data as CashFlowResult);
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          setErrorMsg("Unable to reach server");
+          toast.show({ title: "Unable to reach server", variant: "error" });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    } else if (activeView === "inventory_valuation") {
+      const ivQs = new URLSearchParams();
+      if (asofDate) ivQs.set("asOf", asofDate);
+      fetch(`/api/accounting/reports/inventory-valuation?${ivQs.toString()}`, {
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            router.push("/login?callbackUrl=/accounting/reports");
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok || !data?.success) {
+            const msg = data?.error || "Failed to load inventory valuation";
+            setErrorMsg(msg);
+            toast.show({ title: msg, variant: "error" });
+            return;
+          }
+          setErrorMsg(null);
+          setInventoryValuationData(data as InventoryValuationResult);
         })
         .catch((err) => {
           if ((err as { name?: string })?.name === "AbortError") return;
@@ -261,7 +363,18 @@ export function ReportsManager() {
     }
 
     return () => controller.abort();
-  }, [activeView, fromDate, toDate, asofDate, tbFromDate, reloadTick, router, toast]);
+  }, [
+    activeView,
+    fromDate,
+    toDate,
+    asofDate,
+    tbFromDate,
+    comparePnl,
+    compareAsofDate,
+    reloadTick,
+    router,
+    toast,
+  ]);
 
   const handlePresetChange = (next: DatePreset) => {
     setPreset(next);
@@ -280,47 +393,6 @@ export function ReportsManager() {
   }, []);
 
   const handleExportCsv = () => {
-    if (activeView === "gstr1" && gstr1Data) {
-      const lines: string[] = [];
-      lines.push(
-        ["GSTR-1 Summary", `${gstr1Data.range.from} to ${gstr1Data.range.to}`]
-          .map(csvCell)
-          .join(",")
-      );
-      lines.push("");
-      lines.push(
-        ["GST Rate (%)", "Invoices", "Taxable Value", "IGST", "CGST", "SGST", "Total Tax"]
-          .map(csvCell)
-          .join(",")
-      );
-      for (const r of gstr1Data.summary_by_rate) {
-        lines.push(
-          [r.gst_rate, r.invoice_count, r.taxable_value, r.igst_amount, r.cgst_amount, r.sgst_amount, r.total_tax]
-            .map(csvCell)
-            .join(",")
-        );
-      }
-      downloadCsv(lines, `gluuu-gstr1-${gstr1Data.range.from}-${gstr1Data.range.to}.csv`);
-      toast.show({ title: "GSTR-1 CSV exported", variant: "success" });
-      return;
-    }
-
-    if (activeView === "gstr3b" && gstr3bData) {
-      const lines: string[] = [];
-      lines.push(
-        ["GSTR-3B Summary", `${gstr3bData.range.from} to ${gstr3bData.range.to}`]
-          .map(csvCell)
-          .join(",")
-      );
-      lines.push("");
-      lines.push(["Outward Taxable Value", gstr3bData.outward.taxable_value].map(csvCell).join(","));
-      lines.push(["Total Tax", gstr3bData.outward.total_tax].map(csvCell).join(","));
-      lines.push(["Net GST Payable", gstr3bData.net_payable].map(csvCell).join(","));
-      downloadCsv(lines, `gluuu-gstr3b-${gstr3bData.range.from}-${gstr3bData.range.to}.csv`);
-      toast.show({ title: "GSTR-3B CSV exported", variant: "success" });
-      return;
-    }
-
     if (!summary) return;
     const lines: string[] = [];
     lines.push(
@@ -353,9 +425,7 @@ export function ReportsManager() {
 
   const exportDisabled =
     loading ||
-    (activeView === "overview" && !summary) ||
-    (activeView === "gstr1" && !gstr1Data) ||
-    (activeView === "gstr3b" && !gstr3bData);
+    (activeView === "overview" && !summary);
 
   return (
     <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -371,30 +441,36 @@ export function ReportsManager() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {activeView === "trial_balance" ? (
+          {activeView === "trial_balance" ||
+          activeView === "inventory_valuation" ||
+          activeView === "balance_sheet" ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-[var(--text-muted)]">From (optional)</span>
-              <input
-                type="date"
-                aria-label="Trial balance from date"
-                value={tbFromDate}
-                onChange={(e) => {
-                  setLoading(true);
-                  setTbFromDate(e.target.value);
-                }}
-                className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
-              />
-              {tbFromDate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoading(true);
-                    setTbFromDate("");
-                  }}
-                  className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] cursor-pointer"
-                >
-                  Clear
-                </button>
+              {activeView === "trial_balance" && (
+                <>
+                  <span className="text-xs text-[var(--text-muted)]">From (optional)</span>
+                  <input
+                    type="date"
+                    aria-label="Trial balance from date"
+                    value={tbFromDate}
+                    onChange={(e) => {
+                      setLoading(true);
+                      setTbFromDate(e.target.value);
+                    }}
+                    className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
+                  />
+                  {tbFromDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoading(true);
+                        setTbFromDate("");
+                      }}
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </>
               )}
               <span className="text-xs text-[var(--text-muted)]">As of</span>
               <input
@@ -407,6 +483,23 @@ export function ReportsManager() {
                 }}
                 className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
               />
+              {activeView === "balance_sheet" && (
+                <>
+                  <span className="text-xs text-[var(--text-muted)]">
+                    Compare (optional)
+                  </span>
+                  <input
+                    type="date"
+                    aria-label="Compare as of date"
+                    value={compareAsofDate}
+                    onChange={(e) => {
+                      setLoading(true);
+                      setCompareAsofDate(e.target.value);
+                    }}
+                    className="px-2.5 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] min-h-[40px]"
+                  />
+                </>
+              )}
             </div>
           ) : (
             <>
@@ -418,6 +511,20 @@ export function ReportsManager() {
                   options={PRESET_OPTIONS}
                 />
               </div>
+
+              {activeView === "profit_and_loss" && (
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer px-2 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-[40px]">
+                  <input
+                    type="checkbox"
+                    checked={comparePnl}
+                    onChange={(e) => {
+                      setLoading(true);
+                      setComparePnl(e.target.checked);
+                    }}
+                  />
+                  <span>Compare previous period</span>
+                </label>
+              )}
 
               {preset === "custom" && (
                 <div className="flex items-center gap-2">
@@ -445,21 +552,17 @@ export function ReportsManager() {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={exportDisabled}
-                className="px-3.5 py-2 text-xs font-semibold rounded-[2px] bg-[#28282E] hover:bg-[#3D3D47] text-white inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer min-h-[40px]"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>
-                  {activeView === "gstr1"
-                    ? "Export GSTR-1 CSV"
-                    : activeView === "gstr3b"
-                      ? "Export GSTR-3B CSV"
-                      : "Export CSV"}
-                </span>
-              </button>
+              {activeView !== "profit_and_loss" && activeView !== "cash_flow" && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={exportDisabled}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-[2px] bg-[#28282E] hover:bg-[#3D3D47] text-white inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer min-h-[40px]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -471,9 +574,13 @@ export function ReportsManager() {
           {(
             [
               { id: "overview", label: "Overview" },
+              { id: "profit_and_loss", label: "Profit & Loss" },
+              { id: "balance_sheet", label: "Balance Sheet" },
+              { id: "cash_flow", label: "Cash Flow" },
               { id: "trial_balance", label: "Trial Balance" },
-              { id: "gstr1", label: "GSTR-1" },
-              { id: "gstr3b", label: "GSTR-3B" },
+              { id: "inventory_valuation", label: "Inventory Valuation" },
+              { id: "receivables_aging", label: "Receivables Aging" },
+              { id: "payables_aging", label: "Payables Aging" },
             ] as { id: ReportView; label: string }[]
           ).map((tab) => {
             const active = activeView === tab.id;
@@ -483,7 +590,14 @@ export function ReportsManager() {
                 type="button"
                 onClick={() => {
                   if (activeView === tab.id) return;
-                  setLoading(true);
+                  if (
+                    tab.id !== "receivables_aging" &&
+                    tab.id !== "payables_aging"
+                  ) {
+                    setLoading(true);
+                  } else {
+                    setLoading(false);
+                  }
                   setErrorMsg(null);
                   setActiveView(tab.id);
                 }}
@@ -500,7 +614,11 @@ export function ReportsManager() {
         </div>
       </div>
 
-      {loading ? (
+      {activeView === "receivables_aging" ? (
+        <AgingView side="receivable" />
+      ) : activeView === "payables_aging" ? (
+        <AgingView side="payable" />
+      ) : loading ? (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {[1, 2, 3, 4].map((i) => (
@@ -517,9 +635,11 @@ export function ReportsManager() {
         </div>
       ) : errorMsg ||
         (activeView === "overview" && !summary) ||
-        (activeView === "gstr1" && !gstr1Data) ||
-        (activeView === "gstr3b" && !gstr3bData) ||
-        (activeView === "trial_balance" && !trialBalanceData) ? (
+        (activeView === "trial_balance" && !trialBalanceData) ||
+        (activeView === "inventory_valuation" && !inventoryValuationData) ||
+        (activeView === "profit_and_loss" && !pnlData) ||
+        (activeView === "balance_sheet" && !bsData) ||
+        (activeView === "cash_flow" && !cfData) ? (
         <div className="p-8 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center space-y-3">
           <p className="text-sm font-semibold text-[var(--text-main)]">
             {errorMsg || "Unable to load report"}
@@ -533,14 +653,58 @@ export function ReportsManager() {
             <span>Retry</span>
           </button>
         </div>
-      ) : activeView === "gstr1" && gstr1Data ? (
-        <Gstr1View data={gstr1Data} />
-      ) : activeView === "gstr3b" && gstr3bData ? (
-        <Gstr3bView data={gstr3bData} />
       ) : activeView === "trial_balance" && trialBalanceData ? (
         <TrialBalanceView data={trialBalanceData} />
+      ) : activeView === "inventory_valuation" && inventoryValuationData ? (
+        <InventoryValuationView data={inventoryValuationData} />
+      ) : activeView === "profit_and_loss" && pnlData ? (
+        <ProfitAndLossView data={pnlData} businessName={businessName} />
+      ) : activeView === "balance_sheet" && bsData ? (
+        <BalanceSheetView data={bsData} businessName={businessName} />
+      ) : activeView === "cash_flow" && cfData ? (
+        <CashFlowView data={cfData} businessName={businessName} />
       ) : summary ? (
         <>
+          {/* Financial Statement Shortcuts */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(
+              [
+                {
+                  id: "profit_and_loss" as const,
+                  title: "Profit & Loss",
+                  desc: "Income, cost of goods sold, expenses, and margins",
+                },
+                {
+                  id: "balance_sheet" as const,
+                  title: "Balance Sheet",
+                  desc: "Assets, liabilities, and equity as of any date",
+                },
+                {
+                  id: "cash_flow" as const,
+                  title: "Cash Flow",
+                  desc: "Direct cash inflows and outflows by activity",
+                },
+              ]
+            ).map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  setErrorMsg(null);
+                  setActiveView(card.id);
+                }}
+                className="p-3.5 text-left rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] transition-colors cursor-pointer"
+              >
+                <div className="text-xs font-semibold text-[#6B5B7B]">
+                  {card.title}
+                </div>
+                <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {card.desc}
+                </div>
+              </button>
+            ))}
+          </div>
           {/* 1. Primary Stat Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
@@ -601,12 +765,19 @@ export function ReportsManager() {
               <div className="mt-1.5 text-xl font-bold font-mono text-[var(--text-main)]">
                 {formatRupees(summary.totalReceivable)}
               </div>
-              <Link
-                href={`/accounting/accounts/${summary.receivableAccountId}/ledger`}
-                className="mt-1 inline-block text-[11px] text-[#6B5B7B] hover:underline"
-              >
-                View Receivable Ledger →
-              </Link>
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                <Link
+                  href={`/accounting/accounts/${summary.receivableAccountId}/ledger`}
+                  className="text-[#6B5B7B] hover:underline"
+                >
+                  View Receivable Ledger →
+                </Link>
+                {summary.overdueReceivables && summary.overdueReceivables.totalPaise > 0 && (
+                  <span className="font-mono text-rose-600">
+                    Overdue: {formatRupees(summary.overdueReceivables.total)}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
@@ -616,12 +787,27 @@ export function ReportsManager() {
               <div className="mt-1.5 text-xl font-bold font-mono text-[var(--text-main)]">
                 {formatRupees(summary.totalPayable)}
               </div>
-              <Link
-                href={`/accounting/accounts/${summary.payableAccountId}/ledger`}
-                className="mt-1 inline-block text-[11px] text-[#6B5B7B] hover:underline"
-              >
-                View Payable Ledger →
-              </Link>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <Link
+                  href={`/accounting/accounts/${summary.payableAccountId}/ledger`}
+                  className="text-[#6B5B7B] hover:underline"
+                >
+                  View Payable Ledger →
+                </Link>
+                {summary.overduePayables && summary.overduePayables.totalPaise > 0 && (
+                  <span className="font-mono text-rose-600">
+                    Overdue: {formatRupees(summary.overduePayables.total)}
+                  </span>
+                )}
+                {summary.billsDueSoon && summary.billsDueSoon.count > 0 && (
+                  <Link
+                    href="/accounting/bills"
+                    className="font-mono text-amber-600 hover:underline"
+                  >
+                    {summary.billsDueSoon.count} due soon ({formatRupees(summary.billsDueSoon.total)})
+                  </Link>
+                )}
+              </div>
             </div>
 
             <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">

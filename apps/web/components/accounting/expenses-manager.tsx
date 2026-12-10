@@ -11,6 +11,7 @@ import {
   Loader2,
   Plus,
   Receipt,
+  Repeat,
   Search,
   Trash2,
   X,
@@ -42,6 +43,8 @@ interface ExpenseRecord {
   expense_account_id: string;
   expense_account_name: string | null;
   expense_account_code: string | null;
+  recurring_profile_id?: string | null;
+  recurring_profile_name?: string | null;
   amount: number;
   gst_amount: number;
   is_inter_state: boolean;
@@ -99,6 +102,10 @@ export function ExpensesManager() {
   const [isInterState, setIsInterState] = useState(false);
   const [expenseDate, setExpenseDate] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [bankAccountId, setBankAccountId] = useState<string>("");
+  const [cashBankAccounts, setCashBankAccounts] = useState<
+    Array<{ id: string; code: string; name: string; subtype: string | null }>
+  >([]);
   const [notes, setNotes] = useState("");
 
   const [vendorOpen, setVendorOpen] = useState(false);
@@ -146,11 +153,23 @@ export function ExpensesManager() {
     const controller = new AbortController();
     Promise.all([
       fetch("/api/accounting/accounts?type=expense&active=true", { signal: controller.signal }),
+      fetch("/api/accounting/accounts?type=asset&active=true", { signal: controller.signal }),
       fetch("/api/accounting/contacts?limit=100&active=true", { signal: controller.signal }),
     ])
-      .then(async ([accRes, vendRes]) => {
-        const [accData, vendData] = await Promise.all([accRes.json(), vendRes.json()]);
+      .then(async ([accRes, assetRes, vendRes]) => {
+        const [accData, assetData, vendData] = await Promise.all([
+          accRes.json(),
+          assetRes.json(),
+          vendRes.json(),
+        ]);
         if (accData?.success) setExpenseAccounts(accData.accounts || []);
+        if (assetData?.success) {
+          setCashBankAccounts(
+            ((assetData.accounts || []) as Array<{ id: string; code: string; name: string; subtype: string | null }>).filter(
+              (a) => ["cash", "bank", "upi"].includes(a.subtype || "")
+            )
+          );
+        }
         if (vendData?.success) {
           setVendors(
             ((vendData.contacts || []) as VendorOption[]).filter(
@@ -276,6 +295,7 @@ export function ExpensesManager() {
         is_inter_state: isInterState,
         expense_date: expenseDate,
         payment_method: paymentMethod,
+        bank_account_id: bankAccountId || null,
         notes: notes.trim() || null,
       };
       const url = editingExpense
@@ -434,6 +454,15 @@ export function ExpensesManager() {
                           {exp.notes}
                         </div>
                       )}
+                      {exp.recurring_profile_id && (
+                        <Link
+                          href={`/accounting/recurring/${exp.recurring_profile_id}`}
+                          className="mt-0.5 inline-block text-[11px] text-[#6B5B7B] hover:underline"
+                        >
+                          Created by recurring profile{" "}
+                          {exp.recurring_profile_name || "View"}
+                        </Link>
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-[var(--text-muted)]">
                       {exp.vendor_name || "—"}
@@ -453,6 +482,15 @@ export function ExpensesManager() {
                     {(canEdit || canDelete) && (
                       <td className="py-2.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {canEdit && (
+                            <Link
+                              href={`/accounting/recurring/new?fromExpense=${exp.id}`}
+                              title="Make recurring"
+                              className="p-1.5 rounded-[2px] text-[var(--text-muted)] hover:text-[#6B5B7B] hover:bg-[#6B5B7B]/10"
+                            >
+                              <Repeat className="w-3.5 h-3.5" />
+                            </Link>
+                          )}
                           {canEdit && (
                             <button
                               type="button"
@@ -606,6 +644,24 @@ export function ExpensesManager() {
                     onChange={setPaymentMethod}
                   />
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Paid from / Deposited to
+                </label>
+                <AccountingSelect
+                  ariaLabel="Paid from account"
+                  value={bankAccountId}
+                  options={[
+                    { value: "", label: "Default by payment method" },
+                    ...cashBankAccounts.map((a) => ({
+                      value: a.id,
+                      label: `${a.code} — ${a.name}`,
+                    })),
+                  ]}
+                  onChange={setBankAccountId}
+                />
               </div>
 
               {/* Optional Vendor Picker */}

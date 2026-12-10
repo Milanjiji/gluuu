@@ -11,7 +11,8 @@ import {
   uuidSchema,
 } from "@/lib/accounting/helpers";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
-import { setOpeningStockMovement } from "@/lib/accounting/stock";
+import { LedgerValidationError, PeriodLockedError } from "@/lib/accounting/ledger";
+import { syncOpeningStock, ValuationLockError } from "@/lib/accounting/valuation";
 
 const updateItemSchema = z
   .object({
@@ -28,6 +29,7 @@ const updateItemSchema = z
     hsn_code: optionalTrimmedString,
     track_stock: z.boolean().optional(),
     stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional(),
+    opening_unit_cost: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional(),
     is_active: z.boolean().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {
@@ -103,6 +105,13 @@ export async function PATCH(
         d.purchase_price === null ? null : fromPaise(toPaise(d.purchase_price))
       );
     }
+    if (d.opening_unit_cost !== undefined) {
+      const openingCostPaise = toPaise(d.opening_unit_cost);
+      if (openingCostPaise < 0) {
+        return badRequest("Opening cost per unit cannot be negative");
+      }
+      pushField("opening_unit_cost", fromPaise(openingCostPaise));
+    }
     if (d.gst_rate !== undefined) {
       const gstPaise = toPaise(d.gst_rate);
       if (gstPaise < 0 || gstPaise > 10000) {
@@ -119,38 +128,67 @@ export async function PATCH(
 
   sets.push("updated_at = NOW()");
 
-  const updated = await withTransaction(async (client) => {
-    const res = await client.query(
-      `UPDATE accounting_items
-       SET ${sets.join(", ")}
-       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-       RETURNING *`,
-      params
-    );
-    const row = res.rows[0];
-    if (!row) return null;
-
-    if (d.stock_qty !== undefined && row.track_stock) {
-      await setOpeningStockMovement(client, {
-        userId,
-        itemId: id,
-        quantity: d.stock_qty,
-      });
-      const refreshed = await client.query(
-        `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
-        [id, userId]
+  try {
+    const updated = await withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE accounting_items
+         SET ${sets.join(", ")}
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+         RETURNING *`,
+        params
       );
-      return refreshed.rows[0];
+      const row = res.rows[0];
+      if (!row) return null;
+
+      if (
+        row.track_stock &&
+        (d.stock_qty !== undefined || d.opening_unit_cost !== undefined)
+      ) {
+        let openingQty: string | number | undefined = d.stock_qty;
+        if (openingQty === undefined) {
+          const openRes = await client.query<{ qty_change: string }>(
+            `SELECT COALESCE(SUM(qty_change), 0)::numeric(12,3)::text AS qty_change
+             FROM accounting_stock_movements
+             WHERE user_id = $1 AND item_id = $2 AND source_type = 'opening' AND reversed_at IS NULL`,
+            [userId, id]
+          );
+          openingQty = openRes.rows[0]?.qty_change ?? "0";
+        }
+        await syncOpeningStock(client, {
+          userId,
+          itemId: id,
+          itemName: String(row.name),
+          quantity: openingQty,
+          openingUnitCostPaise: toPaise(row.opening_unit_cost ?? "0"),
+          createdBy: userId,
+        });
+        const refreshed = await client.query(
+          `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
+          [id, userId]
+        );
+        return refreshed.rows[0];
+      }
+      return row;
+    });
+
+    if (!updated) return notFound("Item");
+
+    return NextResponse.json({
+      success: true,
+      item: serializeItem(updated),
+    });
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
-    return row;
-  });
-
-  if (!updated) return notFound("Item");
-
-  return NextResponse.json({
-    success: true,
-    item: serializeItem(updated),
-  });
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }
 
 export async function DELETE(

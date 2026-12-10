@@ -10,7 +10,8 @@ import {
   serializeItem,
 } from "@/lib/accounting/helpers";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
-import { setOpeningStockMovement } from "@/lib/accounting/stock";
+import { PeriodLockedError, LedgerValidationError } from "@/lib/accounting/ledger";
+import { syncOpeningStock, ValuationLockError } from "@/lib/accounting/valuation";
 
 const createItemSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(200),
@@ -26,6 +27,7 @@ const createItemSchema = z.object({
   hsn_code: optionalTrimmedString,
   track_stock: z.boolean().optional().default(false),
   stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),
+  opening_unit_cost: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
   is_active: z.boolean().optional().default(true),
 });
 
@@ -112,12 +114,19 @@ export async function POST(request: Request) {
   const d = parsed.data;
   let salePriceStr = "0.00";
   let purchasePriceStr: string | null = null;
+  let openingUnitCostPaise = 0;
+  let openingUnitCostStr = "0.00";
   let gstRateStr = "18.00";
   try {
     salePriceStr = fromPaise(toPaise(d.sale_price));
     if (d.purchase_price !== undefined && d.purchase_price !== null) {
       purchasePriceStr = fromPaise(toPaise(d.purchase_price));
     }
+    openingUnitCostPaise = toPaise(d.opening_unit_cost ?? 0);
+    if (openingUnitCostPaise < 0) {
+      return badRequest("Opening cost per unit cannot be negative");
+    }
+    openingUnitCostStr = fromPaise(openingUnitCostPaise);
     const gstPaise = toPaise(d.gst_rate);
     if (gstPaise < 0 || gstPaise > 10000) {
       return badRequest("GST rate must be between 0 and 100");
@@ -127,46 +136,63 @@ export async function POST(request: Request) {
     return badRequest(err instanceof Error ? err.message : "Invalid numeric field");
   }
 
-  const item = await withTransaction(async (client) => {
-    const res = await client.query(
-      `INSERT INTO accounting_items (
-         user_id, name, description, type, unit, sale_price,
-         purchase_price, gst_rate, hsn_code, track_stock, stock_qty, is_active
-       )
-       VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9, $10, 0, $11)
-       RETURNING *`,
-      [
-        userId,
-        d.name,
-        d.description ?? null,
-        d.type,
-        d.unit,
-        salePriceStr,
-        purchasePriceStr,
-        gstRateStr,
-        d.hsn_code ?? null,
-        d.track_stock,
-        d.is_active,
-      ]
-    );
-    const created = res.rows[0];
-    if (d.track_stock && d.stock_qty !== undefined && Number(d.stock_qty) !== 0) {
-      await setOpeningStockMovement(client, {
-        userId,
-        itemId: String(created.id),
-        quantity: d.stock_qty,
-      });
-      const updatedRes = await client.query(
-        `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
-        [created.id, userId]
+  try {
+    const item = await withTransaction(async (client) => {
+      const res = await client.query(
+        `INSERT INTO accounting_items (
+           user_id, name, description, type, unit, sale_price,
+           purchase_price, opening_unit_cost, gst_rate, hsn_code, track_stock, stock_qty, is_active
+         )
+         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, 0, $12)
+         RETURNING *`,
+        [
+          userId,
+          d.name,
+          d.description ?? null,
+          d.type,
+          d.unit,
+          salePriceStr,
+          purchasePriceStr,
+          openingUnitCostStr,
+          gstRateStr,
+          d.hsn_code ?? null,
+          d.track_stock,
+          d.is_active,
+        ]
       );
-      return updatedRes.rows[0];
-    }
-    return created;
-  });
+      const created = res.rows[0];
+      if (d.track_stock && d.stock_qty !== undefined && Number(d.stock_qty) !== 0) {
+        await syncOpeningStock(client, {
+          userId,
+          itemId: String(created.id),
+          itemName: d.name,
+          quantity: d.stock_qty,
+          openingUnitCostPaise,
+          createdBy: userId,
+        });
+        const updatedRes = await client.query(
+          `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
+          [created.id, userId]
+        );
+        return updatedRes.rows[0];
+      }
+      return created;
+    });
 
-  return NextResponse.json(
-    { success: true, item: serializeItem(item) },
-    { status: 201 }
-  );
+    return NextResponse.json(
+      { success: true, item: serializeItem(item) },
+      { status: 201 }
+    );
+  } catch (err: unknown) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 }

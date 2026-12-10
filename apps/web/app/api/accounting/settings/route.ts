@@ -49,6 +49,15 @@ const settingsSchema = z.object({
     .nullable()
     .optional(),
   business_state: optionalTrimmedString,
+  gst_registration_type: z
+    .enum(["regular", "composition", "unregistered"])
+    .nullable()
+    .optional(),
+  estimate_prefix: z.string().trim().min(1).max(20).optional(),
+  estimate_next_number: z.number().int().min(1).optional(),
+  estimate_validity_days: z.number().int().min(1).max(365).optional(),
+  estimate_default_terms: optionalTrimmedString,
+  timezone: z.string().trim().min(1).max(100).optional(),
 });
 
 export async function GET() {
@@ -153,6 +162,62 @@ export async function PUT(request: Request) {
   const lockDateProvided = d.lock_date !== undefined;
   const openingDateProvided = d.opening_balance_date !== undefined;
   const businessStateProvided = d.business_state !== undefined;
+  const estimateDefaultTermsProvided = d.estimate_default_terms !== undefined;
+
+  if (d.estimate_next_number !== undefined || d.estimate_prefix !== undefined) {
+    const curEstRes = await query<{
+      estimate_prefix: string;
+      estimate_next_number: number;
+    }>(
+      `SELECT estimate_prefix, estimate_next_number
+       FROM accounting_settings
+       WHERE user_id = $1
+       LIMIT 1`,
+      [userId]
+    );
+    const effectivePrefix =
+      d.estimate_prefix ?? curEstRes.rows[0]?.estimate_prefix ?? "EST-";
+    const effectiveNext =
+      d.estimate_next_number ?? curEstRes.rows[0]?.estimate_next_number ?? 1;
+
+    const existingEstNumsRes = await query<{ estimate_number: string }>(
+      `SELECT estimate_number
+       FROM accounting_estimates
+       WHERE user_id = $1`,
+      [userId]
+    );
+
+    let maxUsed = 0;
+    const candidateNext = `${effectivePrefix}${effectiveNext}`;
+    for (const row of existingEstNumsRes.rows) {
+      if (d.estimate_prefix !== undefined && row.estimate_number === candidateNext) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Estimate number "${candidateNext}" already exists for this prefix`,
+          },
+          { status: 409 }
+        );
+      }
+      if (row.estimate_number.startsWith(effectivePrefix)) {
+        const suffix = row.estimate_number.slice(effectivePrefix.length);
+        if (/^\d+$/.test(suffix)) {
+          const n = parseInt(suffix, 10);
+          if (n > maxUsed) maxUsed = n;
+        }
+      }
+    }
+
+    if (d.estimate_next_number !== undefined && d.estimate_next_number <= maxUsed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Next estimate number must be greater than the highest used number (${maxUsed}) for prefix "${effectivePrefix}"`,
+        },
+        { status: 400 }
+      );
+    }
+  }
 
   try {
     const updatedSettings = await withTransaction(async (client) => {
@@ -172,9 +237,11 @@ export async function PUT(request: Request) {
            user_id, business_name, business_address, business_gstin,
            business_phone, business_email, invoice_prefix, invoice_next_number,
            financial_year_start_month, currency, default_payment_terms_days,
-           lock_date, opening_balance_date, business_state
+           lock_date, opening_balance_date, business_state, gst_registration_type,
+           estimate_prefix, estimate_next_number, estimate_validity_days, estimate_default_terms,
+           timezone
          )
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16)
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'))
          ON CONFLICT (user_id) DO UPDATE SET
            business_name = COALESCE($2, accounting_settings.business_name),
            business_address = COALESCE($3, accounting_settings.business_address),
@@ -189,6 +256,12 @@ export async function PUT(request: Request) {
            lock_date = CASE WHEN $13::boolean THEN $12::date ELSE accounting_settings.lock_date END,
            opening_balance_date = CASE WHEN $15::boolean THEN $14::date ELSE accounting_settings.opening_balance_date END,
            business_state = CASE WHEN $17::boolean THEN $16 ELSE accounting_settings.business_state END,
+           gst_registration_type = COALESCE($18, accounting_settings.gst_registration_type),
+           estimate_prefix = COALESCE($19, accounting_settings.estimate_prefix),
+           estimate_next_number = COALESCE($20, accounting_settings.estimate_next_number),
+           estimate_validity_days = COALESCE($21, accounting_settings.estimate_validity_days),
+           estimate_default_terms = CASE WHEN $23::boolean THEN $22 ELSE accounting_settings.estimate_default_terms END,
+           timezone = COALESCE($24, accounting_settings.timezone),
            deleted_at = NULL,
            updated_at = NOW()
          RETURNING *`,
@@ -210,6 +283,13 @@ export async function PUT(request: Request) {
           openingDateProvided,
           d.business_state ?? null,
           businessStateProvided,
+          d.gst_registration_type ?? null,
+          d.estimate_prefix ?? null,
+          d.estimate_next_number ?? null,
+          d.estimate_validity_days ?? null,
+          d.estimate_default_terms ?? null,
+          estimateDefaultTermsProvided,
+          d.timezone ?? null,
         ]
       );
 

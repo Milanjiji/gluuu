@@ -19,8 +19,11 @@ import {
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 import {
   buildExpensePosting,
+  checkSourceHasReconciledLines,
   isAfterTomorrow,
+  RECONCILED_EDIT_WARNING,
   repostSource,
+  validateCashBankUpiAccount,
 } from "@/lib/accounting/postings";
 
 const updateExpenseSchema = z
@@ -39,6 +42,7 @@ const updateExpenseSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/, "expense_date must be YYYY-MM-DD")
       .optional(),
     payment_method: z.enum(PAYMENT_METHODS).optional(),
+    bank_account_id: z.string().uuid().nullable().optional(),
     notes: optionalTrimmedString,
   })
   .refine((obj) => Object.keys(obj).length > 0, {
@@ -112,10 +116,11 @@ export async function PATCH(
         is_inter_state: boolean;
         expense_date: string;
         payment_method: string;
+        bank_account_id: string | null;
         notes: string | null;
       }>(
         `SELECT id, vendor_id, expense_account_id, amount, gst_amount,
-                is_inter_state, expense_date::text AS expense_date, payment_method, notes
+                is_inter_state, expense_date::text AS expense_date, payment_method, bank_account_id, notes
          FROM accounting_expenses
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -193,6 +198,22 @@ export async function PATCH(
         vendorName = vendorRes.rows[0].name;
       }
 
+      const effectiveBankAccountId =
+        d.bank_account_id !== undefined ? d.bank_account_id : existing.bank_account_id;
+      if (effectiveBankAccountId) {
+        const bankCheck = await validateCashBankUpiAccount(client, {
+          userId,
+          accountId: effectiveBankAccountId,
+        });
+        if ("error" in bankCheck) return bankCheck;
+      }
+
+      const hadReconciled = await checkSourceHasReconciledLines(client, {
+        userId,
+        sourceType: "expense",
+        sourceId: id,
+      });
+
       const updatedRes = await client.query(
         `UPDATE accounting_expenses
          SET vendor_id = $3,
@@ -205,7 +226,8 @@ export async function PATCH(
              igst_amount = $10,
              expense_date = $11::date,
              payment_method = $12,
-             notes = $13,
+             bank_account_id = $13,
+             notes = $14,
              updated_at = NOW()
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          RETURNING *`,
@@ -222,6 +244,7 @@ export async function PATCH(
           fromPaise(igstPaise),
           effectiveDate,
           effectiveMethod,
+          effectiveBankAccountId ?? null,
           effectiveNotes,
         ]
       );
@@ -235,6 +258,7 @@ export async function PATCH(
         sgstPaise,
         igstPaise,
         paymentMethod: effectiveMethod,
+        bankAccountId: effectiveBankAccountId ?? null,
         vendorId: effectiveVendorId,
         vendorName,
         createdBy: userId,
@@ -254,6 +278,7 @@ export async function PATCH(
           vendor_name: vendorName,
           expense_account_name: expenseAcc.name,
         }),
+        warnings: hadReconciled ? [RECONCILED_EDIT_WARNING] : [],
       };
     });
 
@@ -267,6 +292,7 @@ export async function PATCH(
     return NextResponse.json({
       success: true,
       expense: txResult.expense,
+      warnings: txResult.warnings,
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
@@ -311,6 +337,12 @@ export async function DELETE(
       const row = res.rows[0];
       if (!row) return false;
 
+      const hadReconciled = await checkSourceHasReconciledLines(client, {
+        userId,
+        sourceType: "expense",
+        sourceId: id,
+      });
+
       await repostSource(client, {
         userId,
         sourceType: "expense",
@@ -318,12 +350,15 @@ export async function DELETE(
         newPosting: null,
         reversalDate: row.expense_date.slice(0, 10),
       });
-      return true;
+      return { found: true as const, hadReconciled };
     });
 
     if (!deleted) return notFound("Expense");
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      warnings: deleted.hadReconciled ? [RECONCILED_EDIT_WARNING] : [],
+    });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });

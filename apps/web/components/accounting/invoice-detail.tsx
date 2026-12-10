@@ -11,6 +11,7 @@ import {
   ExternalLink,
   IndianRupee,
   Printer,
+  Repeat,
   Send,
   Trash2,
 } from "lucide-react";
@@ -48,10 +49,15 @@ interface InvoiceRecord {
   tax_total: number;
   total: number;
   amount_paid: number;
+  credits_applied?: number;
   amount_due?: number;
   is_inter_state: boolean;
   notes: string | null;
   terms: string | null;
+  estimate_id?: string | null;
+  estimate_number?: string | null;
+  recurring_profile_id?: string | null;
+  recurring_profile_name?: string | null;
 }
 
 interface InvoiceLineRecord {
@@ -80,6 +86,14 @@ interface ContactDetails {
   email: string | null;
 }
 
+interface CogsEntrySummary {
+  id: string;
+  entry_number: number;
+  entry_date: string;
+  narration: string;
+  amount_paise: number;
+}
+
 export function InvoiceDetail({
   invoiceId,
   printMode = false,
@@ -97,6 +111,7 @@ export function InvoiceDetail({
   const [loading, setLoading] = useState(true);
   const [invoice, setInvoice] = useState<InvoiceRecord | null>(null);
   const [items, setItems] = useState<InvoiceLineRecord[]>([]);
+  const [cogsEntry, setCogsEntry] = useState<CogsEntrySummary | null>(null);
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
   const [contact, setContact] = useState<ContactDetails | null>(null);
 
@@ -114,10 +129,12 @@ export function InvoiceDetail({
         success?: boolean;
         invoice?: InvoiceRecord;
         items?: InvoiceLineRecord[];
+        cogs_entry?: CogsEntrySummary | null;
       };
       if (res.ok && data.success && data.invoice) {
         setInvoice(data.invoice);
         setItems(data.items || []);
+        setCogsEntry(data.cogs_entry ?? null);
       }
     } catch {}
   };
@@ -156,6 +173,7 @@ export function InvoiceDetail({
         const inv = invData.invoice as InvoiceRecord;
         setInvoice(inv);
         setItems((invData.items || []) as InvoiceLineRecord[]);
+        setCogsEntry((invData.cogs_entry ?? null) as CogsEntrySummary | null);
         if (setData?.success && setData.settings) {
           setSettings(setData.settings as BusinessSettings);
         }
@@ -314,7 +332,12 @@ export function InvoiceDetail({
     invoice.amount_due !== undefined
       ? invoice.amount_due
       : fromPaiseNumber(
-          Math.max(0, toPaise(invoice.total) - toPaise(invoice.amount_paid))
+          Math.max(
+            0,
+            toPaise(invoice.total) -
+              toPaise(invoice.amount_paid) -
+              toPaise(invoice.credits_applied ?? 0)
+          )
         );
   const canEdit =
     canWrite && (invoice.status === "draft" || invoice.status === "cancelled");
@@ -363,9 +386,39 @@ export function InvoiceDetail({
                 Balance Due: {formatINR(balanceDue)}
               </span>
             )}
+            {invoice.estimate_id && (
+              <Link
+                href={`/accounting/estimates/${invoice.estimate_id}`}
+                className="px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B]/20 inline-flex items-center gap-1"
+              >
+                <span>Created from estimate {invoice.estimate_number || "View"}</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            )}
+            {invoice.recurring_profile_id && (
+              <Link
+                href={`/accounting/recurring/${invoice.recurring_profile_id}`}
+                className="px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B]/20 inline-flex items-center gap-1"
+              >
+                <span>
+                  Created by recurring profile{" "}
+                  {invoice.recurring_profile_name || "View"}
+                </span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canWrite && (
+              <Link
+                href={`/accounting/recurring/new?fromInvoice=${invoice.id}`}
+                className="px-3 py-2 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] inline-flex items-center gap-1.5 min-h-[40px]"
+              >
+                <Repeat className="w-3.5 h-3.5" />
+                <span>Make recurring</span>
+              </Link>
+            )}
             {canEdit && (
               <Link
                 href={`/accounting/invoices/${invoice.id}/edit`}
@@ -598,12 +651,33 @@ export function InvoiceDetail({
                 </span>
               </div>
             )}
+            {(invoice.credits_applied ?? 0) > 0 && (
+              <div className="flex justify-between text-[#6C6877]">
+                <span>Credits Applied</span>
+                <span className="font-mono">
+                  -{formatINR(invoice.credits_applied ?? 0)}
+                </span>
+              </div>
+            )}
             {balanceDue > 0 && (
               <div className="flex justify-between font-semibold text-[#28282E]">
                 <span>Balance Due</span>
                 <span className="font-mono">{formatINR(balanceDue)}</span>
               </div>
             )}
+            {!printMode &&
+              canWrite &&
+              invoice.status !== "draft" &&
+              invoice.status !== "cancelled" && (
+                <div className="pt-2 flex justify-end">
+                  <Link
+                    href={`/accounting/credit-notes/new?invoiceId=${invoice.id}`}
+                    className="px-3 py-1.5 text-xs font-medium rounded-[2px] border border-[#E3E0E8] hover:border-[#6B5B7B] text-[#6B5B7B] transition-colors"
+                  >
+                    Create credit note
+                  </Link>
+                </div>
+              )}
           </div>
         </div>
 
@@ -633,6 +707,36 @@ export function InvoiceDetail({
           </div>
         )}
       </article>
+
+      {!printMode && cogsEntry && (
+        <section className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+            Accounting entries
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="space-y-0.5">
+              <div className="font-medium text-[var(--text-main)]">
+                {cogsEntry.narration}
+              </div>
+              <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                Entry #{cogsEntry.entry_number} · {formatIsoDate(cogsEntry.entry_date)}
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="font-mono font-semibold text-[var(--text-main)]">
+                {formatINR(fromPaiseNumber(cogsEntry.amount_paise))}
+              </span>
+              <Link
+                href={`/accounting/journal/${cogsEntry.id}`}
+                className="text-xs text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
+              >
+                <span>View</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
 
       {!printMode && (
         <>

@@ -159,6 +159,7 @@ export async function GET(
       debit_paise: string | number;
       credit_paise: string | number;
       contact_id: string | null;
+      is_reconciled: boolean;
     }>(
       `SELECT
          l.id AS line_id,
@@ -175,7 +176,15 @@ export async function GET(
          e.reversed_by_entry_id,
          l.debit_paise,
          l.credit_paise,
-         l.contact_id
+         l.contact_id,
+         EXISTS (
+           SELECT 1
+           FROM accounting_bank_match_ledger_lines mll
+           INNER JOIN accounting_bank_matches m ON m.id = mll.match_id
+           WHERE mll.ledger_line_id = l.id
+             AND m.removed_at IS NULL
+             AND m.reconciliation_id IS NOT NULL
+         ) AS is_reconciled
        FROM accounting_ledger_lines l
        INNER JOIN accounting_ledger_entries e ON e.id = l.entry_id
        WHERE ${whereClause}
@@ -209,6 +218,7 @@ export async function GET(
       reverses_entry_id: r.reverses_entry_id,
       reversed_by_entry_id: r.reversed_by_entry_id,
       contact_id: r.contact_id,
+      is_reconciled: Boolean(r.is_reconciled),
       debit: fromPaise(debitPaise),
       credit: fromPaise(creditPaise),
       running_balance: fromPaise(runningPaise),

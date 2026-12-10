@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server";
+import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
+import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
+import { removeBankMatch } from "@/lib/accounting/bank-match";
+import { handleBankRouteError } from "@/lib/accounting/bank-http";
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ accountId: string; matchId: string }> }
+) {
+  const authResult = await requireAuthUser();
+  if ("response" in authResult) return authResult.response;
+  const { userId } = authResult;
+
+  const roleCheck = await requireRole(["owner", "accountant"]);
+  if (!roleCheck.ok) return forbiddenResponse();
+
+  const { accountId, matchId } = await context.params;
+  if (!uuidSchema.safeParse(accountId).success || !uuidSchema.safeParse(matchId).success) {
+    return badRequest("Invalid accountId or matchId");
+  }
+
+  try {
+    await removeBankMatch(userId, accountId, matchId);
+    return NextResponse.json({ success: true });
+  } catch (err: unknown) {
+    return handleBankRouteError(err);
+  }
+}

@@ -24,6 +24,10 @@ interface SettingsPayload {
   lock_date: string;
   opening_balance_date: string;
   business_state: string;
+  estimate_prefix: string;
+  estimate_next_number: string;
+  estimate_validity_days: string;
+  estimate_default_terms: string;
 }
 
 const DEFAULT_FORM: SettingsPayload = {
@@ -40,6 +44,10 @@ const DEFAULT_FORM: SettingsPayload = {
   lock_date: "",
   opening_balance_date: "",
   business_state: "",
+  estimate_prefix: "EST-",
+  estimate_next_number: "1",
+  estimate_validity_days: "15",
+  estimate_default_terms: "",
 };
 
 const STATE_OPTIONS = [
@@ -99,6 +107,10 @@ export function AccountingSettingsManager() {
             lock_date?: string | null;
             opening_balance_date?: string | null;
             business_state?: string | null;
+            estimate_prefix?: string;
+            estimate_next_number?: number;
+            estimate_validity_days?: number;
+            estimate_default_terms?: string | null;
           };
           error?: string;
         };
@@ -134,6 +146,10 @@ export function AccountingSettingsManager() {
               ? String(s.opening_balance_date).slice(0, 10)
               : "",
             business_state: s.business_state ? String(s.business_state) : "",
+            estimate_prefix: s.estimate_prefix || "EST-",
+            estimate_next_number: String(s.estimate_next_number ?? 1),
+            estimate_validity_days: String(s.estimate_validity_days ?? 15),
+            estimate_default_terms: s.estimate_default_terms || "",
           };
           setForm(loaded);
           setSavedSnapshot(loaded);
@@ -185,6 +201,8 @@ export function AccountingSettingsManager() {
 
     const nextNum = Number(form.invoice_next_number);
     const termsDays = Number(form.default_payment_terms_days);
+    const estNextNum = Number(form.estimate_next_number);
+    const estValidityDays = Number(form.estimate_validity_days);
 
     if (
       nErr ||
@@ -193,7 +211,12 @@ export function AccountingSettingsManager() {
       !Number.isInteger(nextNum) ||
       nextNum < 1 ||
       !Number.isInteger(termsDays) ||
-      termsDays < 0
+      termsDays < 0 ||
+      !Number.isInteger(estNextNum) ||
+      estNextNum < 1 ||
+      !Number.isInteger(estValidityDays) ||
+      estValidityDays < 1 ||
+      estValidityDays > 365
     ) {
       setShake(true);
       setTimeout(() => setShake(false), 300);
@@ -224,6 +247,10 @@ export function AccountingSettingsManager() {
         lock_date: form.lock_date.trim() || null,
         opening_balance_date: form.opening_balance_date.trim() || null,
         business_state: form.business_state.trim() || null,
+        estimate_prefix: form.estimate_prefix.trim() || "EST-",
+        estimate_next_number: estNextNum,
+        estimate_validity_days: estValidityDays,
+        estimate_default_terms: form.estimate_default_terms.trim() || null,
       };
 
       const res = await fetch("/api/accounting/settings", {
@@ -474,6 +501,74 @@ export function AccountingSettingsManager() {
                   <AlertTriangle className="w-3 h-3 shrink-0" />
                   <span>Changing this can cause duplicate invoice numbers</span>
                 </p>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-4">
+              <div className="text-xs font-semibold text-[var(--text-main)]">
+                Estimate Settings
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Estimate Prefix
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={form.estimate_prefix}
+                    onChange={(e) =>
+                      setForm({ ...form, estimate_prefix: e.target.value })
+                    }
+                    placeholder="EST-"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Next Estimate Number
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={form.estimate_next_number}
+                    onChange={(e) =>
+                      setForm({ ...form, estimate_next_number: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Default Validity (days)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    step={1}
+                    value={form.estimate_validity_days}
+                    onChange={(e) =>
+                      setForm({ ...form, estimate_validity_days: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Default Estimate Terms
+                </label>
+                <textarea
+                  rows={2}
+                  value={form.estimate_default_terms}
+                  onChange={(e) =>
+                    setForm({ ...form, estimate_default_terms: e.target.value })
+                  }
+                  placeholder="Default terms & conditions for new estimates"
+                  className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                />
               </div>
             </div>
 

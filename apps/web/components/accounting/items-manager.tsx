@@ -38,18 +38,36 @@ interface AccountingItem {
   hsn_code: string | null;
   track_stock: boolean;
   stock_qty: number;
+  opening_unit_cost?: number;
+  average_cost?: number | null;
   is_active?: boolean;
 }
 
 interface StockMovementRow {
   id: string;
   qty_change: string;
+  value_paise?: number;
+  value?: string;
+  unit_cost_paise?: number | null;
+  unit_cost?: string | null;
+  cost_estimated?: boolean;
   source_type: string;
   source_id: string | null;
   movement_date: string;
   note: string | null;
   reversed_at: string | null;
   invoice_number: string | null;
+  bill_number?: string | null;
+  credit_note_number?: string | null;
+  vendor_credit_number?: string | null;
+}
+
+interface StockValuationSummary {
+  qty_on_hand: string;
+  average_cost: string | null;
+  value_on_hand_paise: number;
+  value_on_hand: string;
+  has_estimated: boolean;
 }
 
 interface ItemFormState {
@@ -62,6 +80,7 @@ interface ItemFormState {
   hsn_code: string;
   track_stock: boolean;
   stock_qty: string;
+  opening_unit_cost: string;
 }
 
 const EMPTY_FORM: ItemFormState = {
@@ -74,6 +93,7 @@ const EMPTY_FORM: ItemFormState = {
   hsn_code: "",
   track_stock: false,
   stock_qty: "0",
+  opening_unit_cost: "0",
 };
 
 const ITEM_TYPE_OPTIONS: { value: ItemType; label: string }[] = [
@@ -160,9 +180,11 @@ export function ItemsManager() {
   // Active toggle & Stock History modal state
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [stockItem, setStockItem] = useState<AccountingItem | null>(null);
+  const [stockValuation, setStockValuation] = useState<StockValuationSummary | null>(null);
   const [movements, setMovements] = useState<StockMovementRow[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
   const [adjQty, setAdjQty] = useState("");
+  const [adjUnitCost, setAdjUnitCost] = useState("");
   const [adjDate, setAdjDate] = useState(() => localTodayIso());
   const [adjNote, setAdjNote] = useState("");
   const [adjAllowNeg, setAdjAllowNeg] = useState(false);
@@ -170,6 +192,7 @@ export function ItemsManager() {
 
   const loadStockMovements = useCallback(async (item: AccountingItem) => {
     setStockItem(item);
+    setStockValuation(null);
     setLoadingMovements(true);
     try {
       const res = await fetch(
@@ -178,6 +201,7 @@ export function ItemsManager() {
       const data = await res.json();
       if (res.ok && data.success) {
         setMovements(data.movements || []);
+        setStockValuation(data.valuation ?? null);
       } else {
         toast.show({ title: data.error || "Failed to load stock history", variant: "error" });
       }
@@ -227,6 +251,10 @@ export function ItemsManager() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             quantity: adjQty.trim(),
+            unit_cost:
+              Number(adjQty.trim()) > 0 && adjUnitCost.trim() !== ""
+                ? adjUnitCost.trim()
+                : null,
             date: adjDate || localTodayIso(),
             note: adjNote.trim() || null,
             allow_negative: adjAllowNeg,
@@ -240,6 +268,7 @@ export function ItemsManager() {
       }
       toast.show({ title: "Stock adjusted", variant: "success" });
       setAdjQty("");
+      setAdjUnitCost("");
       setAdjNote("");
       setAdjAllowNeg(false);
       await Promise.all([fetchItems(), loadStockMovements(stockItem)]);
@@ -352,6 +381,7 @@ export function ItemsManager() {
       hsn_code: item.hsn_code || "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
+      opening_unit_cost: String(item.opening_unit_cost ?? 0),
     });
     setNameError(null);
     setModalOpen(true);
@@ -408,6 +438,15 @@ export function ItemsManager() {
       return;
     }
 
+    const openingUnitCost =
+      form.track_stock && stockQty !== 0
+        ? Number(form.opening_unit_cost || "0")
+        : 0;
+    if (!Number.isFinite(openingUnitCost) || openingUnitCost < 0) {
+      toast.show({ title: "Opening cost per unit must be 0 or greater", variant: "error" });
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
@@ -420,6 +459,7 @@ export function ItemsManager() {
         hsn_code: form.hsn_code.trim() || null,
         track_stock: form.track_stock,
         stock_qty: stockQty,
+        opening_unit_cost: openingUnitCost,
       };
 
       const url = editingItem
@@ -954,19 +994,41 @@ export function ItemsManager() {
                 </div>
 
                 {form.track_stock && (
-                  <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)] animate-slide-down">
-                    <label className="block text-xs font-medium text-[var(--text-main)]">
-                      Stock Quantity ({form.unit || "pcs"})
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={form.stock_qty}
-                      onChange={(e) =>
-                        setForm({ ...form, stock_qty: e.target.value })
-                      }
-                      className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
-                    />
+                  <div className="space-y-3 pt-2 border-t border-[var(--border-subtle)] animate-slide-down">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-[var(--text-main)]">
+                        Stock Quantity ({form.unit || "pcs"})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={form.stock_qty}
+                        onChange={(e) =>
+                          setForm({ ...form, stock_qty: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                      />
+                    </div>
+                    {Number(form.stock_qty || "0") !== 0 && (
+                      <div className="space-y-1">
+                        <label className="block text-xs font-medium text-[var(--text-main)]">
+                          Opening cost per unit (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={form.opening_unit_cost}
+                          onChange={(e) =>
+                            setForm({ ...form, opening_unit_cost: e.target.value })
+                          }
+                          className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                        />
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          What one unit cost you
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1013,9 +1075,29 @@ export function ItemsManager() {
                 <h2 className="text-sm font-semibold text-[var(--text-main)]">
                   Stock History — {stockItem.name}
                 </h2>
-                <p className="text-[11px] text-[var(--text-muted)] font-mono">
-                  Current Stock: {stockItem.stock_qty} {stockItem.unit}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)] font-mono">
+                  <span>
+                    Qty on hand:{" "}
+                    <strong className="text-[var(--text-main)]">
+                      {stockValuation ? stockValuation.qty_on_hand : stockItem.stock_qty}{" "}
+                      {stockItem.unit}
+                    </strong>
+                  </span>
+                  <span>
+                    Avg cost:{" "}
+                    <strong className="text-[var(--text-main)]">
+                      {stockValuation?.average_cost
+                        ? `₹${stockValuation.average_cost}`
+                        : "—"}
+                    </strong>
+                  </span>
+                  <span>
+                    Stock value:{" "}
+                    <strong className="text-[var(--text-main)]">
+                      {stockValuation ? `₹${stockValuation.value_on_hand}` : "—"}
+                    </strong>
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
@@ -1028,6 +1110,12 @@ export function ItemsManager() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-5">
+              {stockValuation?.has_estimated && (
+                <div className="px-3.5 py-2.5 rounded-[2px] border border-[#F2C14E]/40 bg-[#FEF9EC] text-[#9A6E10] text-xs">
+                  Some sales were costed with an estimate. Add the missing purchase bill to correct them.
+                </div>
+              )}
+
               {canWrite && (
                 <form
                   onSubmit={handleAddAdjustment}
@@ -1060,6 +1148,26 @@ export function ItemsManager() {
                       className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
                     />
                   </div>
+                  {Number(adjQty) > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-[11px] text-[var(--text-muted)]">
+                        Cost per unit (₹):
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={adjUnitCost}
+                        onChange={(e) => setAdjUnitCost(e.target.value)}
+                        placeholder={
+                          stockValuation?.average_cost
+                            ? `Default: ${stockValuation.average_cost}`
+                            : "0.00"
+                        }
+                        className="w-44 px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-3">
                     <label className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer">
                       <input
@@ -1094,7 +1202,9 @@ export function ItemsManager() {
                     <tr className="border-b border-[var(--border-subtle)] text-[10px] font-mono uppercase text-[var(--text-muted)]">
                       <th className="py-2 pr-3">Date</th>
                       <th className="py-2 px-3">Type</th>
-                      <th className="py-2 px-3 text-right">Change</th>
+                      <th className="py-2 px-3 text-right">Qty</th>
+                      <th className="py-2 px-3 text-right">Unit Cost</th>
+                      <th className="py-2 px-3 text-right">Value</th>
                       <th className="py-2 px-3">Note / Source</th>
                       <th className="py-2 pl-3 text-right">Status</th>
                     </tr>
@@ -1117,6 +1227,19 @@ export function ItemsManager() {
                           >
                             {qtyNum > 0 ? `+${m.qty_change}` : m.qty_change}
                           </td>
+                          <td className="py-2 px-3 text-right font-mono text-[var(--text-muted)]">
+                            {m.unit_cost !== null && m.unit_cost !== undefined
+                              ? `₹${m.unit_cost}`
+                              : "—"}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-[var(--text-main)]">
+                            {m.value !== undefined ? `₹${m.value}` : "—"}
+                            {m.cost_estimated && !m.reversed_at && (
+                              <span className="ml-1.5 px-1.5 py-0.5 text-[9px] font-medium rounded-[2px] bg-[#FEF9EC] text-[#9A6E10] border border-[#F2C14E]/40">
+                                Estimated
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2 px-3 text-[var(--text-main)]">
                             {m.source_type === "invoice" && m.source_id ? (
                               <Link
@@ -1124,6 +1247,30 @@ export function ItemsManager() {
                                 className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
                               >
                                 <span>{m.invoice_number || m.note || "Invoice"}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            ) : m.source_type === "bill" && m.source_id ? (
+                              <Link
+                                href={`/accounting/bills/${m.source_id}`}
+                                className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{m.bill_number || m.note || "Bill"}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            ) : m.source_type === "credit_note" && m.source_id ? (
+                              <Link
+                                href={`/accounting/credit-notes/${m.source_id}`}
+                                className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{m.credit_note_number || m.note || "Credit Note"}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            ) : m.source_type === "vendor_credit" && m.source_id ? (
+                              <Link
+                                href={`/accounting/vendor-credits/${m.source_id}`}
+                                className="text-[#6B5B7B] hover:underline inline-flex items-center gap-1"
+                              >
+                                <span>{m.vendor_credit_number || m.note || "Vendor Credit"}</span>
                                 <ExternalLink className="w-3 h-3" />
                               </Link>
                             ) : (

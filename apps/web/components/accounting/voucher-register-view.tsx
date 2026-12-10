@@ -39,6 +39,9 @@ function formatRupees(val: string): string {
 
 function getSourceDocHref(sourceType: string, sourceId: string | null): string | null {
   if (sourceType === "invoice" && sourceId) return `/accounting/invoices/${sourceId}`;
+  if (sourceType === "bill" && sourceId) return `/accounting/bills/${sourceId}`;
+  if (sourceType === "credit_note" && sourceId) return `/accounting/credit-notes/${sourceId}`;
+  if (sourceType === "vendor_credit" && sourceId) return `/accounting/vendor-credits/${sourceId}`;
   if (sourceType === "payment") return "/accounting/payments";
   if (sourceType === "expense") return "/accounting/expenses";
   if (sourceType === "transfer") return "/accounting/expenses?tab=transfers";

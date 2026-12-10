@@ -4,6 +4,7 @@ import {
   ACCOUNT_SUBTYPES,
   ACCOUNT_TYPES,
   listAccounts,
+  SUBTYPES_BY_TYPE,
   type AccountType,
 } from "@/lib/accounting/chart";
 import {
@@ -131,6 +132,12 @@ export async function POST(request: Request) {
     );
   }
 
+  const effectiveSubtype =
+    d.subtype ?? (d.type === "expense" ? "operating_expense" : "other");
+  if (!SUBTYPES_BY_TYPE[d.type].includes(effectiveSubtype)) {
+    return badRequest(`Subtype "${effectiveSubtype}" is not valid for ${d.type} accounts`);
+  }
+
   const res = await query(
     `INSERT INTO accounting_accounts (
        user_id, code, name, type, subtype, parent_id,
@@ -143,7 +150,7 @@ export async function POST(request: Request) {
       d.code,
       d.name,
       d.type,
-      d.subtype ?? null,
+      effectiveSubtype,
       d.parent_id ?? null,
       d.description ?? null,
     ]

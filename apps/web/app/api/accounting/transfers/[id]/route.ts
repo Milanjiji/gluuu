@@ -17,7 +17,9 @@ import {
 import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import {
   buildTransferPosting,
+  checkSourceHasReconciledLines,
   isAfterTomorrow,
+  RECONCILED_EDIT_WARNING,
   repostSource,
 } from "@/lib/accounting/postings";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -201,6 +203,12 @@ export async function PATCH(
         createdBy: userId,
       });
 
+      const hadReconciled = await checkSourceHasReconciledLines(client, {
+        userId,
+        sourceType: "transfer",
+        sourceId: id,
+      });
+
       await repostSource(client, {
         userId,
         sourceType: "transfer",
@@ -215,6 +223,7 @@ export async function PATCH(
           from_account_name: fromAcc.name,
           to_account_name: toAcc.name,
         }),
+        warnings: hadReconciled ? [RECONCILED_EDIT_WARNING] : [],
       };
     });
 
@@ -228,6 +237,7 @@ export async function PATCH(
     return NextResponse.json({
       success: true,
       transfer: txResult.transfer,
+      warnings: txResult.warnings,
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
@@ -272,6 +282,12 @@ export async function DELETE(
       const row = res.rows[0];
       if (!row) return false;
 
+      const hadReconciled = await checkSourceHasReconciledLines(client, {
+        userId,
+        sourceType: "transfer",
+        sourceId: id,
+      });
+
       await repostSource(client, {
         userId,
         sourceType: "transfer",
@@ -279,12 +295,15 @@ export async function DELETE(
         newPosting: null,
         reversalDate: row.transfer_date.slice(0, 10),
       });
-      return true;
+      return { found: true as const, hadReconciled };
     });
 
     if (!deleted) return notFound("Transfer");
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      warnings: deleted.hadReconciled ? [RECONCILED_EDIT_WARNING] : [],
+    });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });

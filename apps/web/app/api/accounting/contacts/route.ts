@@ -64,9 +64,19 @@ export async function GET(request: Request) {
   const conditions = ["user_id = $1", "deleted_at IS NULL"];
   const params: unknown[] = [userId];
 
-  if (typeParam && ["customer", "vendor", "both"].includes(typeParam)) {
-    params.push(typeParam);
-    conditions.push(`type = $${params.length}`);
+  if (typeParam) {
+    const allowedTypes = ["customer", "vendor", "both"];
+    const parts = typeParam
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => allowedTypes.includes(t));
+    if (parts.length === 1) {
+      params.push(parts[0]);
+      conditions.push(`type = $${params.length}`);
+    } else if (parts.length > 1) {
+      params.push(parts);
+      conditions.push(`type = ANY($${params.length}::text[])`);
+    }
   }
 
   if (activeParam === "true") {

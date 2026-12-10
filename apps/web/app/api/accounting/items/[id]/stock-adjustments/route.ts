@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { SYSTEM_KEYS } from "@/lib/accounting/chart";
 import {
   badRequest,
   notFound,
@@ -7,17 +8,33 @@ import {
   requireAuthUser,
   uuidSchema,
 } from "@/lib/accounting/helpers";
+import {
+  LedgerValidationError,
+  PeriodLockedError,
+  postEntry,
+} from "@/lib/accounting/ledger";
+import { toPaise } from "@/lib/accounting/money";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { parseValidDate, ReportValidationError } from "@/lib/accounting/reports";
 import {
   createStockAdjustment,
   localTodayIso,
   StockValidationError,
+  toMilliQty,
 } from "@/lib/accounting/stock";
+import {
+  recostItem,
+  replayItem,
+  ValuationLockError,
+} from "@/lib/accounting/valuation";
 import { withTransaction } from "@/lib/db";
 
 const adjustmentSchema = z.object({
   quantity: z.union([z.number().finite(), z.string().trim().min(1)]),
+  unit_cost: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .nullable()
+    .optional(),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD")
@@ -50,26 +67,119 @@ export async function POST(
 
   try {
     const date = parseValidDate(parsed.data.date || localTodayIso(), "date");
-    const result = await withTransaction((client) =>
-      createStockAdjustment(client, {
+    const qtyMilliCheck = toMilliQty(parsed.data.quantity);
+    let providedUnitCostPaise: number | null = null;
+    if (
+      parsed.data.unit_cost !== undefined &&
+      parsed.data.unit_cost !== null &&
+      String(parsed.data.unit_cost).trim() !== ""
+    ) {
+      providedUnitCostPaise = toPaise(parsed.data.unit_cost);
+      if (providedUnitCostPaise < 0) {
+        return badRequest("Cost per unit cannot be negative");
+      }
+    }
+
+    const result = await withTransaction(async (client) => {
+      const settingsRes = await client.query<{ lock_date: string | null }>(
+        `SELECT lock_date::text AS lock_date
+         FROM accounting_settings
+         WHERE user_id = $1
+         LIMIT 1`,
+        [userId]
+      );
+      const lockDate = settingsRes.rows[0]?.lock_date ?? null;
+      if (lockDate && date <= lockDate) {
+        throw new PeriodLockedError(lockDate, date);
+      }
+
+      let unitCostPaise = providedUnitCostPaise;
+      if (qtyMilliCheck > 0 && unitCostPaise === null) {
+        const preReplay = await replayItem(client, { userId, itemId: id });
+        unitCostPaise = preReplay.average_cost_paise ?? 0;
+      }
+
+      const adj = await createStockAdjustment(client, {
         userId,
         itemId: id,
         quantity: parsed.data.quantity,
         date,
         note: parsed.data.note ?? null,
         allowNegative: parsed.data.allow_negative,
-      })
-    );
+        unitCostPaise,
+      });
+
+      await recostItem(client, { userId, itemId: id, createdBy: userId });
+
+      const movRes = await client.query<{
+        value_paise: string;
+        item_name: string;
+      }>(
+        `SELECT m.value_paise::text AS value_paise, i.name AS item_name
+         FROM accounting_stock_movements m
+         INNER JOIN accounting_items i ON i.id = m.item_id
+         WHERE m.id = $1 AND m.user_id = $2`,
+        [adj.movementId, userId]
+      );
+      const movValuePaise = Number(movRes.rows[0]?.value_paise ?? 0);
+      const itemName = movRes.rows[0]?.item_name ?? "Item";
+
+      if (movValuePaise > 0) {
+        const isGain = adj.qtyMilli > 0;
+        const noteSuffix = parsed.data.note ? ` (${parsed.data.note})` : "";
+        await postEntry(client, {
+          userId,
+          entryDate: date,
+          voucherType: "journal",
+          sourceType: "stock_adjustment",
+          sourceId: adj.movementId,
+          narration: `${isGain ? "Stock adjustment gain" : "Stock adjustment loss"}: ${itemName}${noteSuffix}`,
+          createdBy: userId,
+          lines: isGain
+            ? [
+                { systemKey: SYSTEM_KEYS.INVENTORY, debitPaise: movValuePaise },
+                { systemKey: SYSTEM_KEYS.COGS, creditPaise: movValuePaise },
+              ]
+            : [
+                { systemKey: SYSTEM_KEYS.COGS, debitPaise: movValuePaise },
+                { systemKey: SYSTEM_KEYS.INVENTORY, creditPaise: movValuePaise },
+              ],
+        });
+      }
+
+      const itemRes = await client.query<{ stock_qty: string }>(
+        `SELECT stock_qty::numeric(12,3)::text AS stock_qty
+         FROM accounting_items
+         WHERE id = $1 AND user_id = $2`,
+        [id, userId]
+      );
+
+      return {
+        movementId: adj.movementId,
+        stockQty: itemRes.rows[0]?.stock_qty ?? adj.stockQty,
+        valuePaise: movValuePaise,
+      };
+    });
 
     return NextResponse.json(
       {
         success: true,
         movement_id: result.movementId,
         stock_qty: result.stockQty,
+        value_paise: result.valuePaise,
       },
       { status: 201 }
     );
   } catch (err: unknown) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 409 });
+    }
+    if (err instanceof LedgerValidationError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.statusCode }
+      );
+    }
     if (err instanceof ReportValidationError) {
       return badRequest(err.message);
     }

@@ -13,16 +13,9 @@ import {
   LedgerValidationError,
   PeriodLockedError,
 } from "@/lib/accounting/ledger";
-import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
-import { localTodayIso } from "@/lib/accounting/stock";
-import {
-  buildTransferPosting,
-  isAfterTomorrow,
-  postEntry,
-} from "@/lib/accounting/postings";
+import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import { createTransferInTx } from "@/lib/accounting/transfers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
-
-const ALLOWED_TRANSFER_SUBTYPES = new Set(["cash", "bank", "upi"]);
 
 const createTransferSchema = z
   .object({
@@ -122,97 +115,11 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
-  let amountPaise: number;
-  try {
-    amountPaise = toPaise(d.amount);
-  } catch (err: unknown) {
-    return badRequest(err instanceof Error ? err.message : "Invalid amount");
-  }
-  if (amountPaise <= 0) return badRequest("Amount must be greater than 0");
-
-  const transferDate = d.transfer_date || localTodayIso();
-  if (isAfterTomorrow(transferDate)) {
-    return badRequest("Transfer date cannot be in the future (after tomorrow)");
-  }
 
   try {
-    const txResult = await withTransaction(async (client) => {
-      const accsRes = await client.query<{
-        id: string;
-        name: string;
-        type: string;
-        subtype: string | null;
-        is_active: boolean;
-      }>(
-        `SELECT id, name, type, subtype, is_active
-         FROM accounting_accounts
-         WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
-        [[d.from_account_id, d.to_account_id], userId]
-      );
-      const fromAcc = accsRes.rows.find((a) => a.id === d.from_account_id);
-      const toAcc = accsRes.rows.find((a) => a.id === d.to_account_id);
-
-      if (!fromAcc || !toAcc) {
-        return { error: "Account not found", status: 404 as const };
-      }
-      if (!fromAcc.is_active || !toAcc.is_active) {
-        return { error: "Cannot transfer using an inactive account", status: 400 as const };
-      }
-      if (
-        fromAcc.type !== "asset" ||
-        toAcc.type !== "asset" ||
-        !ALLOWED_TRANSFER_SUBTYPES.has(fromAcc.subtype || "") ||
-        !ALLOWED_TRANSFER_SUBTYPES.has(toAcc.subtype || "")
-      ) {
-        return {
-          error: "Transfers are only allowed between cash, bank, and UPI asset accounts",
-          status: 400 as const,
-        };
-      }
-
-      const res = await client.query<{ id: string; [key: string]: unknown }>(
-        `INSERT INTO accounting_transfers (
-           user_id, from_account_id, to_account_id, amount, transfer_date, notes
-         )
-         VALUES ($1, $2, $3, $4, $5::date, $6)
-         RETURNING *`,
-        [
-          userId,
-          d.from_account_id,
-          d.to_account_id,
-          fromPaise(amountPaise),
-          transferDate,
-          d.notes ?? null,
-        ]
-      );
-      const transfer = res.rows[0];
-
-      const posting = buildTransferPosting({
-        transferDate,
-        fromAccountId: fromAcc.id,
-        fromAccountName: fromAcc.name,
-        toAccountId: toAcc.id,
-        toAccountName: toAcc.name,
-        amountPaise,
-        notes: d.notes ?? null,
-        createdBy: userId,
-      });
-
-      await postEntry(client, {
-        ...posting,
-        userId,
-        sourceType: "transfer",
-        sourceId: transfer.id,
-      });
-
-      return {
-        transfer: serializeTransfer({
-          ...transfer,
-          from_account_name: fromAcc.name,
-          to_account_name: toAcc.name,
-        }),
-      };
-    });
+    const txResult = await withTransaction((client) =>
+      createTransferInTx(client, { userId, data: d })
+    );
 
     if ("error" in txResult) {
       return NextResponse.json(

@@ -30,6 +30,10 @@ export interface PaymentRecord {
   contact_id: string | null;
   contact_name: string | null;
   invoice_id: string | null;
+  bill_id?: string | null;
+  bill_number?: string | null;
+  credit_note_id?: string | null;
+  vendor_credit_id?: string | null;
   amount: number;
   payment_date: string;
   method: PaymentMethod;
@@ -41,6 +45,9 @@ export interface PaymentModalPreset {
   direction?: PaymentDirection;
   contact_id?: string;
   invoice_id?: string;
+  bill_id?: string;
+  credit_note_id?: string;
+  vendor_credit_id?: string;
   amount?: number;
 }
 
@@ -53,6 +60,15 @@ interface ContactOption {
 interface InvoiceOption {
   id: string;
   invoice_number: string;
+  status: string;
+  total: number;
+  amount_paid: number;
+}
+
+interface BillOption {
+  id: string;
+  bill_number: string;
+  internal_number: string;
   status: string;
   total: number;
   amount_paid: number;
@@ -85,7 +101,7 @@ export function RecordPaymentModal(props: {
   if (!props.open) return null;
   const modalKey =
     props.editingPayment?.id ||
-    `${props.preset?.direction || "received"}:${props.preset?.contact_id || ""}:${props.preset?.invoice_id || ""}`;
+    `${props.preset?.direction || "received"}:${props.preset?.contact_id || ""}:${props.preset?.invoice_id || ""}:${props.preset?.bill_id || ""}`;
   return <RecordPaymentModalInner key={modalKey} {...props} />;
 }
 
@@ -114,6 +130,15 @@ function RecordPaymentModalInner({
   const [invoiceId, setInvoiceId] = useState<string>(
     editingPayment ? editingPayment.invoice_id || "" : preset?.invoice_id || ""
   );
+  const [billId, setBillId] = useState<string>(
+    editingPayment ? editingPayment.bill_id || "" : preset?.bill_id || ""
+  );
+  const [creditNoteId] = useState<string>(
+    editingPayment ? editingPayment.credit_note_id || "" : preset?.credit_note_id || ""
+  );
+  const [vendorCreditId] = useState<string>(
+    editingPayment ? editingPayment.vendor_credit_id || "" : preset?.vendor_credit_id || ""
+  );
   const [amount, setAmount] = useState<string>(
     editingPayment
       ? String(editingPayment.amount)
@@ -134,9 +159,15 @@ function RecordPaymentModalInner({
     editingPayment ? editingPayment.notes || "" : ""
   );
 
+  const [bankAccountId, setBankAccountId] = useState<string>("");
+  const [cashBankAccounts, setCashBankAccounts] = useState<
+    Array<{ id: string; code: string; name: string; subtype: string | null }>
+  >([]);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
+  const [bills, setBills] = useState<BillOption[]>([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
+  const [loadingBills, setLoadingBills] = useState(false);
 
   const [contactOpen, setContactOpen] = useState(false);
   const [contactSearch, setContactSearch] = useState("");
@@ -170,6 +201,21 @@ function RecordPaymentModalInner({
         if (data?.success) setContacts(data.contacts || []);
         if (!editingPayment) {
           setPaymentDate((prev) => prev || localTodayIso());
+        }
+      })
+      .catch(() => {});
+    fetch("/api/accounting/accounts?type=asset&active=true", { signal: controller.signal })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          success?: boolean;
+          accounts?: Array<{ id: string; code: string; name: string; subtype: string | null }>;
+        };
+        if (data?.success) {
+          setCashBankAccounts(
+            (data.accounts || []).filter((a) =>
+              ["cash", "bank", "upi"].includes(a.subtype || "")
+            )
+          );
         }
       })
       .catch(() => {});
@@ -219,6 +265,48 @@ function RecordPaymentModalInner({
     router,
   ]);
 
+  useEffect(() => {
+    if (!open || direction !== "paid" || !contactId) {
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`/api/accounting/bills?contactId=${contactId}&limit=100`, {
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          router.push("/login");
+          return;
+        }
+        const data = (await res.json()) as {
+          success?: boolean;
+          bills?: BillOption[];
+        };
+        if (data?.success) {
+          const eligible = (data.bills || []).filter(
+            (b) =>
+              b.status === "open" ||
+              b.status === "partially_paid" ||
+              b.id === editingPayment?.bill_id ||
+              b.id === preset?.bill_id
+          );
+          setBills(eligible);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingBills(false);
+      });
+    return () => controller.abort();
+  }, [
+    open,
+    direction,
+    contactId,
+    editingPayment?.bill_id,
+    preset?.bill_id,
+    router,
+  ]);
+
   // Outside click handlers
   useEffect(() => {
     if (!contactOpen && !invoiceOpen) return;
@@ -256,13 +344,18 @@ function RecordPaymentModalInner({
   }, [open, handleClose]);
 
   const eligibleContacts = useMemo(() => {
-    const allowed =
-      direction === "received" ? ["customer", "both"] : ["vendor", "both"];
+    const allowed = vendorCreditId
+      ? ["vendor", "both"]
+      : creditNoteId
+        ? ["customer", "both"]
+        : direction === "received"
+          ? ["customer", "both"]
+          : ["vendor", "both"];
     const byDirection = contacts.filter((c) => allowed.includes(c.type));
     const q = contactSearch.trim().toLowerCase();
     if (!q) return byDirection;
     return byDirection.filter((c) => c.name.toLowerCase().includes(q));
-  }, [contacts, direction, contactSearch]);
+  }, [contacts, direction, contactSearch, vendorCreditId, creditNoteId]);
 
   const filteredInvoices = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
@@ -270,26 +363,50 @@ function RecordPaymentModalInner({
     return invoices.filter((i) => i.invoice_number.toLowerCase().includes(q));
   }, [invoices, invoiceSearch]);
 
+  const filteredBills = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
+    if (!q) return bills;
+    return bills.filter(
+      (b) =>
+        b.bill_number.toLowerCase().includes(q) ||
+        b.internal_number.toLowerCase().includes(q)
+    );
+  }, [bills, invoiceSearch]);
+
   const selectedContact = contacts.find((c) => c.id === contactId);
   const selectedInvoice =
     direction === "received"
       ? invoices.find((i) => i.id === invoiceId)
       : undefined;
+  const selectedBill =
+    direction === "paid" ? bills.find((b) => b.id === billId) : undefined;
 
   const maxAllowedForInvoice = useMemo(() => {
-    if (!selectedInvoice) return null;
-    const baseDuePaise = Math.max(
-      0,
-      toPaise(selectedInvoice.total) - toPaise(selectedInvoice.amount_paid)
-    );
-    if (
-      editingPayment &&
-      editingPayment.invoice_id === selectedInvoice.id
-    ) {
-      return fromPaiseNumber(baseDuePaise + toPaise(editingPayment.amount));
+    if (selectedInvoice) {
+      const baseDuePaise = Math.max(
+        0,
+        toPaise(selectedInvoice.total) - toPaise(selectedInvoice.amount_paid)
+      );
+      if (
+        editingPayment &&
+        editingPayment.invoice_id === selectedInvoice.id
+      ) {
+        return fromPaiseNumber(baseDuePaise + toPaise(editingPayment.amount));
+      }
+      return fromPaiseNumber(baseDuePaise);
     }
-    return fromPaiseNumber(baseDuePaise);
-  }, [selectedInvoice, editingPayment]);
+    if (selectedBill) {
+      const baseDuePaise = Math.max(
+        0,
+        toPaise(selectedBill.total) - toPaise(selectedBill.amount_paid)
+      );
+      if (editingPayment && editingPayment.bill_id === selectedBill.id) {
+        return fromPaiseNumber(baseDuePaise + toPaise(editingPayment.amount));
+      }
+      return fromPaiseNumber(baseDuePaise);
+    }
+    return null;
+  }, [selectedInvoice, selectedBill, editingPayment]);
 
   const handleQuickAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,13 +485,23 @@ function RecordPaymentModalInner({
     try {
       const linkedInvId =
         direction === "received" && invoiceId ? invoiceId : null;
+      const linkedBillId =
+        direction === "paid" && billId ? billId : null;
+      const linkedCreditNoteId =
+        direction === "paid" && creditNoteId ? creditNoteId : null;
+      const linkedVendorCreditId =
+        direction === "received" && vendorCreditId ? vendorCreditId : null;
       const payload = {
         direction,
         contact_id: contactId || null,
         invoice_id: linkedInvId,
+        bill_id: linkedBillId,
+        credit_note_id: linkedCreditNoteId,
+        vendor_credit_id: linkedVendorCreditId,
         amount: numAmount,
         payment_date: paymentDate || localTodayIso(),
         method,
+        bank_account_id: bankAccountId || null,
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
@@ -480,7 +607,13 @@ function RecordPaymentModalInner({
           <div className="space-y-1.5" ref={contactRef}>
             <div className="flex items-center justify-between">
               <label className="block text-xs font-medium text-[var(--text-main)]">
-                {direction === "received" ? "Customer" : "Vendor"}
+                {vendorCreditId
+                  ? "Vendor"
+                  : creditNoteId
+                    ? "Customer"
+                    : direction === "received"
+                      ? "Customer"
+                      : "Vendor"}
               </label>
               <button
                 type="button"
@@ -578,6 +711,94 @@ function RecordPaymentModalInner({
               </div>
             )}
           </div>
+
+          {/* Optional Link to Bill (when direction=paid and contact selected) */}
+          {direction === "paid" && contactId && (
+            <div className="space-y-1.5" ref={invoiceRef}>
+              <label className="block text-xs font-medium text-[var(--text-main)]">
+                Link to Bill (optional)
+              </label>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setInvoiceOpen((p) => !p)}
+                  className="w-full flex items-center justify-between px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] hover:border-[#6B5B7B] focus:outline-none focus:border-[#6B5B7B] cursor-pointer text-left min-h-[40px]"
+                >
+                  <span className="truncate font-mono text-xs">
+                    {loadingBills
+                      ? "Loading bills..."
+                      : selectedBill
+                      ? `${selectedBill.bill_number} (Due: ${formatINR(
+                          maxAllowedForInvoice
+                        )})`
+                      : "None (vendor advance / unlinked payment)"}
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                </button>
+
+                {invoiceOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-lg p-1.5 z-40 animate-pop-in space-y-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={invoiceSearch}
+                      onChange={(e) => setInvoiceSearch(e.target.value)}
+                      placeholder="Search bill #..."
+                      className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    />
+                    <div className="max-h-40 overflow-y-auto space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillId("");
+                          setAmountError(null);
+                          setInvoiceOpen(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] hover:bg-[#6B5B7B]/10 text-left text-[var(--text-muted)] cursor-pointer"
+                      >
+                        None (vendor advance)
+                      </button>
+                      {filteredBills.map((b) => {
+                        const due = fromPaiseNumber(
+                          Math.max(0, toPaise(b.total) - toPaise(b.amount_paid))
+                        );
+                        const selected = b.id === billId;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => {
+                              setBillId(b.id);
+                              if (!amount) setAmount(String(due));
+                              setAmountError(null);
+                              setInvoiceOpen(false);
+                            }}
+                            className={`w-full px-2.5 py-1.5 text-xs rounded-[2px] cursor-pointer flex items-center justify-between text-left ${
+                              selected
+                                ? "bg-[#6B5B7B]/15 text-[#6B5B7B] font-semibold"
+                                : "hover:bg-[#6B5B7B]/10 text-[var(--text-main)]"
+                            }`}
+                          >
+                            <span className="font-mono">
+                              {b.bill_number}
+                            </span>
+                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                              Due: {formatINR(due)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {maxAllowedForInvoice !== null && (
+                <p className="text-[11px] text-[var(--text-muted)] font-mono">
+                  Balance due: {formatINR(maxAllowedForInvoice)}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Optional Link to Invoice (only when direction=received and contact selected) */}
           {direction === "received" && contactId && (
@@ -735,6 +956,25 @@ function RecordPaymentModalInner({
                 className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B]"
               />
             </div>
+          </div>
+
+          {/* Paid from / Deposited to */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[var(--text-main)]">
+              Paid from / Deposited to
+            </label>
+            <AccountingSelect
+              ariaLabel="Bank or cash account"
+              value={bankAccountId}
+              options={[
+                { value: "", label: "Default by payment method" },
+                ...cashBankAccounts.map((a) => ({
+                  value: a.id,
+                  label: `${a.code} — ${a.name}`,
+                })),
+              ]}
+              onChange={setBankAccountId}
+            />
           </div>
 
           {/* Notes */}

@@ -9,17 +9,15 @@ import {
   parsePagination,
   requireAuthUser,
   serializeInvoice,
-  serializeInvoiceItem,
   uuidSchema,
 } from "@/lib/accounting/helpers";
-import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import { createInvoiceInTx } from "@/lib/accounting/invoices";
 import {
   LedgerImbalanceError,
   LedgerValidationError,
   PeriodLockedError,
 } from "@/lib/accounting/ledger";
-import { buildInvoicePosting, postEntry } from "@/lib/accounting/postings";
-import { applyInvoiceStock } from "@/lib/accounting/stock";
+import { ValuationLockError } from "@/lib/accounting/valuation";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -153,180 +151,11 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
-  const computed = computeInvoicePaise({
-    items: d.items,
-    discount: d.discount,
-    discount_type: d.discount_type,
-    is_inter_state: d.is_inter_state,
-  });
 
   try {
-    const txResult = await withTransaction(async (client) => {
-      const contactRes = await client.query<{
-        id: string;
-        name: string;
-        gstin: string | null;
-      }>(
-        `SELECT id, name, gstin FROM accounting_contacts
-         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-         LIMIT 1`,
-        [d.contact_id, userId]
-      );
-      const contact = contactRes.rows[0];
-      if (!contact) {
-        return { error: "Contact not found", status: 404 as const };
-      }
-
-      const itemIds = Array.from(
-        new Set(computed.items.map((i) => i.item_id).filter(Boolean) as string[])
-      );
-      const itemHsnMap = new Map<string, string | null>();
-      if (itemIds.length > 0) {
-        const itemsRes = await client.query<{ id: string; hsn_code: string | null }>(
-          `SELECT id, hsn_code FROM accounting_items
-           WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
-          [itemIds, userId]
-        );
-        if (itemsRes.rows.length !== itemIds.length) {
-          return { error: "One or more referenced items not found", status: 400 as const };
-        }
-        for (const r of itemsRes.rows) {
-          itemHsnMap.set(r.id, r.hsn_code);
-        }
-      }
-
-      await client.query(
-        `INSERT INTO accounting_settings (user_id)
-         VALUES ($1)
-         ON CONFLICT (user_id) DO NOTHING`,
-        [userId]
-      );
-
-      const settingsRes = await client.query<{
-        invoice_prefix: string;
-        invoice_next_number: number;
-        business_state: string | null;
-      }>(
-        `SELECT invoice_prefix, invoice_next_number, business_state
-         FROM accounting_settings
-         WHERE user_id = $1
-         FOR UPDATE`,
-        [userId]
-      );
-
-      const settings = settingsRes.rows[0];
-      const invoiceNumber = `${settings.invoice_prefix}${settings.invoice_next_number}`;
-      const issueDate = d.issue_date || new Date().toISOString().slice(0, 10);
-      const placeOfSupply = d.place_of_supply ?? settings.business_state ?? null;
-
-      await client.query(
-        `UPDATE accounting_settings
-         SET invoice_next_number = invoice_next_number + 1, updated_at = NOW()
-         WHERE user_id = $1`,
-        [userId]
-      );
-
-      const invRes = await client.query<{ id: string; [key: string]: unknown }>(
-        `INSERT INTO accounting_invoices (
-           user_id, contact_id, invoice_number, status, issue_date, due_date,
-           subtotal, discount, discount_type, tax_total, total, amount_paid,
-           is_inter_state, place_of_supply, customer_gstin_snapshot, notes, terms
-         )
-         VALUES (
-           $1, $2, $3, $4, $5::date, $6::date,
-           $7, $8, $9, $10, $11, 0,
-           $12, $13, $14, $15, $16
-         )
-         RETURNING *`,
-        [
-          userId,
-          d.contact_id,
-          invoiceNumber,
-          d.status,
-          issueDate,
-          d.due_date ?? null,
-          computed.subtotal,
-          computed.discount,
-          d.discount_type,
-          computed.tax_total,
-          computed.total,
-          d.is_inter_state,
-          placeOfSupply,
-          contact.gstin ?? null,
-          d.notes ?? null,
-          d.terms ?? null,
-        ]
-      );
-
-      const invoice = invRes.rows[0];
-      const insertedItems: Record<string, unknown>[] = [];
-
-      for (const line of computed.items) {
-        const hsn =
-          line.hsn_code ??
-          (line.item_id ? itemHsnMap.get(line.item_id) ?? null : null);
-        const lineRes = await client.query(
-          `INSERT INTO accounting_invoice_items (
-             invoice_id, item_id, description, quantity, unit_price,
-             gst_rate, line_total, tax_amount,
-             taxable_value, cgst_amount, sgst_amount, igst_amount, hsn_code
-           )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-           RETURNING *`,
-          [
-            invoice.id,
-            line.item_id,
-            line.description,
-            line.quantity,
-            line.unit_price,
-            line.gst_rate,
-            line.line_total,
-            line.tax_amount,
-            line.taxable_value,
-            line.cgst_amount,
-            line.sgst_amount,
-            line.igst_amount,
-            hsn,
-          ]
-        );
-        insertedItems.push(serializeInvoiceItem(lineRes.rows[0]));
-      }
-
-      if (d.status !== "draft") {
-        const posting = buildInvoicePosting({
-          invoiceNumber,
-          issueDate,
-          contactId: d.contact_id,
-          customerName: contact.name,
-          computed,
-          createdBy: userId,
-        });
-        if (posting) {
-          const entryId = await postEntry(client, {
-            ...posting,
-            userId,
-            sourceType: "invoice",
-            sourceId: invoice.id,
-          });
-          await client.query(
-            `UPDATE accounting_invoices SET posted_entry_id = $1 WHERE id = $2`,
-            [entryId, invoice.id]
-          );
-          invoice.posted_entry_id = entryId;
-        }
-      }
-
-      const warnings = await applyInvoiceStock(client, {
-        userId,
-        invoiceId: invoice.id,
-      });
-
-      return {
-        invoice: serializeInvoice(invoice),
-        items: insertedItems,
-        warnings,
-      };
-    });
+    const txResult = await withTransaction((client) =>
+      createInvoiceInTx(client, { userId, data: d })
+    );
 
     if ("error" in txResult) {
       return NextResponse.json(
@@ -345,7 +174,7 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

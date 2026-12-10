@@ -8,15 +8,15 @@ import {
 } from "../chart";
 
 describe("chart of accounts seeding", () => {
-  it("defines 34 unique default system accounts matching SYSTEM_KEYS", () => {
-    expect(DEFAULT_ACCOUNTS.length).toBe(34);
+  it("defines 36 unique default system accounts matching SYSTEM_KEYS", () => {
+    expect(DEFAULT_ACCOUNTS.length).toBe(36);
     const codes = new Set(DEFAULT_ACCOUNTS.map((a) => a.code));
     const names = new Set(DEFAULT_ACCOUNTS.map((a) => a.name.toLowerCase()));
     const keys = new Set(DEFAULT_ACCOUNTS.map((a) => a.system_key));
 
-    expect(codes.size).toBe(34);
-    expect(names.size).toBe(34);
-    expect(keys.size).toBe(34);
+    expect(codes.size).toBe(36);
+    expect(names.size).toBe(36);
+    expect(keys.size).toBe(36);
     expect(Object.values(SYSTEM_KEYS).sort()).toEqual(Array.from(keys).sort());
   });
 
@@ -44,10 +44,10 @@ describe("chart of accounts seeding", () => {
     } as unknown as PoolClient;
 
     await ensureDefaultAccounts(userId, mockClient);
-    expect(stored.size).toBe(34);
+    expect(stored.size).toBe(36);
 
     // Second call with client still issues ON CONFLICT DO NOTHING without duplicating
     await ensureDefaultAccounts(userId, mockClient);
-    expect(stored.size).toBe(34);
+    expect(stored.size).toBe(36);
   });
 });

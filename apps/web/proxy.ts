@@ -16,6 +16,11 @@ function isPublicPath(pathname: string): boolean {
 export const proxy = auth((req) => {
   const { pathname, search } = req.nextUrl;
 
+  // Exclude internal cron endpoint from session middleware (protected by CRON_SECRET only)
+  if (pathname === "/api/internal/recurring/run") {
+    return NextResponse.next();
+  }
+
   // Let API routes handle their own JSON 401/auth checks
   if (pathname.startsWith("/api/")) {
     return NextResponse.next();

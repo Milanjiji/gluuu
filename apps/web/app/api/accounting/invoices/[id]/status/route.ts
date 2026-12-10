@@ -17,6 +17,8 @@ import {
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { buildInvoicePosting, repostSource } from "@/lib/accounting/postings";
 import { applyInvoiceStock } from "@/lib/accounting/stock";
+import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
+import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
 
 const statusSchema = z.object({
   status: z.enum(["draft", "sent", "cancelled"]),
@@ -187,7 +189,20 @@ export async function PATCH(
         [id, userId, nextStatus, postedEntryId]
       );
 
-      const warnings = await applyInvoiceStock(client, { userId, invoiceId: id });
+      if (nextStatus === "cancelled") {
+        await revertLinkedEstimateOnInvoiceCancelOrDelete(client, {
+          userId,
+          invoiceId: id,
+        });
+      }
+
+      const affectedItems = new Set<string>();
+      const warnings = await applyInvoiceStock(client, {
+        userId,
+        invoiceId: id,
+        affectedItemsOut: affectedItems,
+      });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
       return { invoice: serializeInvoice(updated.rows[0]), warnings };
     });
@@ -205,7 +220,7 @@ export async function PATCH(
       warnings: txResult.warnings,
     });
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

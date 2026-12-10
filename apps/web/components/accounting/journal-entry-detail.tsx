@@ -248,23 +248,35 @@ export function JournalEntryDetail({ entryId }: { entryId: string }) {
   const sourceDocHref =
     entry.source_type === "invoice" && entry.source_id
       ? `/accounting/invoices/${entry.source_id}`
-      : entry.source_type === "payment"
-        ? "/accounting/payments"
-        : entry.source_type === "expense"
-          ? "/accounting/expenses"
-          : entry.source_type === "transfer"
-            ? "/accounting/expenses?tab=transfers"
-            : null;
+      : entry.source_type === "bill" && entry.source_id
+        ? `/accounting/bills/${entry.source_id}`
+        : entry.source_type === "credit_note" && entry.source_id
+          ? `/accounting/credit-notes/${entry.source_id}`
+          : entry.source_type === "vendor_credit" && entry.source_id
+            ? `/accounting/vendor-credits/${entry.source_id}`
+            : entry.source_type === "payment"
+          ? "/accounting/payments"
+          : entry.source_type === "expense"
+            ? "/accounting/expenses"
+            : entry.source_type === "transfer"
+              ? "/accounting/expenses?tab=transfers"
+              : null;
   const sourceDocLabel =
     entry.source_type === "invoice"
       ? "View source invoice"
-      : entry.source_type === "payment"
-        ? "View payments"
-        : entry.source_type === "expense"
-          ? "View expenses"
-          : entry.source_type === "transfer"
-            ? "View transfers"
-            : null;
+      : entry.source_type === "bill"
+        ? "View source bill"
+        : entry.source_type === "credit_note"
+          ? "View credit note"
+          : entry.source_type === "vendor_credit"
+            ? "View vendor credit"
+            : entry.source_type === "payment"
+          ? "View payments"
+          : entry.source_type === "expense"
+            ? "View expenses"
+            : entry.source_type === "transfer"
+              ? "View transfers"
+              : null;
 
   return (
     <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">

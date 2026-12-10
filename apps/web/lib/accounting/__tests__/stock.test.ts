@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PoolClient } from "pg";
 import {
+  applyBillStock,
   applyInvoiceStock,
   createStockAdjustment,
   fromMilliQty,
@@ -24,6 +25,20 @@ function createMockStockClient(opts?: {
     track_stock: boolean;
     item_name: string;
   }>;
+  bill?: {
+    id: string;
+    bill_number: string;
+    internal_number: string;
+    status: string;
+    bill_date: string;
+    deleted_at: string | null;
+  };
+  billLines?: Array<{
+    item_id: string | null;
+    quantity: string;
+    unit_price: string;
+    track_stock: boolean;
+  }>;
   item?: {
     id: string;
     name: string;
@@ -41,18 +56,20 @@ function createMockStockClient(opts?: {
 }) {
   const movements = [...(opts?.initialMovements ?? [])];
   const updatedStock = new Map<string, string>();
+  const lastPurchasePrices = new Map<string, string>();
   let seq = 0;
 
   const client = {
     async query(sql: string, params: unknown[] = []) {
       if (sql.includes("SELECT DISTINCT item_id") && sql.includes("accounting_stock_movements")) {
         const sourceId = params[1] as string;
+        const expectedType = sql.includes("source_type = 'bill'") ? "bill" : "invoice";
         const ids = Array.from(
           new Set(
             movements
               .filter(
                 (m) =>
-                  m.source_type === "invoice" &&
+                  m.source_type === expectedType &&
                   m.source_id === sourceId &&
                   m.reversed_at === null
               )
@@ -67,6 +84,13 @@ function createMockStockClient(opts?: {
           const sourceId = params[1] as string;
           for (const m of movements) {
             if (m.source_type === "invoice" && m.source_id === sourceId && m.reversed_at === null) {
+              m.reversed_at = "now";
+            }
+          }
+        } else if (sql.includes("source_type = 'bill'")) {
+          const sourceId = params[1] as string;
+          for (const m of movements) {
+            if (m.source_type === "bill" && m.source_id === sourceId && m.reversed_at === null) {
               m.reversed_at = "now";
             }
           }
@@ -89,6 +113,14 @@ function createMockStockClient(opts?: {
         return { rows: opts?.invoiceLines ?? [] };
       }
 
+      if (sql.includes("FROM accounting_bills")) {
+        return { rows: opts?.bill ? [opts.bill] : [] };
+      }
+
+      if (sql.includes("FROM accounting_bill_items")) {
+        return { rows: opts?.billLines ?? [] };
+      }
+
       if (sql.includes("FROM accounting_items") && sql.includes("FOR UPDATE")) {
         return { rows: opts?.item ? [opts.item] : [] };
       }
@@ -104,6 +136,17 @@ function createMockStockClient(opts?: {
             item_id: itemId,
             qty_change: (-qty).toFixed(3),
             source_type: "invoice",
+            source_id: params[3] as string,
+            reversed_at: null,
+          });
+        } else if (sql.includes("'bill'")) {
+          const itemId = params[1] as string;
+          const qty = Number(params[2]);
+          movements.push({
+            id,
+            item_id: itemId,
+            qty_change: qty.toFixed(3),
+            source_type: "bill",
             source_id: params[3] as string,
             reversed_at: null,
           });
@@ -142,11 +185,16 @@ function createMockStockClient(opts?: {
         return { rows: [] };
       }
 
+      if (sql.includes("UPDATE accounting_items") && sql.includes("SET last_purchase_price")) {
+        lastPurchasePrices.set(params[1] as string, String(params[0]));
+        return { rows: [] };
+      }
+
       return { rows: [] };
     },
   };
 
-  return { client: client as unknown as PoolClient, movements, updatedStock };
+  return { client: client as unknown as PoolClient, movements, updatedStock, lastPurchasePrices };
 }
 
 describe("stock helpers and movements", () => {
@@ -265,5 +313,68 @@ describe("stock helpers and movements", () => {
       allowNegative: true,
     });
     expect(adj.stockQty).toBe("-2.000");
+  });
+
+  it("applies positive stock movement on open bill and reverses on cancel", async () => {
+    const { client, updatedStock, lastPurchasePrices } = createMockStockClient({
+      bill: {
+        id: "bill-1",
+        bill_number: "SUP-1",
+        internal_number: "BILL-1",
+        status: "open",
+        bill_date: "2026-04-05",
+        deleted_at: null,
+      },
+      billLines: [
+        { item_id: "item-1", quantity: "6.500", unit_price: "120.00", track_stock: true },
+      ],
+      initialMovements: [
+        {
+          id: "m0",
+          item_id: "item-1",
+          qty_change: "2.000",
+          source_type: "opening",
+          source_id: null,
+          reversed_at: null,
+        },
+      ],
+    });
+
+    await applyBillStock(client, { userId: "u1", billId: "bill-1" });
+    expect(updatedStock.get("item-1")).toBe("8.500");
+    expect(lastPurchasePrices.get("item-1")).toBe("120.00");
+
+    // Now cancel the bill
+    const { client: cancelClient, updatedStock: cancelStock } = createMockStockClient({
+      bill: {
+        id: "bill-1",
+        bill_number: "SUP-1",
+        internal_number: "BILL-1",
+        status: "cancelled",
+        bill_date: "2026-04-05",
+        deleted_at: null,
+      },
+      initialMovements: [
+        {
+          id: "m0",
+          item_id: "item-1",
+          qty_change: "2.000",
+          source_type: "opening",
+          source_id: null,
+          reversed_at: null,
+        },
+        {
+          id: "m1",
+          item_id: "item-1",
+          qty_change: "6.500",
+          source_type: "bill",
+          source_id: "bill-1",
+          reversed_at: null,
+        },
+      ],
+    });
+
+    await applyBillStock(cancelClient, { userId: "u1", billId: "bill-1" });
+    expect(cancelStock.get("item-1")).toBe("2.000");
   });
 });

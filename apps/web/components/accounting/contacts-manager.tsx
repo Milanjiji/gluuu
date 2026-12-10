@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
@@ -525,6 +526,22 @@ export function ContactsManager() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {(c.type === "customer" || c.type === "both") && (
+                          <Link
+                            href={`/accounting/statements/receivable/${c.id}`}
+                            className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[#6B5B7B]"
+                          >
+                            Statement
+                          </Link>
+                        )}
+                        {(c.type === "vendor" || c.type === "both") && (
+                          <Link
+                            href={`/accounting/statements/payable/${c.id}`}
+                            className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[#6B5B7B]"
+                          >
+                            {c.type === "both" ? "Vendor Stmt" : "Statement"}
+                          </Link>
+                        )}
                         {canWrite && (
                           <button
                             type="button"

@@ -89,4 +89,36 @@ describe("invoice-math (paise engine)", () => {
     expect(res.subtotal_paise).toBe(3360);
     expect(res.subtotal).toBe("33.60");
   });
+
+  it("computes purchase bills with flat/percent discount, intra/inter-state GST, and 3-decimal quantities", () => {
+    const intraBill = computeInvoicePaise({
+      items: [
+        { description: "Steel Rod", quantity: 2.5, unit_price: "200.00", gst_rate: 18 },
+        { description: "Freight", quantity: 1.25, unit_price: "80.00", gst_rate: 5 },
+      ],
+      discount: 10,
+      discount_type: "percent",
+      is_inter_state: false,
+    });
+    // Gross: 500.00 + 100.00 = 600.00; 10% disc = 60.00 -> taxable = 450.00 + 90.00 = 540.00
+    expect(intraBill.subtotal_paise).toBe(60000);
+    expect(intraBill.discount_paise).toBe(6000);
+    expect(intraBill.taxable_paise).toBe(54000);
+    // Tax: 450 * 18% = 81.00 (40.50 + 40.50), 90 * 5% = 4.50 (2.25 + 2.25) -> 85.50
+    expect(intraBill.cgst_paise).toBe(4275);
+    expect(intraBill.sgst_paise).toBe(4275);
+    expect(intraBill.igst_paise).toBe(0);
+    expect(intraBill.total_paise).toBe(62550);
+
+    const interBill = computeInvoicePaise({
+      items: [{ description: "Bulk Supply", quantity: 1.5, unit_price: "100.00", gst_rate: 18 }],
+      discount: 20,
+      discount_type: "flat",
+      is_inter_state: true,
+    });
+    // 150 - 20 = 130 taxable, 18% IGST = 23.40 -> 153.40
+    expect(interBill.taxable_paise).toBe(13000);
+    expect(interBill.igst_paise).toBe(2340);
+    expect(interBill.total_paise).toBe(15340);
+  });
 });

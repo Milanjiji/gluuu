@@ -31,6 +31,7 @@ interface LedgerLineRow {
   source_type: string;
   voucher_type?: string;
   is_reversal?: boolean;
+  is_reconciled?: boolean;
   source_id: string | null;
   reverses_entry_id: string | null;
   reversed_by_entry_id: string | null;
@@ -295,6 +296,11 @@ export function AccountLedgerView({ accountId }: { accountId: string }) {
                           {line.is_reversal && (
                             <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-rose-500/10 text-rose-600 shrink-0">
                               Reversal
+                            </span>
+                          )}
+                          {line.is_reconciled && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
+                              Reconciled
                             </span>
                           )}
                           <span className="text-[var(--text-main)]">

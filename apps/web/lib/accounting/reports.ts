@@ -1,7 +1,16 @@
 import type { AccountType } from "@/lib/accounting/chart";
 import { getAccountBySystemKey, SYSTEM_KEYS } from "@/lib/accounting/chart";
-import { VOUCHER_TYPES, type VoucherType } from "@/lib/accounting/ledger";
-import { fromPaise, sumPaise } from "@/lib/accounting/money";
+import {
+  getAccountBalancePaise,
+  VOUCHER_TYPES,
+  type VoucherType,
+} from "@/lib/accounting/ledger";
+import { fromPaise, sumPaise, toPaise } from "@/lib/accounting/money";
+import { fromMilliQty } from "@/lib/accounting/stock";
+import {
+  replayMovements,
+  type ReplayMovementInput,
+} from "@/lib/accounting/valuation";
 import { query } from "@/lib/db";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -380,6 +389,19 @@ export interface DashboardSummaryResult {
   cashAndBankTotalPaise: number;
   cashAndBankTotal: string;
   topReceivableParties: PartyBalanceRow[];
+  billsDueSoon: {
+    count: number;
+    totalPaise: number;
+    total: string;
+  };
+  overdueReceivables: {
+    totalPaise: number;
+    total: string;
+  };
+  overduePayables: {
+    totalPaise: number;
+    total: string;
+  };
 }
 
 export async function getDashboardSummary(
@@ -401,12 +423,18 @@ export async function getDashboardSummary(
   );
   const asof = todayIsoDate();
 
+  const dueSoonEndDt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const dueSoonEnd = `${dueSoonEndDt.getFullYear()}-${String(dueSoonEndDt.getMonth() + 1).padStart(2, "0")}-${String(dueSoonEndDt.getDate()).padStart(2, "0")}`;
+
   const [
     cashFlowRes,
     cashBankBalancesRes,
     incomeExpenseRes,
     receivableParties,
     payableParties,
+    dueSoonBillsRes,
+    overdueRecRes,
+    overduePayRes,
   ] = await Promise.all([
     query<{
       received_paise: string | number;
@@ -477,7 +505,42 @@ export async function getDashboardSummary(
     ),
     getPartyBalances(userId, { side: "receivable", asOf: asof, limit: 10 }),
     getPartyBalances(userId, { side: "payable", asOf: asof }),
+    query<{ due_amount: string | number }>(
+      `SELECT (total - amount_paid - credits_applied)::numeric(12,2)::text AS due_amount
+       FROM accounting_bills
+       WHERE user_id = $1
+         AND deleted_at IS NULL
+         AND status IN ('open', 'partially_paid')
+         AND due_date IS NOT NULL
+         AND due_date >= $2::date
+         AND due_date <= $3::date`,
+      [userId, asof, dueSoonEnd]
+    ),
+    query<{ overdue_paise: string }>(
+      `SELECT COALESCE(SUM(GREATEST(0, ROUND((total - amount_paid - credits_applied) * 100)::bigint)), 0)::bigint::text AS overdue_paise
+       FROM accounting_invoices
+       WHERE user_id = $1
+         AND deleted_at IS NULL
+         AND status IN ('sent', 'partially_paid')
+         AND COALESCE(due_date, issue_date) < $2::date`,
+      [userId, asof]
+    ),
+    query<{ overdue_paise: string }>(
+      `SELECT COALESCE(SUM(GREATEST(0, ROUND((total - amount_paid - credits_applied) * 100)::bigint)), 0)::bigint::text AS overdue_paise
+       FROM accounting_bills
+       WHERE user_id = $1
+         AND deleted_at IS NULL
+         AND status IN ('open', 'partially_paid')
+         AND COALESCE(due_date, bill_date) < $2::date`,
+      [userId, asof]
+    ),
   ]);
+
+  const dueSoonPaise = sumPaise(
+    dueSoonBillsRes.rows.map((r) => Math.max(0, toPaise(r.due_amount)))
+  );
+  const overdueRecPaise = Number(overdueRecRes.rows[0]?.overdue_paise ?? 0);
+  const overduePayPaise = Number(overduePayRes.rows[0]?.overdue_paise ?? 0);
 
   const receivedPaise = Number(cashFlowRes.rows[0]?.received_paise ?? 0);
   const paidPaise = Number(cashFlowRes.rows[0]?.paid_paise ?? 0);
@@ -521,6 +584,19 @@ export async function getDashboardSummary(
     cashAndBankTotalPaise,
     cashAndBankTotal: fromPaise(cashAndBankTotalPaise),
     topReceivableParties: receivableParties.parties,
+    billsDueSoon: {
+      count: dueSoonBillsRes.rows.length,
+      totalPaise: dueSoonPaise,
+      total: fromPaise(dueSoonPaise),
+    },
+    overdueReceivables: {
+      totalPaise: overdueRecPaise,
+      total: fromPaise(overdueRecPaise),
+    },
+    overduePayables: {
+      totalPaise: overduePayPaise,
+      total: fromPaise(overduePayPaise),
+    },
   };
 }
 
@@ -915,5 +991,126 @@ export async function getDayBook(
       totalDates,
       totalPages: Math.max(1, Math.ceil(totalDates / pageSize)),
     },
+  };
+}
+
+export interface InventoryValuationRow {
+  itemId: string;
+  name: string;
+  unit: string;
+  isActive: boolean;
+  qtyMilli: number;
+  quantity: string;
+  averageCostPaise: number | null;
+  averageCost: string | null;
+  valuePaise: number;
+  value: string;
+  hasEstimated: boolean;
+}
+
+export interface InventoryValuationResult {
+  asof: string;
+  rows: InventoryValuationRow[];
+  totalValuePaise: number;
+  totalValue: string;
+  ledgerInventoryPaise: number;
+  ledgerInventory: string;
+  differencePaise: number;
+  difference: string;
+  matches: boolean;
+}
+
+export async function getInventoryValuation(
+  userId: string,
+  options?: { asOf?: string }
+): Promise<InventoryValuationResult> {
+  const asof = parseValidDate(options?.asOf || todayIsoDate(), "asOf");
+
+  const [itemsRes, movsRes, invAccount] = await Promise.all([
+    query<{
+      id: string;
+      name: string;
+      unit: string;
+      is_active: boolean;
+      last_purchase_price: string | null;
+      opening_unit_cost: string | null;
+    }>(
+      `SELECT id, name, unit, is_active,
+              last_purchase_price::text AS last_purchase_price,
+              opening_unit_cost::text AS opening_unit_cost
+       FROM accounting_items
+       WHERE user_id = $1 AND track_stock = TRUE AND deleted_at IS NULL
+       ORDER BY name ASC`,
+      [userId]
+    ),
+    query<ReplayMovementInput & { item_id: string }>(
+      `SELECT item_id, id, source_type, source_id,
+              movement_date::text AS movement_date,
+              created_at::text AS created_at,
+              qty_change::numeric(12,3)::text AS qty_change,
+              value_paise::text AS value_paise
+       FROM accounting_stock_movements
+       WHERE user_id = $1
+         AND reversed_at IS NULL
+         AND movement_date <= $2::date
+       ORDER BY movement_date ASC, created_at ASC, id ASC`,
+      [userId, asof]
+    ),
+    getAccountBySystemKey(userId, SYSTEM_KEYS.INVENTORY),
+  ]);
+
+  const movsByItem = new Map<string, ReplayMovementInput[]>();
+  for (const m of movsRes.rows) {
+    const arr = movsByItem.get(m.item_id) ?? [];
+    arr.push(m);
+    movsByItem.set(m.item_id, arr);
+  }
+
+  const rows: InventoryValuationRow[] = itemsRes.rows.map((item) => {
+    const fallbackUnitCostPaise =
+      item.last_purchase_price !== null && item.last_purchase_price !== undefined
+        ? toPaise(item.last_purchase_price)
+        : item.opening_unit_cost !== null && item.opening_unit_cost !== undefined
+          ? toPaise(item.opening_unit_cost)
+          : 0;
+    const replay = replayMovements(
+      movsByItem.get(item.id) ?? [],
+      fallbackUnitCostPaise
+    );
+    return {
+      itemId: item.id,
+      name: item.name,
+      unit: item.unit,
+      isActive: Boolean(item.is_active),
+      qtyMilli: replay.qty_on_hand_milli,
+      quantity: fromMilliQty(replay.qty_on_hand_milli),
+      averageCostPaise: replay.average_cost_paise,
+      averageCost:
+        replay.average_cost_paise !== null
+          ? fromPaise(replay.average_cost_paise)
+          : null,
+      valuePaise: replay.value_on_hand_paise,
+      value: fromPaise(replay.value_on_hand_paise),
+      hasEstimated: replay.has_estimated,
+    };
+  });
+
+  const totalValuePaise = sumPaise(rows.map((r) => r.valuePaise));
+  const invBalance = await getAccountBalancePaise(userId, invAccount.id, {
+    asOf: asof,
+  });
+  const ledgerInventoryPaise = invBalance.netPaise;
+  const differencePaise = totalValuePaise - ledgerInventoryPaise;
+
+  return {
+    asof,
+    rows,
+    totalValuePaise,
+    totalValue: fromPaise(totalValuePaise),
+    ledgerInventoryPaise,
+    ledgerInventory: fromPaise(ledgerInventoryPaise),
+    differencePaise,
+    difference: fromPaise(differencePaise),
+    matches: differencePaise === 0,
   };
 }

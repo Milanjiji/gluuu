@@ -24,6 +24,8 @@ import {
   repostSource,
 } from "@/lib/accounting/postings";
 import { applyInvoiceStock } from "@/lib/accounting/stock";
+import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
+import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -72,11 +74,15 @@ export async function GET(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid invoice id");
 
-  const [invRes, itemsRes] = await Promise.all([
+  const [invRes, itemsRes, cogsRes] = await Promise.all([
     query(
-      `SELECT i.*, c.name AS contact_name, c.gstin AS contact_gstin
+      `SELECT i.*, c.name AS contact_name, c.gstin AS contact_gstin,
+              e.estimate_number AS estimate_number,
+              rp.name AS recurring_profile_name
        FROM accounting_invoices i
        LEFT JOIN accounting_contacts c ON c.id = i.contact_id
+       LEFT JOIN accounting_estimates e ON e.id = i.estimate_id AND e.deleted_at IS NULL
+       LEFT JOIN accounting_recurring_profiles rp ON rp.id = i.recurring_profile_id AND rp.deleted_at IS NULL
        WHERE i.id = $1 AND i.user_id = $2 AND i.deleted_at IS NULL
        LIMIT 1`,
       [id, userId]
@@ -87,14 +93,47 @@ export async function GET(
        ORDER BY created_at ASC`,
       [id]
     ),
+    query<{
+      id: string;
+      entry_number: string;
+      entry_date: string;
+      narration: string;
+      total_paise: string;
+    }>(
+      `SELECT e.id,
+              e.entry_number::text AS entry_number,
+              e.entry_date::text AS entry_date,
+              e.narration,
+              COALESCE(SUM(l.debit_paise), 0)::bigint::text AS total_paise
+       FROM accounting_ledger_entries e
+       INNER JOIN accounting_ledger_lines l ON l.entry_id = e.id
+       WHERE e.user_id = $1
+         AND e.source_type = 'cogs'
+         AND e.source_id = $2
+         AND e.reversed_by_entry_id IS NULL
+       GROUP BY e.id, e.entry_number, e.entry_date, e.narration
+       LIMIT 1`,
+      [userId, id]
+    ),
   ]);
 
   if (!invRes.rows[0]) return notFound("Invoice");
+
+  const cogsRow = cogsRes.rows[0] ?? null;
 
   return NextResponse.json({
     success: true,
     invoice: serializeInvoice(invRes.rows[0]),
     items: itemsRes.rows.map(serializeInvoiceItem),
+    cogs_entry: cogsRow
+      ? {
+          id: cogsRow.id,
+          entry_number: Number(cogsRow.entry_number),
+          entry_date: cogsRow.entry_date,
+          narration: cogsRow.narration,
+          amount_paise: Number(cogsRow.total_paise),
+        }
+      : null,
   });
 }
 
@@ -270,6 +309,11 @@ export async function PATCH(
         [id]
       );
 
+      await revertLinkedEstimateOnInvoiceCancelOrDelete(client, {
+        userId,
+        invoiceId: id,
+      });
+
       for (const line of computed.items) {
         const hsn =
           line.hsn_code ??
@@ -329,7 +373,13 @@ export async function PATCH(
 
       await recalculateInvoicePaymentStatePaise(client, userId, id);
 
-      const warnings = await applyInvoiceStock(client, { userId, invoiceId: id });
+      const affectedItems = new Set<string>();
+      const warnings = await applyInvoiceStock(client, {
+        userId,
+        invoiceId: id,
+        affectedItemsOut: affectedItems,
+      });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
       const [updatedInv, updatedItems] = await Promise.all([
         client.query(
@@ -365,7 +415,7 @@ export async function PATCH(
       warnings: txResult.warnings,
     });
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -445,7 +495,18 @@ export async function DELETE(
         [id]
       );
 
-      await applyInvoiceStock(client, { userId, invoiceId: id });
+      await revertLinkedEstimateOnInvoiceCancelOrDelete(client, {
+        userId,
+        invoiceId: id,
+      });
+
+      const affectedItems = new Set<string>();
+      await applyInvoiceStock(client, {
+        userId,
+        invoiceId: id,
+        affectedItemsOut: affectedItems,
+      });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
       return { ok: true as const };
     });
@@ -459,7 +520,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

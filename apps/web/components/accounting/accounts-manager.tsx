@@ -24,6 +24,35 @@ import {
 
 type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
 
+type AccountSubtype =
+  | "cash"
+  | "bank"
+  | "upi"
+  | "receivable"
+  | "payable"
+  | "tax"
+  | "inventory"
+  | "advance"
+  | "capital"
+  | "drawings"
+  | "opening"
+  | "retained"
+  | "sales"
+  | "sales_returns"
+  | "other_income"
+  | "round_off"
+  | "cogs"
+  | "operating_expense"
+  | "other";
+
+const SUBTYPES_BY_TYPE: Record<AccountType, readonly AccountSubtype[]> = {
+  asset: ["cash", "bank", "upi", "receivable", "inventory", "tax", "advance", "other"],
+  liability: ["payable", "tax", "advance", "other"],
+  equity: ["capital", "drawings", "opening", "retained", "other"],
+  income: ["sales", "sales_returns", "other_income", "round_off", "other"],
+  expense: ["operating_expense", "cogs", "round_off", "other"],
+};
+
 interface AccountingAccount {
   id: string;
   code: string;
@@ -41,6 +70,7 @@ interface AccountFormState {
   code: string;
   name: string;
   type: AccountType;
+  subtype: AccountSubtype;
   parent_id: string;
   description: string;
 }
@@ -49,6 +79,7 @@ const EMPTY_FORM: AccountFormState = {
   code: "",
   name: "",
   type: "asset",
+  subtype: "other",
   parent_id: "",
   description: "",
 };
@@ -174,6 +205,9 @@ export function AccountsManager() {
       code: acc.code,
       name: acc.name,
       type: acc.type,
+      subtype:
+        (acc.subtype as AccountSubtype | null) ??
+        (acc.type === "expense" ? "operating_expense" : "other"),
       parent_id: acc.parent_id || "",
       description: acc.description || "",
     });
@@ -202,6 +236,7 @@ export function AccountsManager() {
             code: form.code.trim(),
             name: form.name.trim(),
             type: form.type,
+            subtype: form.subtype,
             parent_id: form.parent_id || null,
             description: form.description.trim() || null,
           };
@@ -600,11 +635,39 @@ export function AccountsManager() {
                       value={form.type}
                       options={TYPE_OPTIONS}
                       onChange={(val) =>
-                        setForm({ ...form, type: val, parent_id: "" })
+                        setForm({
+                          ...form,
+                          type: val,
+                          subtype: val === "expense" ? "operating_expense" : "other",
+                          parent_id: "",
+                        })
                       }
                     />
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                  Subtype
+                </label>
+                {editing?.is_system ? (
+                  <input
+                    type="text"
+                    disabled
+                    value={formatSubtype(form.subtype)}
+                    className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] opacity-60"
+                  />
+                ) : (
+                  <AccountingSelect
+                    value={form.subtype}
+                    options={SUBTYPES_BY_TYPE[form.type].map((st) => ({
+                      value: st,
+                      label: formatSubtype(st),
+                    }))}
+                    onChange={(val) => setForm({ ...form, subtype: val })}
+                  />
+                )}
               </div>
 
               <div>

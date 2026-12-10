@@ -60,11 +60,13 @@ export function AccountingSelect<T extends string>({
   options,
   onChange,
   ariaLabel,
+  disabled,
 }: {
   value: T;
   options: SelectOption<T>[];
   onChange: (val: T) => void;
   ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -93,10 +95,17 @@ export function AccountingSelect<T extends string>({
     <div className="relative" ref={containerRef}>
       <button
         type="button"
+        disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className="w-full flex items-center justify-between px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] hover:border-[#6B5B7B] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B] transition-colors cursor-pointer text-left"
+        onClick={() => {
+          if (!disabled) setOpen((prev) => !prev);
+        }}
+        className={`w-full flex items-center justify-between px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B] transition-colors text-left ${
+          disabled
+            ? "opacity-60 cursor-not-allowed"
+            : "hover:border-[#6B5B7B] cursor-pointer"
+        }`}
       >
         <span className="truncate">{current?.label || "Select..."}</span>
         <ChevronDown
@@ -145,6 +154,7 @@ export function DeleteConfirmModal({
   title,
   description,
   deleting,
+  confirmLabel = "Delete",
   onCancel,
   onConfirm,
 }: {
@@ -152,6 +162,7 @@ export function DeleteConfirmModal({
   title: string;
   description: string;
   deleting: boolean;
+  confirmLabel?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -211,7 +222,7 @@ export function DeleteConfirmModal({
             ) : (
               <>
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
+                <span>{confirmLabel}</span>
               </>
             )}
           </button>
