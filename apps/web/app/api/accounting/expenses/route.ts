@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordBlockedAttempt } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -133,8 +134,9 @@ export async function POST(request: Request) {
   const d = parsed.data;
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const txResult = await withTransaction((client) =>
-      createExpenseInTx(client, { userId, data: d })
+      createExpenseInTx(client, { userId, data: d, audit: auditCtx })
     );
 
     if ("error" in txResult) {
@@ -150,6 +152,7 @@ export async function POST(request: Request) {
     );
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'expense', reason: 'Blocked save in locked period (expense)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

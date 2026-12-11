@@ -9,8 +9,7 @@ import {
   parsePagination,
   requireAuthUser,
   serializeInvoice,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { createInvoiceInTx } from "@/lib/accounting/invoices";
 import {
   LedgerImbalanceError,
@@ -18,6 +17,7 @@ import {
   PeriodLockedError,
 } from "@/lib/accounting/ledger";
 import { ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -153,8 +153,9 @@ export async function POST(request: Request) {
   const d = parsed.data;
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const txResult = await withTransaction((client) =>
-      createInvoiceInTx(client, { userId, data: d })
+      createInvoiceInTx(client, { userId, data: d, audit: auditCtx })
     );
 
     if ("error" in txResult) {

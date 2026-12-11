@@ -13,6 +13,7 @@ import {
 } from "@/lib/accounting/ledger";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const reverseSchema = z
   .object({
@@ -48,22 +49,24 @@ export async function POST(
   }
 
   try {
-    const reversalId = await withTransaction((client) =>
-      reverseEntry(client, {
+    const reversalId = await withTransaction(async (client) => {
+      const rid = await reverseEntry(client, {
         userId,
         entryId: id,
         entryDate: parsed.data.entry_date,
         narration: parsed.data.narration ?? undefined,
         createdBy: userId,
-      })
-    );
+      });
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "ledger.reverse", entityType: "ledger_entry", entityId: rid, entityLabel: `Reversal of ${id}`, summary: `Ledger entry ${id} reversed`, related: { ledger_entry_ids: [rid, id] } });
+      return rid;
+    });
 
     return NextResponse.json(
       { success: true, reversal_entry_id: reversalId },
       { status: 201 }
     );
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError) { await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'ledger_entry', entityLabel: id, reason: 'Blocked save in locked period (reversal)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }

@@ -6,14 +6,14 @@ import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helper
 import { createBankMatchInTx } from "@/lib/accounting/bank-match";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
 import { fromPaise } from "@/lib/accounting/money";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const acceptSchema = z.object({
   matches: z
     .array(
       z.object({
         statementLineIds: z.array(z.string().uuid()).min(1),
-        ledgerLineIds: z.array(z.string().uuid()).min(1),
-      })
+        ledgerLineIds: z.array(z.string().uuid()).min(1) })
     )
     .min(1)
     .max(100),
@@ -53,6 +53,7 @@ export async function POST(
           statementLineIds: m.statementLineIds,
           ledgerLineIds: m.ledgerLineIds,
           createdBy: userId,
+          audit: await buildAuditContext(request),
         });
         matchIds.push(res.matchId);
         totalPaise += res.stmtTotalPaise;

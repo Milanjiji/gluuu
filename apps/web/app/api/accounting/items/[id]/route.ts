@@ -13,6 +13,7 @@ import {
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 import { LedgerValidationError, PeriodLockedError } from "@/lib/accounting/ledger";
 import { syncOpeningStock, ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const updateItemSchema = z
   .object({
@@ -130,6 +131,8 @@ export async function PATCH(
 
   try {
     const updated = await withTransaction(async (client) => {
+      const beforeRes = await client.query(`SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, userId]);
+      const beforeRow = beforeRes.rows[0] ?? null;
       const res = await client.query(
         `UPDATE accounting_items
          SET ${sets.join(", ")}
@@ -166,8 +169,10 @@ export async function PATCH(
           `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
           [id, userId]
         );
+        await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "item.update", entityType: "item", entityId: id, entityLabel: String(row.name ?? id), before: beforeRow ? { ...beforeRow } : null, after: { ...refreshed.rows[0] } });
         return refreshed.rows[0];
       }
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "item.update", entityType: "item", entityId: id, entityLabel: String(row.name ?? id), before: beforeRow ? { ...beforeRow } : null, after: { ...row } });
       return row;
     });
 
@@ -179,6 +184,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'item', entityLabel: id, reason: 'Blocked save in locked period (item)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {
@@ -227,15 +233,15 @@ export async function DELETE(
     );
   }
 
-  const res = await query(
-    `UPDATE accounting_items
-     SET deleted_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING id`,
-    [id, userId]
-  );
-
-  if (!res.rows[0]) return notFound("Item");
-
+  const deletedRow = await withTransaction(async (client) => {
+    const r = await client.query(
+      `UPDATE accounting_items SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING *`,
+      [id, userId]
+    );
+    if (!r.rows[0]) return null;
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "item.delete", entityType: "item", entityId: id, entityLabel: String(r.rows[0].name ?? id), before: { ...r.rows[0] }, summary: `Item ${String(r.rows[0].name ?? id)} deleted` });
+    return r.rows[0];
+  });
+  if (!deletedRow) return notFound("Item");
   return NextResponse.json({ success: true });
 }

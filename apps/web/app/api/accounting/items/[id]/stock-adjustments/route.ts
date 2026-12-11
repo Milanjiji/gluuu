@@ -28,6 +28,7 @@ import {
   ValuationLockError,
 } from "@/lib/accounting/valuation";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const adjustmentSchema = z.object({
   quantity: z.union([z.number().finite(), z.string().trim().min(1)]),
@@ -154,6 +155,7 @@ export async function POST(
         [id, userId]
       );
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "stock.adjustment", entityType: "item", entityId: id, entityLabel: itemName, summary: `Stock adjusted for ${itemName}`, after: { movement_id: adj.movementId, quantity: String(parsed.data.quantity), value_paise: String(movValuePaise), stock_qty: itemRes.rows[0]?.stock_qty ?? null, date } });
       return {
         movementId: adj.movementId,
         stockQty: itemRes.rows[0]?.stock_qty ?? adj.stockQty,
@@ -172,6 +174,7 @@ export async function POST(
     );
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'item', entityLabel: id, reason: 'Blocked save in locked period (item)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

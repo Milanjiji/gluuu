@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -6,8 +7,7 @@ import {
   badRequest,
   formatPlainDate,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import {
   canTransitionRecurringStatus,
   findFirstOccurrenceOnOrAfter,
@@ -127,6 +127,7 @@ export async function PATCH(
     );
 
     const row = upRes.rows[0];
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: nextStatus === "paused" ? "recurring.pause" : "recurring.resume", entityType: "recurring_profile", entityId: id, before: { status: cur.status }, after: { status: finalStatus }, summary: `Status changed from ${cur.status} to ${finalStatus}` });
     return {
       profile: {
         ...row,

@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
-import { query } from "@/lib/db";
+import { recordAudit } from "@/lib/accounting/audit";
+import { query, withTransaction } from "@/lib/db";
 import { proxyToService } from "@/lib/whatsapp/proxy";
 
 const deleteSchema = z.object({
@@ -63,7 +64,31 @@ export async function POST(request: Request) {
     );
   }
 
-  await query(`DELETE FROM auth_users WHERE id = $1`, [user.id]);
+  // Single transaction: tenant purge. `app.tenant_purge` is transaction-local
+  // and ONLY set here — it is the sole exception that lets the immutable
+  // accounting_audit_log (and ledger) immutability triggers permit DELETE.
+  await withTransaction(async (client) => {
+    await client.query(`SET LOCAL app.tenant_purge = 'on'`);
+    await recordAudit(client, {
+      userId: user.id,
+      actor: {
+        actorUserId: session.user.id,
+        actorRole: "owner",
+        actorLabel: session.user.name || session.user.email || null,
+        requestId: request.headers.get("x-request-id"),
+        ip: null,
+        userAgent: null,
+        source: "web",
+      },
+      action: "account.deleted",
+      entityType: "account",
+      entityId: user.id,
+      entityLabel: session.user.name || session.user.email || "Account",
+      summary: "Account deleted; tenant data purged",
+    });
+    await client.query(`DELETE FROM accounting_audit_log WHERE user_id = $1`, [user.id]);
+    await client.query(`DELETE FROM auth_users WHERE id = $1`, [user.id]);
+  });
 
   return NextResponse.json({ success: true });
 }

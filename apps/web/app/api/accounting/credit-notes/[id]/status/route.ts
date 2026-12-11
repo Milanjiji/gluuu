@@ -21,6 +21,7 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { recalculateCreditNoteStatePaise } from "@/lib/accounting/postings";
 import { ValuationLockError } from "@/lib/accounting/valuation";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const statusSchema = z.object({
   status: z.enum(["draft", "open", "cancelled"]),
@@ -139,6 +140,7 @@ export async function PATCH(
         [id, userId]
       );
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "credit_note.status_change", entityType: "credit_note", entityId: id, before: { status: cn.status }, after: { status: nextStatus }, summary: `Status changed from ${cn.status} to ${nextStatus}`, related: { invoice_id: cn.invoice_id } });
       return { credit_note: serializeCreditNote(updated.rows[0]) };
     });
 
@@ -161,6 +163,7 @@ export async function PATCH(
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'credit_note', entityLabel: id, reason: 'Blocked save in locked period (credit_note)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

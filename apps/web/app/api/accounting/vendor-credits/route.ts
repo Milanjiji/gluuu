@@ -26,6 +26,7 @@ import {
   VendorCreditValidationError,
 } from "@/lib/accounting/vendor-credits";
 import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const VENDOR_CREDIT_STATUSES = ["draft", "open", "closed", "cancelled"] as const;
 
@@ -441,6 +442,7 @@ export async function POST(request: Request) {
         }
       );
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.create", entityType: "vendor_credit", entityId: created.id, entityLabel: created.vendor_credit_number ?? String(created.id), summary: "Vendor credit created", after: { ...created, lines: insertedItems }, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [], contact_id: d.contact_id, bill_id: d.bill_id ?? null } });
       return {
         vendor_credit: serializeVendorCredit({
           ...created,
@@ -477,6 +479,7 @@ export async function POST(request: Request) {
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'vendor_credit', reason: 'Blocked save in locked period (vendor credit)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }

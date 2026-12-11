@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -8,8 +9,7 @@ import {
   ESTIMATE_STATUSES,
   type EstimateStatus,
   getLocalTodayIso,
-  serializeEstimate,
-} from "@/lib/accounting/estimates";
+  serializeEstimate } from "@/lib/accounting/estimates";
 
 const statusSchema = z.object({
   status: z.enum(ESTIMATE_STATUSES),
@@ -93,6 +93,7 @@ export async function PATCH(
       [id, userId, nextStatus]
     );
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "estimate.status_change", entityType: "estimate", entityId: id, before: { status: est.status }, after: { status: nextStatus }, summary: `Status changed from ${est.status} to ${nextStatus}` });
     return { estimate: serializeEstimate(updatedRes.rows[0], todayIso) };
   });
 

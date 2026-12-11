@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { getGstr1, getGstr1Documents } from "@/lib/accounting/gst-reports";
 import { requireAuthUser } from "@/lib/accounting/helpers";
 import { fromPaiseNumber } from "@/lib/accounting/money";
@@ -208,6 +209,25 @@ export async function GET(request: Request) {
         })),
       },
     };
+
+    // Audit-only side effect: this GET export never mutates accounting data.
+    try {
+      const { withTransaction } = await import("@/lib/db");
+      const auditCtx = await buildAuditContext(request);
+      await withTransaction(async (client) => {
+        await recordAudit(client, {
+          userId,
+          actor: auditCtx,
+          action: "report.export_json",
+          entityType: "report",
+          entityLabel: `GSTR-1 ${gstr1.returnPeriod}`,
+          summary: `GSTR-1 JSON export generated for ${gstr1.returnPeriod}`,
+          related: { from: gstr1.from, to: gstr1.to },
+        });
+      });
+    } catch (err) {
+      console.error("[gstr1-export] audit failed (non-blocking):", err);
+    }
 
     return new NextResponse(JSON.stringify(payload, null, 2), {
       status: 200,

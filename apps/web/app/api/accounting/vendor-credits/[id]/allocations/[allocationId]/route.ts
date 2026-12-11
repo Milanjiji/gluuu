@@ -4,14 +4,14 @@ import {
   requireAuthUser,
   serializeBill,
   serializeVendorCredit,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   recalculateBillPaymentStatePaise,
   recalculateVendorCreditStatePaise,
 } from "@/lib/accounting/postings";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 export async function DELETE(
   _request: Request,
@@ -72,6 +72,7 @@ export async function DELETE(
       ),
     ]);
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "vendor_credit.unallocate", entityType: "vendor_credit", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Vendor credit allocation removed", related: { bill_id: alloc.bill_id } });
     return {
       vendor_credit: serializeVendorCredit(updatedVc.rows[0]),
       bill: serializeBill(updatedBill.rows[0]),

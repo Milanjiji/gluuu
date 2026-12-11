@@ -22,6 +22,7 @@ import {
   postEntry,
 } from "@/lib/accounting/postings";
 import { normalizeWhatsAppNumber } from "@/lib/accounting/reminders-math";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const createContactSchema = z.object({
   type: z.enum(["customer", "vendor", "both"]),
@@ -213,12 +214,14 @@ export async function POST(request: Request) {
         }
       }
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "contact.create", entityType: "contact", entityId: created.id, entityLabel: d.name, after: { ...created }, summary: `Contact ${d.name} created` });
       return serializeContact(created);
     });
 
     return NextResponse.json({ success: true, contact }, { status: 201 });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'contact', entityLabel: null, reason: 'Blocked save in locked period (contact)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

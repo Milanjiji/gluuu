@@ -23,6 +23,7 @@ import {
   repostSource,
 } from "@/lib/accounting/postings";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const ALLOWED_TRANSFER_SUBTYPES = new Set(["cash", "bank", "upi"]);
 
@@ -217,6 +218,7 @@ export async function PATCH(
         reversalDate: transferDate,
       });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "transfer.update", entityType: "transfer", entityId: id, before: { ...existing }, after: { ...updatedRes.rows[0] }, summary: "Transfer updated" });
       return {
         transfer: serializeTransfer({
           ...updatedRes.rows[0],
@@ -241,6 +243,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'transfer', entityLabel: id, reason: 'Blocked save in locked period (transfer)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -295,6 +298,7 @@ export async function DELETE(
         newPosting: null,
         reversalDate: row.transfer_date.slice(0, 10),
       });
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "transfer.delete", entityType: "transfer", entityId: id, before: { id, transfer_date: row.transfer_date }, summary: `Transfer ${id} deleted` });
       return { found: true as const, hadReconciled };
     });
 
@@ -306,6 +310,7 @@ export async function DELETE(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'transfer', entityLabel: id, reason: 'Blocked save in locked period (transfer)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

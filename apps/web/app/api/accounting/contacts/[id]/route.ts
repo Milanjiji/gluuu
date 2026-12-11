@@ -23,6 +23,7 @@ import {
   repostSource,
 } from "@/lib/accounting/postings";
 import { normalizeWhatsAppNumber } from "@/lib/accounting/reminders-math";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const updateContactSchema = z
   .object({
@@ -132,6 +133,11 @@ export async function PATCH(
       );
       const existing = existingRes.rows[0];
       if (!existing) return { error: "Contact not found", status: 404 as const };
+      const existingFullRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM accounting_contacts WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [id, userId]
+      );
+      const existingFull = existingFullRes.rows[0] ?? { ...existing };
 
       const effectiveType = d.type ?? existing.type;
       const effectiveName = d.name ?? existing.name;
@@ -207,6 +213,7 @@ export async function PATCH(
         });
       }
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "contact.update", entityType: "contact", entityId: id, entityLabel: existing.name, before: { ...existingFull }, after: { ...updatedRes.rows[0] } });
       return { contact: serializeContact(updatedRes.rows[0]) };
     });
 
@@ -223,6 +230,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'contact', entityLabel: id, reason: 'Blocked save in locked period (contact)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -254,8 +262,8 @@ export async function DELETE(
 
   try {
     const txResult = await withTransaction(async (client) => {
-      const existingRes = await client.query<{ id: string }>(
-        `SELECT id FROM accounting_contacts
+      const existingRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM accounting_contacts
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
         [id, userId]
@@ -324,6 +332,7 @@ export async function DELETE(
         [id, userId]
       );
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "contact.delete", entityType: "contact", entityId: id, entityLabel: String(existingRes.rows[0].name ?? id), before: { ...existingRes.rows[0] }, summary: `Contact ${String(existingRes.rows[0].name ?? id)} deleted` });
       return { ok: true as const };
     });
 

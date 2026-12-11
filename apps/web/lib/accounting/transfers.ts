@@ -6,6 +6,7 @@ import {
   isAfterTomorrow,
   validateCashBankUpiAccount,
 } from "@/lib/accounting/postings";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 
 function formatPlainDate(val: unknown): string | null {
   if (!val) return null;
@@ -44,9 +45,10 @@ export async function createTransferInTx(
     userId: string;
     data: CreateTransferTxInput;
     afterWriteHook?: (client: PoolClient, transferId: string) => Promise<void>;
+    audit?: AuditContext | null;
   }
 ): Promise<CreateTransferTxResult> {
-  const { userId, data: d, afterWriteHook } = params;
+  const { userId, data: d, afterWriteHook, audit = null } = params;
 
   if (d.from_account_id === d.to_account_id) {
     return { error: "Source and destination accounts must be different", status: 400 };
@@ -125,6 +127,14 @@ export async function createTransferInTx(
     sourceId: transfer.id,
   });
 
+  await recordAudit(client, {
+    userId, actor: audit,
+    action: "transfer.create", entityType: "transfer", entityId: transfer.id,
+    entityLabel: `Transfer Rs ${fromPaise(amountPaise)}`,
+    summary: `Transfer of Rs ${fromPaise(amountPaise)} recorded`,
+    after: { ...transfer },
+    related: { ledger_entry_ids: [entryId] },
+  });
   if (afterWriteHook) {
     await afterWriteHook(client, transfer.id);
   }

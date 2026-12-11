@@ -3,9 +3,10 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
 import { undoReconciliation } from "@/lib/accounting/bank-reconcile";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ accountId: string; id: string }> }
 ) {
   const authResult = await requireAuthUser();
@@ -21,7 +22,7 @@ export async function POST(
   }
 
   try {
-    await undoReconciliation(userId, accountId, id, { undoneBy: userId });
+    await undoReconciliation(userId, accountId, id, { undoneBy: userId, audit: await buildAuditContext(request) });
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     return handleBankRouteError(err);

@@ -7,6 +7,7 @@ import {
   isAfterTomorrow,
   validateCashBankUpiAccount,
 } from "@/lib/accounting/postings";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 
 export interface CreateExpenseTxInput {
   vendor_id?: string | null;
@@ -31,9 +32,10 @@ export async function createExpenseInTx(
     data: CreateExpenseTxInput;
     recurringProfileId?: string | null;
     afterWriteHook?: (client: PoolClient, expenseId: string) => Promise<void>;
+    audit?: AuditContext | null;
   }
 ): Promise<CreateExpenseTxResult> {
-  const { userId, data: d, recurringProfileId = null, afterWriteHook } = params;
+  const { userId, data: d, recurringProfileId = null, afterWriteHook, audit = null } = params;
 
   let amountPaise: number;
   let gstPaise: number;
@@ -172,6 +174,14 @@ export async function createExpenseInTx(
     sourceId: expense.id,
   });
 
+  await recordAudit(client, {
+    userId, actor: audit, source: audit?.source ?? (recurringProfileId ? "recurring" : undefined),
+    action: "expense.create", entityType: "expense", entityId: expense.id,
+    entityLabel: `Expense ${fromPaise(amountPaise)} (${expenseAcc.name})`,
+    summary: `Expense of Rs ${fromPaise(amountPaise)} recorded`,
+    after: { ...expense },
+    related: { ledger_entry_ids: [entryId], vendor_id: d.vendor_id ?? null, ...(recurringProfileId ? { recurring_profile_id: recurringProfileId } : {}) },
+  });
   if (afterWriteHook) {
     await afterWriteHook(client, expense.id);
   }

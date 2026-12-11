@@ -16,6 +16,7 @@ import {
 import { toPaise } from "@/lib/accounting/money";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const correctLineSchema = z.object({
   accountId: uuidSchema,
@@ -126,6 +127,7 @@ export async function POST(
         lines: parsedLines,
       });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "ledger.correct", entityType: "ledger_entry", entityId: newEntryId, entityLabel: d.narration.slice(0,80), summary: `Ledger entry corrected: ${d.narration.slice(0,80)}`, after: { narration: d.narration, lines: parsedLines.map(l=>({account_id:l.accountId,debit_paise:String(l.debitPaise),credit_paise:String(l.creditPaise)})) }, related: { ledger_entry_ids: [newEntryId, reversalId, id] } });
       return { reversalId, newEntryId };
     });
 
@@ -138,7 +140,7 @@ export async function POST(
       { status: 201 }
     );
   } catch (err: unknown) {
-    if (err instanceof PeriodLockedError) {
+    if (err instanceof PeriodLockedError) { await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'ledger_entry', entityLabel: id, reason: 'Blocked save in locked period (correction)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

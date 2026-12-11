@@ -4,9 +4,10 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
 import { BankError, requireBankOrUpiAccount } from "@/lib/accounting/bank-import";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ accountId: string; lineId: string }> }
 ) {
   const authResult = await requireAuthUser();
@@ -24,12 +25,12 @@ export async function DELETE(
   try {
     await withTransaction(async (client) => {
       await requireBankOrUpiAccount(userId, accountId, client);
-      const res = await client.query<{
+      const res = await client.query<Record<string, unknown> & {
         id: string;
         match_id: string | null;
         reconciliation_id: string | null;
       }>(
-        `SELECT id, match_id, reconciliation_id
+        `SELECT *, match_id, reconciliation_id
          FROM accounting_bank_statement_lines
          WHERE id = $1 AND user_id = $2 AND account_id = $3 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -50,6 +51,7 @@ export async function DELETE(
          WHERE id = $1`,
         [lineId]
       );
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "bank.statement_line_deleted", entityType: "bank_statement_line", entityId: lineId, before: { ...row }, summary: "Statement line deleted", related: { account_id: accountId } });
     });
 
     return NextResponse.json({ success: true });

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { query, withTransaction } from "@/lib/db";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 import {
   type BankCsvMapping,
   type BankImportError,
@@ -113,6 +114,7 @@ export async function upsertBankAccountSettings(
     startDate: string;
     openingStatementBalancePaise: number;
     isOwner: boolean;
+    audit?: AuditContext | null;
   }
 ) {
   return withTransaction(async (client) => {
@@ -124,6 +126,12 @@ export async function upsertBankAccountSettings(
       [userId, accountId]
     );
 
+    const beforeFullRes = await client.query<Record<string, unknown>>(
+      `SELECT * FROM accounting_bank_account_settings
+       WHERE user_id = $1 AND account_id = $2 LIMIT 1`,
+      [userId, accountId]
+    );
+    const beforeRow = beforeFullRes.rows[0] ?? null;
     if (existing.rows[0]) {
       const reconCheck = await client.query<{ id: string }>(
         `SELECT id FROM accounting_bank_reconciliations
@@ -198,6 +206,7 @@ export async function upsertBankAccountSettings(
     );
 
     const r = saved.rows[0];
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "bank.settings_changed", entityType: "bank_account_settings", entityId: r.id, before: beforeRow ? { ...beforeRow } : null, after: { ...r } });
     return {
       id: r.id,
       accountId: r.account_id,
@@ -271,6 +280,7 @@ export async function confirmBankCsvImport(
     csvText: string;
     mapping: BankCsvMapping;
     createdBy: string;
+    audit?: AuditContext | null;
   }
 ): Promise<{
   ok: true;
@@ -423,6 +433,7 @@ export async function confirmBankCsvImport(
       );
     }
 
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "bank.import_confirmed", entityType: "bank_import", entityId: importId, summary: `${params.fileName || "statement.csv"} imported: ${toInsert.length} lines (${duplicateCount} duplicates skipped)`, after: { file_name: params.fileName || "statement.csv", row_count: parsed.totalRows, imported_count: toInsert.length, duplicate_count: duplicateCount, skipped_count: skippedCount, date_from: dateFrom, date_to: dateTo }, related: { account_id: accountId } });
     return {
       ok: true as const,
       importId,
@@ -438,13 +449,14 @@ export async function confirmBankCsvImport(
 export async function undoBankImport(
   userId: string,
   accountId: string,
-  importId: string
+  importId: string,
+  audit?: AuditContext | null
 ) {
   return withTransaction(async (client) => {
     await requireBankOrUpiAccount(userId, accountId, client);
 
-    const impRes = await client.query<{ id: string }>(
-      `SELECT id FROM accounting_bank_imports
+    const impRes = await client.query<Record<string, unknown> & { id: string }>(
+      `SELECT * FROM accounting_bank_imports
        WHERE id = $1 AND user_id = $2 AND account_id = $3 AND deleted_at IS NULL
        FOR UPDATE`,
       [importId, userId, accountId]
@@ -479,6 +491,7 @@ export async function undoBankImport(
        WHERE id = $1`,
       [importId]
     );
+    await recordAudit(client, { userId, actor: audit ?? null, action: "bank.import_undone", entityType: "bank_import", entityId: importId, before: { ...impRes.rows[0] }, summary: "Bank import undone" });
 
     return { ok: true as const };
   });

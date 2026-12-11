@@ -1,4 +1,5 @@
 import { query, withTransaction } from "@/lib/db";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 import {
   BankError,
   getBankAccountSettings,
@@ -492,6 +493,7 @@ export async function completeReconciliation(
     closingBalancePaise: number;
     notes?: string | null;
     completedBy: string;
+    audit?: AuditContext | null;
   }
 ) {
   return withTransaction(async (client) => {
@@ -543,6 +545,7 @@ export async function completeReconciliation(
       ]
     );
     const reconciliation = recRes.rows[0];
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "bank.reconciliation_completed", entityType: "bank_reconciliation", entityId: String(reconciliation.id), summary: `Reconciliation completed through ${preview.endDate}`, after: { ...reconciliation }, related: { account_id: accountId } });
 
     await client.query(
       `UPDATE accounting_bank_statement_lines
@@ -587,7 +590,7 @@ export async function undoReconciliation(
   userId: string,
   accountId: string,
   reconciliationId: string,
-  params: { undoneBy: string }
+  params: { undoneBy: string; audit?: AuditContext | null }
 ) {
   return withTransaction(async (client) => {
     await requireBankOrUpiAccount(userId, accountId, client);
@@ -600,8 +603,8 @@ export async function undoReconciliation(
       [userId, accountId]
     );
 
-    const targetRes = await client.query<{ id: string; status: string }>(
-      `SELECT id, status FROM accounting_bank_reconciliations
+    const targetRes = await client.query<Record<string, unknown> & { id: string; status: string }>(
+      `SELECT * FROM accounting_bank_reconciliations
        WHERE id = $1 AND user_id = $2 AND account_id = $3
        FOR UPDATE`,
       [reconciliationId, userId, accountId]
@@ -638,6 +641,7 @@ export async function undoReconciliation(
        WHERE id = $1`,
       [reconciliationId, params.undoneBy]
     );
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "bank.reconciliation_undone", entityType: "bank_reconciliation", entityId: reconciliationId, before: { ...target }, after: { status: "undone" }, summary: "Reconciliation undone", related: { account_id: accountId } });
 
     return { ok: true as const };
   });

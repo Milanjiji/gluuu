@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -7,8 +8,7 @@ import {
   optionalTrimmedString,
   parsePagination,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import {
   addCalendarDays,
@@ -358,6 +358,7 @@ export async function POST(request: Request) {
       insertedItems.push(serializeEstimateItem(lineRes.rows[0]));
     }
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "estimate.create", entityType: "estimate", entityId: estimate.id, entityLabel: estimateNumber, summary: `Estimate ${estimateNumber} created`, after: { ...estimate, lines: insertedItems }, related: { contact_id: d.contact_id } });
     return {
       estimate: serializeEstimate({ ...estimate, contact_name: contact.name }, todayIso),
       items: insertedItems,

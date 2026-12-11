@@ -4,6 +4,7 @@ import { z } from "zod";
 import { COMMON_WEAK_PASSWORDS, validateWebEnv } from "@/lib/auth/constants";
 import { hashToken } from "@/lib/auth/tokens";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const resetSchema = z.object({
   token: z.string().trim().min(1, "Reset token is required"),
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
 
     const tokenHash = hashToken(token);
     const passwordHash = await bcrypt.hash(password, 12);
+    const auditCtx = await buildAuditContext(request, "auth");
 
     const ok = await withTransaction(async (client) => {
       const tokenRes = await client.query<{
@@ -77,6 +79,18 @@ export async function POST(request: Request) {
          WHERE user_id = $1 AND type = 'reset_password' AND used_at IS NULL`,
         [row.user_id]
       );
+
+      await recordAudit(client, {
+        userId: row.user_id,
+        actor: auditCtx,
+        source: "auth",
+        action: "auth.password_reset",
+        entityType: "auth_user",
+        entityId: row.user_id,
+        entityLabel: "Password reset",
+        summary: "Password changed via reset link",
+        snapshot: { password_changed: true },
+      });
 
       return true;
     });

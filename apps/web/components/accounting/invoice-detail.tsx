@@ -22,6 +22,7 @@ import {
   type InvoiceStatus,
 } from "@/components/accounting/accounting-ui";
 import { RecordPaymentModal } from "@/components/accounting/payment-modal";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import {
   formatINR,
   formatIsoDate,
@@ -720,6 +721,10 @@ export function InvoiceDetail({
           </div>
         )}
       </article>
+
+      {!printMode && role === "owner" && (
+        <AuditEntityHistory entityType="invoice" entityId={invoice.id} />
+      )}
 
       {!printMode && cogsEntry && (
         <section className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2">

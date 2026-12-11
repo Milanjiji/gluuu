@@ -1,4 +1,5 @@
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 import { getAgingDocuments } from "@/lib/accounting/aging";
 import { computeDaysOverdue } from "@/lib/accounting/aging-math";
 import { fromPaise } from "@/lib/accounting/money";
@@ -774,6 +775,7 @@ export async function sendReminder(
     confirmQuietHours?: boolean;
     sentBy: string;
     role: Role;
+    audit?: AuditContext | null;
     now?: Date;
     sender?: WhatsAppSender;
   }
@@ -898,7 +900,8 @@ export async function sendReminder(
   });
 
   const logStatus = sendRes.ok ? "sent" : "failed";
-  const logRes = await query<{ id: string; created_at: string }>(
+  const logRes = await withTransaction(async (client) => {
+    const ins = await client.query<{ id: string; created_at: string }>(
     `INSERT INTO accounting_reminder_logs (
        user_id, contact_id, channel, status, message_text,
        amount_due_paise, as_of_date, invoice_ids,
@@ -919,7 +922,10 @@ export async function sendReminder(
       sendRes.ok ? null : sendRes.error || "Failed to send WhatsApp message",
       params.sentBy,
     ]
-  );
+    );
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: sendRes.ok ? "reminder.sent" : "reminder.failed", entityType: "reminder_log", entityId: ins.rows[0].id, entityLabel: contact.name, summary: sendRes.ok ? `Reminder sent to ${contact.name}` : `Reminder failed for ${contact.name}`, after: { status: logStatus, contact_id: params.contactId, amount_due_paise: String(rendered.totalDuePaise), as_of_date: asOf, masked_phone: masked }, related: { contact_id: params.contactId, invoice_ids: rendered.invoiceIds } });
+    return ins;
+  });
 
   if (!sendRes.ok) {
     return {
@@ -963,6 +969,7 @@ export async function sendRemindersBatch(
     confirmQuietHours?: boolean;
     sentBy: string;
     role: Role;
+    audit?: AuditContext | null;
     now?: Date;
     sender?: WhatsAppSender;
     delayFn?: (ms: number) => Promise<void>;
@@ -1052,6 +1059,7 @@ export async function sendRemindersBatch(
         confirmQuietHours: params.confirmQuietHours,
         sentBy: params.sentBy,
         role: params.role,
+        audit: params.audit ?? null,
         now: params.now,
         sender: params.sender,
       });
@@ -1100,6 +1108,11 @@ export async function sendRemindersBatch(
     }
   }
 
+  const sentCount = results.filter((r) => r.status === "sent").length;
+  const failedCount = results.filter((r) => r.status === "failed").length;
+  await withTransaction(async (client) => {
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "reminder.batch_sent", entityType: "reminder_batch", entityId: null, summary: `Batch reminders: ${sentCount} sent, ${failedCount} failed`, after: { sent_count: sentCount, failed_count: failedCount, total: params.items.length, stopped: Boolean(stoppedReason) }, related: { contact_ids: params.items.map((i) => i.contactId) } });
+  });
   return {
     stopped: Boolean(stoppedReason),
     stoppedReason,
@@ -1115,6 +1128,7 @@ export async function logWhatsAppLinkOpened(
     asOf?: string;
     sentBy: string;
     role: Role;
+    audit?: AuditContext | null;
   }
 ) {
   if (!canSendReminders(params.role)) {
@@ -1138,7 +1152,8 @@ export async function logWhatsAppLinkOpened(
     throw new ReminderError("Invalid message text", 400);
   }
 
-  const res = await query<{ id: string; created_at: string }>(
+  const res = await withTransaction(async (client) => {
+    const ins = await client.query<{ id: string; created_at: string }>(
     `INSERT INTO accounting_reminder_logs (
        user_id, contact_id, channel, status, message_text,
        amount_due_paise, as_of_date, invoice_ids,
@@ -1156,7 +1171,10 @@ export async function logWhatsAppLinkOpened(
       phoneCheck.e164,
       params.sentBy,
     ]
-  );
+    );
+    await recordAudit(client, { userId, actor: params.audit ?? null, action: "reminder.link_opened", entityType: "reminder_log", entityId: ins.rows[0].id, entityLabel: rendered.contact.name, summary: `WhatsApp link opened for ${rendered.contact.name}`, after: { status: "opened", contact_id: params.contactId, amount_due_paise: String(rendered.totalDuePaise), as_of_date: asOf }, related: { contact_id: params.contactId, invoice_ids: rendered.invoiceIds } });
+    return ins;
+  });
 
   return {
     id: res.rows[0].id,

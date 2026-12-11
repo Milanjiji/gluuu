@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -280,6 +281,9 @@ export function JournalEntryDetail({ entryId }: { entryId: string }) {
 
   return (
     <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+      {role === "owner" && (
+        <AuditEntityHistory entityType="ledger_entry" entityId={entryId} />
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <Link

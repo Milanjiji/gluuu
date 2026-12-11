@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -336,6 +337,9 @@ export function CreditNoteDetail({
 
   return (
     <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-5 max-w-5xl mx-auto w-full">
+      {!printMode && role === "owner" && (
+        <AuditEntityHistory entityType="credit_note" entityId={creditNoteId} />
+      )}
       {!printMode && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">

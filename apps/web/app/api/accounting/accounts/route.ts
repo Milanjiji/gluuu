@@ -5,8 +5,7 @@ import {
   ACCOUNT_TYPES,
   listAccounts,
   SUBTYPES_BY_TYPE,
-  type AccountType,
-} from "@/lib/accounting/chart";
+  type AccountType } from "@/lib/accounting/chart";
 import {
   badRequest,
   optionalTrimmedString,
@@ -14,7 +13,8 @@ import {
   uuidSchema,
 } from "@/lib/accounting/helpers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const createAccountSchema = z.object({
   code: z
@@ -138,7 +138,8 @@ export async function POST(request: Request) {
     return badRequest(`Subtype "${effectiveSubtype}" is not valid for ${d.type} accounts`);
   }
 
-  const res = await query(
+  const res = await withTransaction(async (client) => {
+    const r = await client.query(
     `INSERT INTO accounting_accounts (
        user_id, code, name, type, subtype, parent_id,
        system_key, is_system, is_active, description
@@ -155,6 +156,9 @@ export async function POST(request: Request) {
       d.description ?? null,
     ]
   );
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "account.create", entityType: "account", entityId: r.rows[0].id, entityLabel: d.name, after: { ...r.rows[0] }, summary: `Account ${d.name} created` });
+    return r;
+  });
 
   return NextResponse.json(
     { success: true, account: res.rows[0] },

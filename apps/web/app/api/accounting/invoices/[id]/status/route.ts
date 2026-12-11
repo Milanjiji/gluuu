@@ -19,6 +19,7 @@ import { buildInvoicePosting, repostSource } from "@/lib/accounting/postings";
 import { applyInvoiceStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const statusSchema = z.object({
   status: z.enum(["draft", "sent", "cancelled"]),
@@ -204,6 +205,7 @@ export async function PATCH(
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: 'invoice.status_change', entityType: 'invoice', entityId: id, entityLabel: inv.invoice_number, before: { status: inv.status }, after: { status: nextStatus }, summary: `Status changed from ${inv.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
       return { invoice: serializeInvoice(updated.rows[0]), warnings };
     });
 
@@ -221,6 +223,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'invoice', entityLabel: id, reason: 'Blocked save in locked period (invoice)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

@@ -11,6 +11,7 @@ import {
   recalculateVendorCreditStatePaise,
   validateCashBankUpiAccount,
 } from "@/lib/accounting/postings";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 
 export interface CreatePaymentTxInput {
   direction: "received" | "paid";
@@ -37,9 +38,10 @@ export async function createPaymentInTx(
     userId: string;
     data: CreatePaymentTxInput;
     afterWriteHook?: (client: PoolClient, paymentId: string) => Promise<void>;
+    audit?: AuditContext | null;
   }
 ): Promise<CreatePaymentTxResult> {
-  const { userId, data: d, afterWriteHook } = params;
+  const { userId, data: d, afterWriteHook, audit = null } = params;
 
   let amountPaise: number;
   try {
@@ -386,6 +388,15 @@ export async function createPaymentInTx(
   if (d.vendor_credit_id) {
     await recalculateVendorCreditStatePaise(client, userId, d.vendor_credit_id);
   }
+
+  await recordAudit(client, {
+    userId, actor: audit,
+    action: "payment.create", entityType: "payment", entityId: payment.id,
+    entityLabel: `${d.direction === "received" ? "Receipt" : "Payment"} ${fromPaise(amountPaise)} to ${contact.name}`,
+    summary: `${d.direction === "received" ? "Payment received" : "Payment made"} of Rs ${fromPaise(amountPaise)} for ${contact.name}`,
+    after: { ...payment },
+    related: { ledger_entry_ids: [entryId], contact_id: contactId, invoice_id: d.invoice_id ?? null, bill_id: d.bill_id ?? null, credit_note_id: d.credit_note_id ?? null, vendor_credit_id: d.vendor_credit_id ?? null },
+  });
 
   if (afterWriteHook) {
     await afterWriteHook(client, payment.id);

@@ -21,6 +21,7 @@ import {
   VendorCreditValidationError,
 } from "@/lib/accounting/vendor-credits";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const statusSchema = z.object({
   status: z.enum(["draft", "open", "cancelled"]),
@@ -140,6 +141,7 @@ export async function PATCH(
         [id, userId]
       );
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.status_change", entityType: "vendor_credit", entityId: id, before: { status: vc.status }, after: { status: nextStatus }, summary: `Status changed from ${vc.status} to ${nextStatus}`, related: { contact_id: vc.contact_id, bill_id: vc.bill_id } });
       return {
         vendor_credit: serializeVendorCredit(updated.rows[0]),
         warnings,
@@ -166,6 +168,7 @@ export async function PATCH(
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'vendor_credit', entityLabel: id, reason: 'Blocked save in locked period (vendor credit)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }

@@ -5,11 +5,11 @@ import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helper
 import {
   getBankAccountSettings,
   requireBankOrUpiAccount,
-  upsertBankAccountSettings,
-} from "@/lib/accounting/bank-import";
+  upsertBankAccountSettings } from "@/lib/accounting/bank-import";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
 import { toPaise } from "@/lib/accounting/money";
 import { parseValidDate } from "@/lib/accounting/reports";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const settingsSchema = z.object({
   start_date: z
@@ -76,6 +76,7 @@ export async function PUT(
       startDate: validDate,
       openingStatementBalancePaise: openingPaise,
       isOwner: roleCheck.role === "owner",
+      audit: await buildAuditContext(request),
     });
     return NextResponse.json({ success: true, settings });
   } catch (err: unknown) {

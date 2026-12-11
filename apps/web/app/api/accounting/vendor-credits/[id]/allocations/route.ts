@@ -5,8 +5,7 @@ import {
   requireAuthUser,
   serializeBill,
   serializeVendorCredit,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
@@ -16,6 +15,7 @@ import {
 } from "@/lib/accounting/postings";
 import { localTodayIso } from "@/lib/accounting/stock";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const allocationSchema = z.object({
   bill_id: z.string().uuid("Valid bill_id is required"),
@@ -176,6 +176,7 @@ export async function POST(
       ),
     ]);
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.allocate", entityType: "vendor_credit", entityId: id, entityLabel: bill.bill_number, summary: `Vendor credit applied to ${bill.bill_number}`, after: { ...allocRes.rows[0] }, related: { bill_id: d.bill_id } });
     return {
       allocation: {
         ...allocRes.rows[0],

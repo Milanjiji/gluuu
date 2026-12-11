@@ -8,12 +8,12 @@ import {
   optionalTrimmedString,
   parsePagination,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { requireBankOrUpiAccount } from "@/lib/accounting/bank-import";
 import { completeReconciliation } from "@/lib/accounting/bank-reconcile";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const completeSchema = z.object({
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "end_date must be YYYY-MM-DD"),
@@ -129,6 +129,7 @@ export async function POST(
       closingBalancePaise,
       notes: parsed.data.notes ?? null,
       completedBy: userId,
+      audit: await buildAuditContext(request),
     });
     return NextResponse.json({ success: true, ...result }, { status: 201 });
   } catch (err: unknown) {

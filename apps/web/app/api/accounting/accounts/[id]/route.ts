@@ -4,8 +4,7 @@ import {
   ACCOUNT_SUBTYPES,
   ACCOUNT_TYPES,
   accountHasPostings,
-  type AccountingAccount,
-} from "@/lib/accounting/chart";
+  type AccountingAccount } from "@/lib/accounting/chart";
 import {
   badRequest,
   notFound,
@@ -14,7 +13,8 @@ import {
   uuidSchema,
 } from "@/lib/accounting/helpers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const updateAccountSchema = z.object({
   code: z
@@ -255,13 +255,18 @@ export async function PATCH(
 
   sets.push("updated_at = NOW()");
 
-  const updated = await query<AccountingAccount>(
+  const updated = await withTransaction(async (client) => {
+    const u = await client.query<AccountingAccount>(
     `UPDATE accounting_accounts
      SET ${sets.join(", ")}
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
      RETURNING *`,
     params
   );
+
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "account.update", entityType: "account", entityId: id, entityLabel: existing.name, before: { ...existing }, after: { ...u.rows[0] } });
+    return u;
+  });
 
   return NextResponse.json({
     success: true,
@@ -307,12 +312,13 @@ export async function DELETE(
     );
   }
 
-  await query(
-    `UPDATE accounting_accounts
-     SET deleted_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
-    [id, userId]
-  );
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE accounting_accounts SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+      [id, userId]
+    );
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "account.delete", entityType: "account", entityId: id, entityLabel: existing.name, before: { ...existing }, summary: `Account ${existing.name} deleted` });
+  });
 
   return NextResponse.json({ success: true });
 }

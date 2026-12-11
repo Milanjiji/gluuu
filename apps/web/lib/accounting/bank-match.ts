@@ -18,6 +18,7 @@ import {
   validateMatchSums,
   type VoidedPairCandidate,
 } from "@/lib/accounting/bank-match-math";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 import { createExpenseInTx } from "@/lib/accounting/expenses";
 import { postEntry } from "@/lib/accounting/ledger";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
@@ -41,6 +42,7 @@ export async function createBankMatchInTx(
     statementLineIds: string[];
     ledgerLineIds: string[];
     createdBy: string;
+    audit?: AuditContext | null;
   }
 ) {
   const { userId, accountId, kind, statementLineIds, ledgerLineIds, createdBy } =
@@ -97,10 +99,12 @@ export async function createBankMatchInTx(
     id: string;
     signed_paise: string;
     entry_date: string;
+    entry_id: string;
   }>(
     `SELECT l.id,
             (l.debit_paise - l.credit_paise)::bigint::text AS signed_paise,
-            e.entry_date::text AS entry_date
+            e.entry_date::text AS entry_date,
+            e.id AS entry_id
      FROM accounting_ledger_lines l
      INNER JOIN accounting_ledger_entries e ON e.id = l.entry_id
      WHERE l.id = ANY($1::uuid[])
@@ -162,23 +166,25 @@ export async function createBankMatchInTx(
     throw err;
   }
 
+  await recordAudit(client, { userId, actor: params.audit ?? null, action: kind === "manual" ? "bank.match_created" : "bank.match_accepted", entityType: "bank_match", entityId: matchId, summary: `Matched ${statementLineIds.length} statement line(s)`, after: { kind, statement_line_ids: statementLineIds, ledger_line_ids: ledgerLineIds }, related: { account_id: accountId, ledger_entry_ids: Array.from(new Set(ledRes.rows.map((r) => r.entry_id))) } });
   return { matchId, stmtTotalPaise: stmtTotal };
 }
 
 export async function removeBankMatch(
   userId: string,
   accountId: string,
-  matchId: string
+  matchId: string,
+  audit?: AuditContext | null
 ) {
   return withTransaction(async (client) => {
     await requireBankOrUpiAccount(userId, accountId, client);
 
-    const mRes = await client.query<{
+    const mRes = await client.query<Record<string, unknown> & {
       id: string;
       removed_at: string | null;
       reconciliation_id: string | null;
     }>(
-      `SELECT id, removed_at, reconciliation_id
+      `SELECT *, removed_at, reconciliation_id
        FROM accounting_bank_matches
        WHERE id = $1 AND user_id = $2 AND account_id = $3
        FOR UPDATE`,
@@ -207,6 +213,7 @@ export async function removeBankMatch(
       `UPDATE accounting_bank_matches SET removed_at = NOW() WHERE id = $1`,
       [matchId]
     );
+    await recordAudit(client, { userId, actor: audit ?? null, action: "bank.match_removed", entityType: "bank_match", entityId: matchId, before: { ...m }, summary: "Bank match removed" });
 
     return { ok: true as const };
   });
@@ -495,11 +502,13 @@ export async function createEntryFromStatementLineInTx(
     statementLineId: string;
     input: CreateFromLineInput;
     createdBy: string;
+    audit?: AuditContext | null;
     afterWriteHook?: (client: PoolClient, matchId: string) => Promise<void>;
   }
 ) {
   const { userId, accountId, statementLineId, input, createdBy, afterWriteHook } =
     params;
+  const auditCtx = params.audit ?? null;
 
   const bankAcc = await requireBankOrUpiAccount(userId, accountId, client);
 
@@ -550,6 +559,7 @@ export async function createEntryFromStatementLineInTx(
     }
     const expRes = await createExpenseInTx(client, {
       userId,
+      audit: auditCtx,
       data: {
         expense_account_id: input.expense_account_id,
         vendor_id: input.vendor_id ?? null,
@@ -571,6 +581,7 @@ export async function createEntryFromStatementLineInTx(
     }
     const payRes = await createPaymentInTx(client, {
       userId,
+      audit: auditCtx,
       data: {
         direction: "received",
         contact_id: input.contact_id,
@@ -593,6 +604,7 @@ export async function createEntryFromStatementLineInTx(
     }
     const payRes = await createPaymentInTx(client, {
       userId,
+      audit: auditCtx,
       data: {
         direction: "paid",
         contact_id: input.contact_id,
@@ -614,6 +626,7 @@ export async function createEntryFromStatementLineInTx(
     const toId = stmtAmountPaise > 0 ? accountId : input.counter_account_id;
     const trRes = await createTransferInTx(client, {
       userId,
+      audit: auditCtx,
       data: {
         from_account_id: fromId,
         to_account_id: toId,
@@ -690,6 +703,7 @@ export async function createEntryFromStatementLineInTx(
     createdBy,
   });
 
+  await recordAudit(client, { userId, actor: auditCtx, action: "bank.entry_created", entityType: "bank_match", entityId: matched.matchId, summary: `Created ${documentType} from statement line`, after: { document_type: documentType, document_id: documentId, input_kind: input.kind }, related: { account_id: accountId, ledger_entry_ids: [entryId] } });
   if (afterWriteHook) {
     await afterWriteHook(client, matched.matchId);
   }

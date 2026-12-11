@@ -7,14 +7,14 @@ import {
   formatPlainDate,
   parsePagination,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import {
   confirmBankCsvImport,
   requireBankOrUpiAccount,
 } from "@/lib/accounting/bank-import";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
 import { MAX_IMPORT_BYTES } from "@/lib/accounting/bank-config";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const mappingSchema = z.object({
   dateColumn: z.string().min(1),
@@ -124,6 +124,7 @@ export async function POST(
       csvText: parsed.data.csvText,
       mapping: parsed.data.mapping,
       createdBy: userId,
+      audit: await buildAuditContext(request),
     });
 
     if (!result.ok) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -7,8 +8,7 @@ import {
   formatPlainDate,
   notFound,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import {
   describeRecurrence,
   type ExpenseRecurringPayload,
@@ -239,6 +239,7 @@ export async function PATCH(
       ]
     );
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "recurring.update", entityType: "recurring_profile", entityId: id, entityLabel: String(upRes.rows[0]?.name ?? id), before: { ...cur }, after: { ...upRes.rows[0] } });
     return {
       profile: serializeProfile({ ...upRes.rows[0], contact_name: contactName }),
     };
@@ -268,14 +269,21 @@ export async function DELETE(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid profile id");
 
-  const res = await query<{ id: string }>(
-    `UPDATE accounting_recurring_profiles
-     SET deleted_at = NOW(), updated_at = NOW()
-     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-     RETURNING id`,
-    [id, userId]
-  );
-  if (!res.rows[0]) return notFound("Recurring profile not found");
+  const res = await withTransaction(async (client) => {
+    const beforeRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_recurring_profiles WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, userId]);
+    const before = beforeRes.rows[0];
+    if (!before) return null;
+    const upd = await client.query<{ id: string }>(
+      `UPDATE accounting_recurring_profiles
+       SET deleted_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+       RETURNING id`,
+      [id, userId]
+    );
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "recurring.delete", entityType: "recurring_profile", entityId: id, entityLabel: String(before.name ?? id), before: { ...before }, summary: `Recurring profile ${String(before.name ?? id)} deleted` });
+    return upd.rows[0];
+  });
+  if (!res) return notFound("Recurring profile not found");
 
   return NextResponse.json({ success: true });
 }

@@ -5,6 +5,7 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { sendRemindersBatch } from "@/lib/accounting/reminders";
 import { BATCH_MAX_ITEMS, MAX_MESSAGE_LENGTH } from "@/lib/accounting/reminders-config";
 import { handleReminderRouteError } from "@/lib/accounting/reminders-http";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const batchSchema = z.object({
   items: z
@@ -49,6 +50,7 @@ export async function POST(request: Request) {
       ...parsed.data,
       sentBy: userId,
       role: roleCheck.role,
+      audit: await buildAuditContext(request),
     });
     return NextResponse.json({ success: true, ...batchResult });
   } catch (err: unknown) {

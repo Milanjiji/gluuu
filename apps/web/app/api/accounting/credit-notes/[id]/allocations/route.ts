@@ -5,8 +5,7 @@ import {
   requireAuthUser,
   serializeCreditNote,
   serializeInvoice,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
@@ -16,6 +15,7 @@ import {
 } from "@/lib/accounting/postings";
 import { localTodayIso } from "@/lib/accounting/stock";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const allocationSchema = z.object({
   invoice_id: z.string().uuid("Valid invoice_id is required"),
@@ -170,6 +170,7 @@ export async function POST(
       ),
     ]);
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "credit_note.allocate", entityType: "credit_note", entityId: id, entityLabel: inv.invoice_number, summary: `Credit applied to ${inv.invoice_number}`, after: { ...insRes.rows[0] }, related: { invoice_id: d.invoice_id } });
     return {
       allocation: {
         ...insRes.rows[0],

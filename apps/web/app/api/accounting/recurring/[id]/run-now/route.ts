@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   badRequest,
@@ -9,9 +9,10 @@ import {
 } from "@/lib/accounting/helpers";
 import { todayInTimezone } from "@/lib/accounting/recurrence";
 import { runDueProfiles } from "@/lib/accounting/recurring";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const authResult = await requireAuthUser();
@@ -51,11 +52,28 @@ export async function POST(
     return badRequest("Nothing is due yet.");
   }
 
+  const auditCtx = await buildAuditContext(request);
   const result = await runDueProfiles({
     userId,
     profileId: id,
     capPerProfile: 1,
+    audit: auditCtx,
   });
+
+  // Explicit manual-run row (generated/failed rows come from the lib).
+  try {
+    await withTransaction(async (client) => {
+      await recordAudit(client, {
+        userId, actor: auditCtx, action: "recurring.run_now",
+        entityType: "recurring_profile", entityId: id,
+        entityLabel: `Profile ${id}`,
+        summary: `Recurring profile run manually (${result.created} generated)`,
+        after: { created: result.created, failed: result.failed, remaining: result.remaining, processed: result.processed },
+      });
+    });
+  } catch (err) {
+    console.error("[recurring-run-now] audit failed (non-blocking):", err);
+  }
 
   if (result.failed > 0) {
     const errRes = await query<{ last_error: string | null }>(

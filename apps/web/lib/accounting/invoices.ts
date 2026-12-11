@@ -6,6 +6,7 @@ import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { buildInvoicePosting, postEntry } from "@/lib/accounting/postings";
 import { applyInvoiceStock, type StockWarning } from "@/lib/accounting/stock";
 import { recostItems } from "@/lib/accounting/valuation";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 
 export interface CreateInvoiceTxInput {
   contact_id: string;
@@ -45,6 +46,7 @@ export async function createInvoiceInTx(
     recurringProfileId?: string | null;
     customerGstinSnapshotOverride?: string | null;
     afterWriteHook?: (client: PoolClient, invoiceId: string) => Promise<void>;
+    audit?: AuditContext | null;
   }
 ): Promise<CreateInvoiceTxResult> {
   const {
@@ -54,6 +56,7 @@ export async function createInvoiceInTx(
     recurringProfileId = null,
     customerGstinSnapshotOverride,
     afterWriteHook,
+    audit = null,
   } = params;
 
   const computed = computeInvoicePaise({
@@ -247,6 +250,16 @@ export async function createInvoiceInTx(
   });
   await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
+  const ledgerEntryIds: string[] = [];
+  if ((invoice as { posted_entry_id?: string }).posted_entry_id) ledgerEntryIds.push((invoice as { posted_entry_id?: string }).posted_entry_id as string);
+  await recordAudit(client, {
+    userId, actor: audit, source: audit?.source ?? (recurringProfileId ? "recurring" : undefined),
+    action: "invoice.create", entityType: "invoice", entityId: invoice.id, entityLabel: invoiceNumber,
+    summary: `Invoice ${invoiceNumber} created for ${contact.name}`,
+    after: { ...invoice, lines: insertedItems },
+    related: { ledger_entry_ids: ledgerEntryIds, contact_id: d.contact_id, ...(recurringProfileId ? { recurring_profile_id: recurringProfileId } : {}), ...(estimateId ? { estimate_id: estimateId } : {}) },
+  });
+
   if (afterWriteHook) {
     await afterWriteHook(client, invoice.id);
   }
@@ -290,6 +303,7 @@ export async function convertEstimateInTx(
       status?: "draft" | "sent";
     };
     afterWriteHook?: (client: PoolClient, invoiceId: string) => Promise<void>;
+    audit?: AuditContext | null;
   }
 ): Promise<
   | {
@@ -299,7 +313,7 @@ export async function convertEstimateInTx(
     }
   | { error: string; status: 400 | 404 }
 > {
-  const { userId, estimateId, options = {}, afterWriteHook } = params;
+  const { userId, estimateId, options = {}, afterWriteHook, audit = null } = params;
 
   const estRes = await client.query<{
     id: string;
@@ -386,6 +400,7 @@ export async function convertEstimateInTx(
     data: invoiceInput,
     estimateId,
     customerGstinSnapshotOverride: est.customer_gstin_snapshot,
+    audit,
   });
 
   if ("error" in created) {
@@ -400,6 +415,15 @@ export async function convertEstimateInTx(
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
     [estimateId, userId, created.invoice.id]
   );
+
+  await recordAudit(client, {
+    userId, actor: audit,
+    action: "estimate.convert", entityType: "estimate", entityId: estimateId,
+    entityLabel: estimateId, before: { status: est.status },
+    after: { status: "invoiced", converted_invoice_id: created.invoice.id },
+    summary: `Estimate converted to invoice ${created.invoice.id}`,
+    related: { invoice_id: created.invoice.id },
+  });
 
   if (afterWriteHook) {
     await afterWriteHook(client, created.invoice.id);

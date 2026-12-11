@@ -4,14 +4,14 @@ import {
   requireAuthUser,
   serializeCreditNote,
   serializeInvoice,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
   recalculateCreditNoteStatePaise,
   recalculateInvoicePaymentStatePaise,
 } from "@/lib/accounting/postings";
 import { withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 export async function DELETE(
   _request: Request,
@@ -67,6 +67,7 @@ export async function DELETE(
       ),
     ]);
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "credit_note.unallocate", entityType: "credit_note", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Credit allocation removed", related: { invoice_id: alloc.invoice_id } });
     return {
       credit_note: serializeCreditNote(updatedCn.rows[0]),
       invoice: serializeInvoice(updatedInv.rows[0]),

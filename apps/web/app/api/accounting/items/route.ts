@@ -12,6 +12,7 @@ import {
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 import { PeriodLockedError, LedgerValidationError } from "@/lib/accounting/ledger";
 import { syncOpeningStock, ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const createItemSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(200),
@@ -161,6 +162,7 @@ export async function POST(request: Request) {
         ]
       );
       const created = res.rows[0];
+      let finalRow = created;
       if (d.track_stock && d.stock_qty !== undefined && Number(d.stock_qty) !== 0) {
         await syncOpeningStock(client, {
           userId,
@@ -174,9 +176,10 @@ export async function POST(request: Request) {
           `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
           [created.id, userId]
         );
-        return updatedRes.rows[0];
+        finalRow = updatedRes.rows[0];
       }
-      return created;
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "item.create", entityType: "item", entityId: created.id, entityLabel: d.name, after: { ...finalRow }, summary: `Item ${d.name} created` });
+      return finalRow;
     });
 
     return NextResponse.json(
@@ -185,6 +188,7 @@ export async function POST(request: Request) {
     );
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'item', entityLabel: null, reason: 'Blocked save in locked period (item)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

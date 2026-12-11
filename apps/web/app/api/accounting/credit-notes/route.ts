@@ -27,6 +27,7 @@ import { isAfterTomorrow } from "@/lib/accounting/postings";
 import { localTodayIso } from "@/lib/accounting/stock";
 import { ValuationLockError } from "@/lib/accounting/valuation";
 import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const creditNoteLineSchema = z.object({
   invoice_item_id: z.string().uuid().nullable().optional(),
@@ -405,6 +406,7 @@ export async function POST(request: Request) {
       });
       cn.posted_entry_id = postedEntryId;
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "credit_note.create", entityType: "credit_note", entityId: cn.id, entityLabel: cn.credit_note_number ?? cn.id, summary: "Credit note created", after: { ...cn, lines: insertedItems }, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [], contact_id: d.contact_id, invoice_id: d.invoice_id ?? null } });
       return {
         credit_note: serializeCreditNote(cn),
         items: insertedItems,
@@ -434,6 +436,7 @@ export async function POST(request: Request) {
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'credit_note', entityLabel: null, reason: 'Blocked save in locked period (credit_note)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

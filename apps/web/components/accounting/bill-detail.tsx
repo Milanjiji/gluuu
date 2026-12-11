@@ -19,6 +19,7 @@ import { DeleteConfirmModal } from "@/components/accounting/accounting-ui";
 import { BillStatusBadge, type BillStatus } from "@/components/accounting/bills-manager";
 import { formatINR, formatIsoDate } from "@/components/accounting/format";
 import { RecordPaymentModal } from "@/components/accounting/payment-modal";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 
 interface BillRecord {
@@ -536,6 +537,10 @@ export function BillDetail({
             ))}
           </div>
         </section>
+      )}
+
+      {!printMode && role === "owner" && (
+        <AuditEntityHistory entityType="bill" entityId={bill.id} />
       )}
 
       {!printMode && (

@@ -23,6 +23,7 @@ import {
   FileCheck,
   Layers,
   Settings,
+  ScrollText,
 } from "lucide-react";
 
 interface SubNavItem {
@@ -51,6 +52,7 @@ const SUB_NAV_ITEMS: SubNavItem[] = [
   { href: "/accounting/day-book", label: "Day book", icon: CalendarDays },
   { href: "/accounting/journal", label: "Journal", icon: BookOpen },
   { href: "/accounting/accounts", label: "Chart of accounts", icon: Layers },
+  { href: "/accounting/audit", label: "Audit trail", icon: ScrollText },
   { href: "/accounting/settings", label: "Settings", icon: Settings },
 ];
 

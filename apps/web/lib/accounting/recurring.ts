@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { recordAudit, recurringAuditContext, type AuditContext } from "@/lib/accounting/audit";
 import { getPool, query, withTransaction } from "@/lib/db";
 import { createInvoiceInTx } from "@/lib/accounting/invoices";
 import { createExpenseInTx } from "@/lib/accounting/expenses";
@@ -54,6 +55,7 @@ export async function runDueProfiles(options: {
   capPerProfile?: number;
   timeBudgetMs?: number;
   afterWriteHook?: (client: PoolClient, documentId: string) => Promise<void>;
+  audit?: AuditContext | null;
 } = {}): Promise<RunDueProfilesResult> {
   const {
     now = new Date(),
@@ -208,6 +210,7 @@ export async function runDueProfiles(options: {
                 const invRes = await createInvoiceInTx(client, {
                   userId: profile.user_id,
                   recurringProfileId: profile.id,
+                  audit: options.audit ?? recurringAuditContext(profile.id),
                   afterWriteHook,
                   data: {
                     contact_id: tpl.contact_id,
@@ -235,6 +238,7 @@ export async function runDueProfiles(options: {
                 const expRes = await createExpenseInTx(client, {
                   userId: profile.user_id,
                   recurringProfileId: profile.id,
+                  audit: recurringAuditContext(profile.id),
                   data: {
                     expense_account_id: tpl.expense_account_id,
                     vendor_id: tpl.vendor_id,
@@ -296,6 +300,7 @@ export async function runDueProfiles(options: {
                 [profile.id, nextCount, nextDate, nextStatus]
               );
 
+              await recordAudit(client, { userId: profile.user_id, actor: recurringAuditContext(profile.id), action: "recurring.generated", entityType: "recurring_profile", entityId: profile.id, entityLabel: profile.name, summary: `Generated ${profile.kind} for ${scheduledDate}`, after: { document_id: docId, scheduled_date: scheduledDate }, related: { document_id: docId, document_type: profile.kind } });
               return { skipped: false as const, nextCount };
             });
 
@@ -310,6 +315,7 @@ export async function runDueProfiles(options: {
             const { nextFailures, nextStatus } = computeNextFailureState(curFailures);
 
             await withTransaction(async (errClient) => {
+              await recordAudit(errClient, { userId: profile.user_id, actor: recurringAuditContext(profile.id), action: "recurring.failed", entityType: "recurring_profile", entityId: profile.id, entityLabel: profile.name, summary: `Generation failed for ${scheduledDate}`, after: { scheduled_date: scheduledDate, error: message } });
               await errClient.query(
                 `INSERT INTO accounting_recurring_runs (
                    user_id, profile_id, scheduled_date, status, document_type, document_id, error

@@ -7,9 +7,9 @@ import { convertEstimateInTx } from "@/lib/accounting/invoices";
 import {
   LedgerImbalanceError,
   LedgerValidationError,
-  PeriodLockedError,
-} from "@/lib/accounting/ledger";
+  PeriodLockedError } from "@/lib/accounting/ledger";
 import { ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const convertSchema = z
   .object({
@@ -50,11 +50,13 @@ export async function POST(
   const opts = parsed.data;
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const txResult = await withTransaction((client) =>
       convertEstimateInTx(client, {
         userId,
         estimateId: id,
         options: opts,
+        audit: auditCtx,
       })
     );
 
@@ -78,6 +80,7 @@ export async function POST(
     );
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'estimate', entityLabel: id, reason: 'Blocked save in locked period (estimate convert)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

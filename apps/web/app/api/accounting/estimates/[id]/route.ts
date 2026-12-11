@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -7,8 +8,7 @@ import {
   notFound,
   optionalTrimmedString,
   requireAuthUser,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import {
@@ -152,6 +152,9 @@ export async function PATCH(
 
     const existing = existingRes.rows[0];
     if (!existing) return { error: "Estimate not found", status: 404 as const };
+    const existingFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_estimates WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+    const existingFull = existingFullRes.rows[0] ?? { ...existing };
+    const oldLinesRes = await client.query(`SELECT * FROM accounting_estimate_items WHERE estimate_id = $1 AND deleted_at IS NULL ORDER BY sort_order ASC, created_at ASC`, [id]);
 
     if (existing.status === "invoiced") {
       return {
@@ -345,6 +348,7 @@ export async function PATCH(
       insertedItems.push(serializeEstimateItem(lineRes.rows[0]));
     }
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "estimate.update", entityType: "estimate", entityId: id, entityLabel: String(existingFull.estimate_number ?? id), before: { ...existingFull, lines: oldLinesRes.rows }, after: { ...updatedRes.rows[0], lines: insertedItems }, related: { contact_id: effectiveContactId } });
     return {
       estimate: serializeEstimate(
         { ...updatedRes.rows[0], contact_name: contact.name },
@@ -392,6 +396,8 @@ export async function DELETE(
     );
     const est = estRes.rows[0];
     if (!est) return { error: "Estimate not found", status: 404 as const };
+    const estFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_estimates WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+    const estFull = estFullRes.rows[0] ?? { ...est };
 
     if (est.status === "invoiced") {
       return {
@@ -414,6 +420,7 @@ export async function DELETE(
       [id]
     );
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "estimate.delete", entityType: "estimate", entityId: id, entityLabel: String(estFull.estimate_number ?? id), before: { ...estFull }, summary: `Estimate ${String(estFull.estimate_number ?? id)} deleted` });
     return { ok: true as const };
   });
 

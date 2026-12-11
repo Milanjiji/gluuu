@@ -9,14 +9,14 @@ import {
   PAYMENT_METHODS,
   requireAuthUser,
   serializePayment,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import {
   LedgerImbalanceError,
   LedgerValidationError,
   PeriodLockedError,
 } from "@/lib/accounting/ledger";
 import { createPaymentInTx } from "@/lib/accounting/payments";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const createPaymentSchema = z.object({
   direction: z.enum(["received", "paid"]),
@@ -130,8 +130,9 @@ export async function POST(request: Request) {
   const d = parsed.data;
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const txResult = await withTransaction((client) =>
-      createPaymentInTx(client, { userId, data: d })
+      createPaymentInTx(client, { userId, data: d, audit: auditCtx })
     );
 
     if ("error" in txResult) {

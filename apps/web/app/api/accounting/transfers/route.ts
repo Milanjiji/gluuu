@@ -6,8 +6,7 @@ import {
   formatPlainDate,
   optionalTrimmedString,
   parsePagination,
-  requireAuthUser,
-} from "@/lib/accounting/helpers";
+  requireAuthUser } from "@/lib/accounting/helpers";
 import {
   LedgerImbalanceError,
   LedgerValidationError,
@@ -16,6 +15,7 @@ import {
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { createTransferInTx } from "@/lib/accounting/transfers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const createTransferSchema = z
   .object({
@@ -117,8 +117,9 @@ export async function POST(request: Request) {
   const d = parsed.data;
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const txResult = await withTransaction((client) =>
-      createTransferInTx(client, { userId, data: d })
+      createTransferInTx(client, { userId, data: d, audit: auditCtx })
     );
 
     if ("error" in txResult) {

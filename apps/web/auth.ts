@@ -12,6 +12,29 @@ import {
   incrementRateLimit,
 } from "./lib/auth/rate-limit";
 import { query, withTransaction } from "./lib/db";
+import { buildAuditContext, recordAudit } from "./lib/accounting/audit";
+
+/** Best-effort sign-in audit; never blocks authentication. */
+async function recordSignInAudit(userId: string, provider: string, request: Request | undefined) {
+  try {
+    const ctx = await buildAuditContext(request ?? null, "auth");
+    await withTransaction(async (client) => {
+      await recordAudit(client, {
+        userId,
+        actor: { ...ctx, actorUserId: userId },
+        source: "auth",
+        action: "auth.sign_in",
+        entityType: "auth_user",
+        entityId: userId,
+        entityLabel: "Signed in",
+        summary: provider === "google" ? "Signed in with Google" : "Signed in with email",
+        related: { provider },
+      });
+    });
+  } catch (err) {
+    console.error("[auth] sign-in audit failed (non-blocking):", err);
+  }
+}
 
 export type UserRole = "owner" | "accountant" | "staff";
 
@@ -214,6 +237,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
 
         user.id = dbUserId;
+        await recordSignInAudit(dbUserId, "google", undefined);
         return true;
       }
 
@@ -225,6 +249,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!res.rows[0] || res.rows[0].deleted_at) {
           return false;
         }
+        await recordSignInAudit(user.id, "credentials", undefined);
       }
 
       return true;

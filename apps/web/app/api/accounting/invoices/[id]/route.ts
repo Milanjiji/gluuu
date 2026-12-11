@@ -9,8 +9,7 @@ import {
   requireAuthUser,
   serializeInvoice,
   serializeInvoiceItem,
-  uuidSchema,
-} from "@/lib/accounting/helpers";
+  uuidSchema } from "@/lib/accounting/helpers";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import {
   LedgerImbalanceError,
@@ -26,6 +25,7 @@ import {
 import { applyInvoiceStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -407,6 +407,7 @@ export async function PATCH(
         ),
       ]);
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "invoice.update", entityType: "invoice", entityId: id, entityLabel: existing.invoice_number, before: { ...existing, lines: currLinesRes.rows }, after: { ...updatedInv.rows[0], lines: updatedItems.rows }, related: { contact_id: effectiveContactId } });
       return {
         invoice: serializeInvoice(updatedInv.rows[0]),
         items: updatedItems.rows.map(serializeInvoiceItem),
@@ -464,7 +465,7 @@ export async function DELETE(
         id: string;
         issue_date: string;
       }>(
-        `SELECT id, issue_date::text AS issue_date
+        `SELECT *, issue_date::text AS issue_date
          FROM accounting_invoices
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -520,7 +521,7 @@ export async function DELETE(
         affectedItemsOut: affectedItems,
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
-
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "invoice.delete", entityType: "invoice", entityId: id, entityLabel: id, before: { ...inv }, summary: `Invoice ${id} deleted` });
       return { ok: true as const };
     });
 

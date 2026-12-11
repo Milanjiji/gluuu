@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -272,6 +273,7 @@ export async function PATCH(
         reversalDate: effectiveDate,
       });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "expense.update", entityType: "expense", entityId: id, before: { ...existing }, after: { ...updatedRes.rows[0] }, summary: "Expense updated" });
       return {
         expense: serializeExpense({
           ...updatedRes.rows[0],
@@ -296,6 +298,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'expense', entityLabel: id, reason: 'Blocked save in locked period (expense)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -350,6 +353,7 @@ export async function DELETE(
         newPosting: null,
         reversalDate: row.expense_date.slice(0, 10),
       });
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "expense.delete", entityType: "expense", entityId: id, before: { id, expense_date: row.expense_date }, summary: `Expense ${id} deleted` });
       return { found: true as const, hadReconciled };
     });
 
@@ -361,6 +365,7 @@ export async function DELETE(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'expense', entityLabel: id, reason: 'Blocked save in locked period (expense)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

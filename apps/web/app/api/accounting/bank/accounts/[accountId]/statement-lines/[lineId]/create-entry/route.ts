@@ -5,6 +5,7 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { badRequest, optionalTrimmedString, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
 import { createEntryFromStatementLineInTx } from "@/lib/accounting/bank-match";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const createEntrySchema = z.discriminatedUnion("kind", [
   z.object({
@@ -15,8 +16,7 @@ const createEntrySchema = z.discriminatedUnion("kind", [
     amount: z.union([z.number().finite().positive(), z.string().trim().min(1)]),
     gst_amount: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
     is_inter_state: z.boolean().optional().default(false),
-    notes: optionalTrimmedString,
-  }),
+    notes: optionalTrimmedString }),
   z.object({
     kind: z.literal("payment_received"),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -71,6 +71,7 @@ export async function POST(
   }
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const result = await withTransaction((client) =>
       createEntryFromStatementLineInTx(client, {
         userId,
@@ -78,6 +79,7 @@ export async function POST(
         statementLineId: lineId,
         input: parsed.data,
         createdBy: userId,
+        audit: auditCtx,
       })
     );
     return NextResponse.json({ success: true, ...result }, { status: 201 });

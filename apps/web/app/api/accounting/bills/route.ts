@@ -28,6 +28,7 @@ import {
 } from "@/lib/accounting/postings";
 import { applyBillStock, localTodayIso } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const billLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -454,6 +455,7 @@ export async function POST(request: Request) {
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "bill.create", entityType: "bill", entityId: bill.id, entityLabel: d.bill_number, summary: `Bill ${d.bill_number} created`, after: { ...bill, lines: insertedItems }, related: { ledger_entry_ids: bill.posted_entry_id ? [bill.posted_entry_id] : [], contact_id: d.contact_id } });
       return {
         bill: serializeBill(bill),
         items: insertedItems,
@@ -478,6 +480,7 @@ export async function POST(request: Request) {
     );
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'bill', entityLabel: null, reason: 'Blocked save in locked period (bill)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

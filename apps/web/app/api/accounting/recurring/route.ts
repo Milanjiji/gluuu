@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
@@ -6,8 +7,7 @@ import {
   badRequest,
   formatPlainDate,
   parsePagination,
-  requireAuthUser,
-} from "@/lib/accounting/helpers";
+  requireAuthUser } from "@/lib/accounting/helpers";
 import {
   describeRecurrence,
   type ExpenseRecurringPayload,
@@ -262,6 +262,7 @@ export async function POST(request: Request) {
       ]
     );
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "recurring.create", entityType: "recurring_profile", entityId: String(insRes.rows[0].id), entityLabel: d.name, summary: `Recurring profile ${d.name} created`, after: { ...insRes.rows[0] }, related: { contact_id: contactId } });
     return {
       profile: serializeProfile({ ...insRes.rows[0], contact_name: contactName }),
     };

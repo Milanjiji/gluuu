@@ -3,9 +3,10 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
 import { undoBankImport } from "@/lib/accounting/bank-import";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ accountId: string; importId: string }> }
 ) {
   const authResult = await requireAuthUser();
@@ -21,7 +22,7 @@ export async function DELETE(
   }
 
   try {
-    await undoBankImport(userId, accountId, importId);
+    await undoBankImport(userId, accountId, importId, await buildAuditContext(request));
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     return handleBankRouteError(err);

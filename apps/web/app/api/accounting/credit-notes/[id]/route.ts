@@ -30,6 +30,7 @@ import {
 } from "@/lib/accounting/postings";
 import { ValuationLockError } from "@/lib/accounting/valuation";
 import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const creditNoteLineSchema = z.object({
   invoice_item_id: z.string().uuid().nullable().optional(),
@@ -213,6 +214,8 @@ export async function PATCH(
       if (existing.status === "cancelled") {
         return { error: "Cancelled credit notes cannot be edited", status: 400 as const };
       }
+      const existingFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_credit_notes WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+      const existingFull = existingFullRes.rows[0] ?? { ...existing };
 
       const effectiveContactId = d.contact_id ?? existing.contact_id;
       const contactRes = await client.query<{
@@ -494,6 +497,7 @@ export async function PATCH(
         ),
       ]);
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "credit_note.update", entityType: "credit_note", entityId: id, entityLabel: String(existingFull.credit_note_number ?? id), before: { ...existingFull, lines: oldItemsRes.rows }, after: { ...updatedCn.rows[0], lines: updatedItems.rows }, related: { contact_id: effectiveContactId, invoice_id: existing.invoice_id } });
       return {
         credit_note: serializeCreditNote(updatedCn.rows[0]),
         items: updatedItems.rows.map(serializeCreditNoteItem),
@@ -520,6 +524,7 @@ export async function PATCH(
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'credit_note', entityLabel: id, reason: 'Blocked save in locked period (credit note)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -564,6 +569,8 @@ export async function DELETE(
       );
       const existing = existingRes.rows[0];
       if (!existing) return { error: "Credit note not found", status: 404 as const };
+      const existingFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_credit_notes WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+      const existingFull = existingFullRes.rows[0] ?? { ...existing };
 
       if (
         toPaise(existing.amount_applied) > 0 ||
@@ -594,6 +601,7 @@ export async function DELETE(
         createdBy: userId,
       });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "credit_note.delete", entityType: "credit_note", entityId: id, entityLabel: String(existingFull.credit_note_number ?? id), before: { ...existingFull }, summary: `Credit note ${String(existingFull.credit_note_number ?? id)} deleted` });
       return { ok: true as const };
     });
 
@@ -607,6 +615,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'credit_note', entityLabel: id, reason: 'Blocked save in locked period (credit note)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

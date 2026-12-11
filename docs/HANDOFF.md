@@ -1,0 +1,169 @@
+# Handoff — Gluuu Accounting
+
+Last updated: 2026-12-11. This document records the current state of the
+accounting module so a new developer (or agent) can continue safely.
+
+## 1. Layout
+
+- `apps/web/` — Next.js app (App Router). All accounting API routes live in
+  `apps/web/app/api/accounting/`, libs in `apps/web/lib/accounting/`,
+  components in `apps/web/components/accounting/`.
+- `apps/server/` — separate WhatsApp (Baileys) HTTP server. The web app calls
+  it via `sendViaWhatsAppServer` in `lib/accounting/reminders.ts`. No audit
+  changes were made in `apps/server`.
+- Migrations live in **two copies that must stay in sync**:
+  `migrations/` (repo root) and `apps/web/migrations/`. Both contain
+  `023_audit_log.sql`. Apply with `npm run migrate` from `apps/web`
+  (tsx `scripts/migrate.ts`, tracks applied files in `schema_migrations`).
+
+## 2. Migrations 001–023
+
+| # | File | Purpose |
+|---|------|---------|
+| 001 | `001_auth.sql` | `auth_users`, email/password + OAuth fields |
+| 002 | `002_accounting.sql` | Core accounting tables (contacts, items, documents) |
+| 003 | `003_accounting_roles.sql` | `role` on `auth_users` (`owner|accountant|staff`) |
+| 004 | `004_manual_entries.sql` | Manual journal entry support |
+| 005 | `005_chart_of_accounts.sql` | Chart of accounts + `system_key` |
+| 006 | `006_ledger.sql` | Ledger entries/lines + immutability triggers |
+| 007 | `007_post_invoices_payments.sql` | Invoice/payment posting columns |
+| 008 | `008_post_expenses_transfers_opening.sql` | Expense/transfer/opening-balance posting |
+| 009 | `009_report_indexes.sql` | Report query indexes |
+| 010 | `010_stock_and_integrity.sql` | Stock movements + integrity checks |
+| 011 | `011_bills.sql` | Vendor bills |
+| 012 | `012_inventory_valuation.sql` | Inventory valuation support |
+| 013 | `013_account_grouping.sql` | Account groups/subtypes |
+| 014 | `014_credit_notes.sql` | Customer credit notes |
+| 015 | `015_vendor_credits.sql` | Vendor credits |
+| 016 | `016_gst_reports.sql` | GST return (GSTR-1/3B) reporting columns |
+| 017 | `017_aging.sql` | Receivables/payables aging |
+| 018 | `018_estimates.sql` | Estimates (quotes) |
+| 019 | `019_recurring.sql` | Recurring profiles + generation bookkeeping |
+| 020 | `020_bank_reconciliation.sql` | Bank imports, statement lines, matches, reconciliations |
+| 021 | `021_reminders.sql` | Reminder logs + settings columns |
+| 022 | `022_reminder_queue_index.sql` | Reminder queue index |
+| 023 | `023_audit_log.sql` | Immutable accounting audit trail (see §4) |
+
+## 3. Money & posting rules (do not break)
+
+- **Never float money.** All amounts are paise integers in TS (`number`
+  validated as integers) and `bigint`/string in SQL. Rupee strings are
+  2-decimal (`"212.40"`). Use `lib/accounting/money.ts`
+  (`toPaise`, `fromPaise`, `parsePaiseString`) — never `parseFloat` on money.
+- **Literal account names.** Reports print the stored account names
+  verbatim; do not rename seeded system accounts.
+- **No GST-report behaviour changes** were made in audit work; GSTR routes
+  are untouched except one audit hook on the JSON export.
+- **Audit writes never post to ledger/stock/documents.** `recordAudit`
+  only INSERTs into `accounting_audit_log`. The DB regression test
+  (`audit.db.test.ts` "nothing changes") proves trial balance / AR / AP /
+  inventory snapshots are identical before and after an audit-only write.
+- Identity: `requireAuthUser()` → `session.user.id` is both the business
+  scope (`user_id` on every row) and the audit actor. Role comes from
+  `auth_users.role` via the JWT (`owner|accountant|staff`,
+  `normalizeUserRole` in `lib/accounting/permissions.ts`).
+
+## 4. Audit trail (migration 023)
+
+Table `accounting_audit_log`:
+`id uuid`, `seq bigint identity` (global ordering), `user_id` FK to
+`auth_users` (**no cascade** — deletion is explicit, see
+`app/api/account/delete/route.ts`), actor fields (`actor_user_id`,
+`actor_label`, `actor_role`), `source` (`web|system|recurring|auth|api|import`),
+`action`, `entity_type`, `entity_id`, `entity_label`, `summary`,
+`changes`/`snapshot`/`related` jsonb, masked `ip_address` (IPv4 → `.0`,
+IPv6 → /48), `request_id`, truncated `user_agent`, `created_at`.
+DB CHECKs cap jsonb payload sizes (~16KB); the app caps at 12KB and marks
+`truncated:true`. RLS is enabled with **no policies** (app connects as
+owner). Triggers block UPDATE/DELETE/TRUNCATE **except** DELETE inside a
+transaction with `set_config('app.tenant_purge','on',true)` set — only the
+account-deletion route sets that (tx-local).
+
+Two write modes (`lib/accounting/audit.ts`):
+- **In-transaction (accounting mutations):** routes pass an optional
+  `audit` context into the existing `withTransaction`; `recordAudit` runs
+  inside the same tx before `afterWriteHook`. If the audit INSERT fails,
+  the whole mutation rolls back (proven in `audit.db.test.ts`).
+- **Best-effort separate tx (never blocks the action):** sign-in,
+  password reset, GSTR-1 JSON export, `recurring.run_now`,
+  `audit.export`, and blocked-attempt logs (`recordBlockedAttempt`,
+  capped at 20/business/hour).
+
+Summaries are literal strings (e.g. `Invoice INV-1 created for Audit
+Customer`, `Reminders Enabled changed from Yes to No`). `computeChanges`
+(`audit-math.ts`) renders money as INR strings, dates as `DD Mon YYYY`,
+and ignores `updated_at`-only noise; secret keys are dropped by
+`audit-redact.ts`, phones masked to last 4 digits, reminder message text
+dropped.
+
+Owner-only APIs (all `requireRole(["owner"])`, `user_id`-scoped):
+`GET /api/accounting/audit` (filters + keyset cursor, max 100),
+`GET /api/accounting/audit/filters`, `GET /api/accounting/audit/[id]`,
+`GET /api/accounting/audit/entity/[entityType]/[entityId]`,
+`GET /api/accounting/audit/export` (CSV ≤50k rows, formula-injection
+guarded via `csvEscape`, self-audits `audit.export`).
+UI: `/accounting/audit` page + `AuditEntityHistory` sections on invoice,
+bill, credit-note, vendor-credit, estimate, journal-entry, and recurring
+detail screens (owner-only, hidden in print mode where applicable).
+
+Coverage guard: `lib/accounting/__tests__/audit.coverage.test.ts` scans
+every mutating route under `api/accounting`, `api/me`, `api/account`,
+`api/internal` and fails if a route has no audit marker
+(`recordAudit`/`buildAuditContext`/`audit:`/`recordBlockedAttempt`/…)
+and is not in its EXEMPT map (read-only POST previews, the cron runner —
+whose lib records `recurring.generated`/`failed` — and WhatsApp proxies).
+
+Known limits:
+- Sign-in audit rows (`auth.sign_in`) are recorded from the NextAuth
+  callbacks, which have no HTTP request handy, so `ip_address`/`user_agent`
+  are usually NULL for those rows.
+- There is no role-update route in the app (`UPDATE auth_users SET role`
+  appears nowhere), so role changes are not audited — there is no surface
+  to hook.
+- The audit UI is owner-only by design (403 for accountant/staff); there
+  is no per-accountant read model.
+
+## 5. Tests & commands
+
+```bash
+cd apps/web
+npm test                                   # unit tests (no DB)
+npm run typecheck                          # tsc --noEmit
+npm run lint                               # eslint (must be zero warnings)
+
+# DB tests — ONLY against the test database, never the live one:
+RUN_DB_TESTS=1 TEST_DATABASE_URL='postgres://postgres@127.0.0.1:5433/gluuu_test' \
+  npx vitest run lib/accounting/__tests__/audit.db.test.ts \
+                 lib/accounting/__tests__/audit.routes.test.ts \
+                 lib/accounting/__tests__/audit.reminders.test.ts \
+                 lib/accounting/__tests__/audit.bank.test.ts
+
+# Perf (200k audit rows, EXPLAIN, invoice-create overhead):
+RUN_PERF_TESTS=1 TEST_DATABASE_URL='postgres://postgres@127.0.0.1:5433/gluuu_test' \
+  npx vitest run lib/accounting/__tests__/audit.perf.test.ts
+```
+
+Audit test files (all under `apps/web/lib/accounting/__tests__/`):
+`audit.unit.test.ts` (diff/masking/cursor/CSV), `audit.coverage.test.ts`
+(route wiring guard), `audit.db.test.ts` (atomicity, immutability,
+purge, nothing-changes, blocked cap, reminders switch),
+`audit.routes.test.ts` (401/403/400/404, CSV injection, export self-audit),
+`audit.reminders.test.ts` (§9 proofs), `audit.bank.test.ts` (§9 proofs),
+`audit.perf.test.ts` (200k rows + overhead).
+
+Pre-existing suites: `accounting.regression.test.ts`,
+`accounting.perf.test.ts` (RUN_PERF_TESTS gated) — see `apps/web/TESTING.md`.
+
+## 6. Live-DB leftover inventory (read-only, 2026-12-11)
+
+No data was deleted. Counts on the live database:
+`auth_users` 6, `accounting_invoices` 4, `accounting_payments` 5,
+`accounting_expenses` 2, `accounting_contacts` 3,
+`accounting_bank_imports` 4, `accounting_bank_matches` 7,
+`accounting_transfers` 0, `accounting_bank_reconciliations` 0,
+`accounting_reminder_logs` 0, `accounting_recurring_profiles` 0.
+`accounting_audit_log` does not exist on the live DB yet — migration 023
+has **not** been applied there. Run `npm run migrate` (in `apps/web`)
+against the live `DATABASE_URL` when ready to ship the audit trail;
+nothing else is required (no backfill — the log starts empty).
+

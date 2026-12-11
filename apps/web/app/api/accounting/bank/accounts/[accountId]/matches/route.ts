@@ -6,11 +6,11 @@ import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helper
 import { createBankMatchInTx } from "@/lib/accounting/bank-match";
 import { handleBankRouteError } from "@/lib/accounting/bank-http";
 import { fromPaise } from "@/lib/accounting/money";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const matchSchema = z.object({
   statementLineIds: z.array(z.string().uuid()).min(1),
-  ledgerLineIds: z.array(z.string().uuid()).min(1),
-});
+  ledgerLineIds: z.array(z.string().uuid()).min(1) });
 
 export async function POST(
   request: Request,
@@ -35,6 +35,7 @@ export async function POST(
   }
 
   try {
+    const auditCtx = await buildAuditContext(request);
     const res = await withTransaction((client) =>
       createBankMatchInTx(client, {
         userId,
@@ -43,6 +44,7 @@ export async function POST(
         statementLineIds: parsed.data.statementLineIds,
         ledgerLineIds: parsed.data.ledgerLineIds,
         createdBy: userId,
+        audit: auditCtx,
       })
     );
     return NextResponse.json(

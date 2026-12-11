@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { DeleteConfirmModal } from "@/components/accounting/accounting-ui";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import { formatIsoDate } from "@/components/accounting/format";
 
 interface ProfileDetail {
@@ -370,6 +371,10 @@ export function RecurringDetail({ profileId }: { profileId: string }) {
           </div>
         )}
       </div>
+
+      {role === "owner" && (
+        <AuditEntityHistory entityType="recurring_profile" entityId={profileId} />
+      )}
 
       <DeleteConfirmModal
         open={deleteOpen}

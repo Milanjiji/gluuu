@@ -30,6 +30,7 @@ import {
 } from "@/lib/accounting/postings";
 import { applyBillStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const billLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -485,6 +486,7 @@ export async function PATCH(
         ),
       ]);
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "bill.update", entityType: "bill", entityId: id, entityLabel: existing.bill_number, before: { ...existing, lines: currLinesRes.rows }, after: { ...updatedBill.rows[0], lines: updatedItems.rows } });
       return {
         bill: serializeBill(updatedBill.rows[0]),
         items: updatedItems.rows.map(serializeBillItem),
@@ -506,6 +508,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'bill', entityLabel: id, reason: 'Blocked save in locked period (bill)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -600,6 +603,7 @@ export async function DELETE(
         affectedItemsOut: affectedItems,
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "bill.delete", entityType: "bill", entityId: id, before: { ...bill }, summary: `Bill ${id} deleted` });
 
       return { ok: true as const };
     });
@@ -614,6 +618,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'bill', entityLabel: id, reason: 'Blocked save in locked period (bill)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

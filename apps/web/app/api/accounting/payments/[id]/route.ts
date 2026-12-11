@@ -1,3 +1,4 @@
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
@@ -557,6 +558,7 @@ export async function PATCH(
         await recalculateVendorCreditStatePaise(client, userId, vcId);
       }
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "payment.update", entityType: "payment", entityId: id, entityLabel: id, before: { ...existing }, after: { ...updatedRes.rows[0] }, related: { ledger_entry_ids: [] } });
       return {
         payment: serializePayment(updatedRes.rows[0]),
         warnings: hadReconciled ? [RECONCILED_EDIT_WARNING] : [],
@@ -577,6 +579,7 @@ export async function PATCH(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'payment', entityLabel: id, reason: 'Blocked save in locked period (payment)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {
@@ -651,6 +654,7 @@ export async function DELETE(
       if (row.vendor_credit_id) {
         await recalculateVendorCreditStatePaise(client, userId, row.vendor_credit_id);
       }
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "payment.delete", entityType: "payment", entityId: id, before: { ...row }, summary: `Payment ${id} deleted` });
       return { found: true as const, hadReconciled };
     });
 
@@ -662,6 +666,7 @@ export async function DELETE(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'payment', entityLabel: id, reason: 'Blocked save in locked period (payment)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

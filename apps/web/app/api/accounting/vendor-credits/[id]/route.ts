@@ -30,6 +30,7 @@ import {
   VendorCreditValidationError,
 } from "@/lib/accounting/vendor-credits";
 import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const vendorCreditLineSchema = z.object({
   bill_item_id: z.string().uuid().nullable().optional(),
@@ -235,6 +236,8 @@ export async function PATCH(
           status: 400 as const,
         };
       }
+      const existingFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_vendor_credits WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+      const existingFull = existingFullRes.rows[0] ?? { ...existing };
 
       const effectiveContactId = d.contact_id ?? existing.contact_id;
       if (existing.bill_id && d.contact_id && d.contact_id !== existing.contact_id) {
@@ -566,6 +569,7 @@ export async function PATCH(
         ),
       ]);
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.update", entityType: "vendor_credit", entityId: id, entityLabel: String(existingFull.vendor_credit_number ?? id), before: { ...existingFull, lines: currentItemsRes.rows }, after: { ...updatedVc.rows[0], lines: updatedItems.rows }, related: { contact_id: existing.contact_id, bill_id: existing.bill_id } });
       return {
         vendor_credit: serializeVendorCredit(updatedVc.rows[0]),
         items: updatedItems.rows.map(serializeVendorCreditItem),
@@ -594,6 +598,7 @@ export async function PATCH(
       );
     }
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'vendor_credit', entityLabel: id, reason: 'Blocked save in locked period (vendor credit)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }
@@ -642,6 +647,8 @@ export async function DELETE(
       );
       const vc = vcRes.rows[0];
       if (!vc) return { error: "Vendor credit not found", status: 404 as const };
+      const vcFullRes = await client.query<Record<string, unknown>>(`SELECT * FROM accounting_vendor_credits WHERE id = $1 AND user_id = $2 LIMIT 1`, [id, userId]);
+      const vcFull = vcFullRes.rows[0] ?? { ...vc };
 
       if (toPaise(vc.amount_applied) > 0 || toPaise(vc.amount_refunded) > 0) {
         return {
@@ -669,6 +676,7 @@ export async function DELETE(
         createdBy: userId,
       });
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "vendor_credit.delete", entityType: "vendor_credit", entityId: id, entityLabel: String(vcFull.vendor_credit_number ?? id), before: { ...vcFull }, summary: `Vendor credit ${String(vcFull.vendor_credit_number ?? id)} deleted` });
       return { ok: true };
     });
 
@@ -682,6 +690,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'vendor_credit', entityLabel: id, reason: 'Blocked save in locked period (vendor credit)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }

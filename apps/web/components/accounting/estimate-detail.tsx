@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { AuditEntityHistory } from "@/components/accounting/accounting-audit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -314,6 +315,9 @@ export function EstimateDetail({
         printMode ? "max-w-3xl" : "max-w-4xl"
       } w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5`}
     >
+      {!printMode && role === "owner" && (
+        <AuditEntityHistory entityType="estimate" entityId={estimateId} />
+      )}
       {printMode ? (
         <div className="no-print flex items-center justify-between gap-3">
           <Link

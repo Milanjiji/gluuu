@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 import { ensureDefaultAccounts } from "@/lib/accounting/chart";
 import {
   LedgerImbalanceError,
@@ -276,6 +277,12 @@ export async function PUT(request: Request) {
         [userId]
       );
       const prevOpeningDate = prevRes.rows[0]?.opening_balance_date?.slice(0, 10) || null;
+      const prevFullRes = await client.query<Record<string, unknown>>(
+        `SELECT * FROM accounting_settings WHERE user_id = $1 LIMIT 1`,
+        [userId]
+      );
+      const prevFull = prevFullRes.rows[0] ?? null;
+      const prevLockDate = prevFull?.lock_date ? String(prevFull.lock_date).slice(0, 10) : null;
 
       const res = await client.query(
         `INSERT INTO accounting_settings (
@@ -417,6 +424,10 @@ export async function PUT(request: Request) {
         }
       }
 
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "settings.update", entityType: "settings", entityId: userId, entityLabel: "Business settings", before: prevFull ? { ...prevFull } : null, after: { ...saved } });
+      if (lockDateProvided && (saved.lock_date ? String(saved.lock_date).slice(0, 10) : null) !== prevLockDate) {
+        await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "settings.lock_date_change", entityType: "settings", entityId: userId, entityLabel: "Business settings", before: { lock_date: prevLockDate }, after: { lock_date: saved.lock_date ? String(saved.lock_date).slice(0, 10) : null }, summary: `Lock date changed from ${prevLockDate ?? "none"} to ${saved.lock_date ? String(saved.lock_date).slice(0, 10) : "none"}` });
+      }
       return saved;
     });
 
@@ -425,6 +436,7 @@ export async function PUT(request: Request) {
       settings: serializeSettings(updatedSettings),
     });
   } catch (err: unknown) {
+    await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: "settings", entityLabel: "Business settings", reason: "Blocked settings save in locked period" }).catch(() => undefined);
     if (err instanceof PeriodLockedError) {
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }

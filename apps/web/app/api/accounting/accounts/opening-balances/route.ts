@@ -14,6 +14,7 @@ import {
   repostSource,
 } from "@/lib/accounting/postings";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
+import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const saveOpeningBalancesSchema = z.object({
   balances: z
@@ -163,12 +164,14 @@ export async function PUT(request: Request) {
           newPosting: posting,
           reversalDate: entryDate,
         });
+        await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "opening_balance.set", entityType: "account", entityId: acc.id, entityLabel: acc.name, summary: `Opening balance set for ${acc.name}`, after: { account_id: acc.id, amount_paise: String(amountPaise), side: item.side } });
       }
     });
 
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'account', entityLabel: null, reason: 'Blocked save in locked period (account)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerImbalanceError) {

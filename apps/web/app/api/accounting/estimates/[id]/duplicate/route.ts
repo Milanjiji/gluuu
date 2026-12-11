@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { withTransaction } from "@/lib/db";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { badRequest, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
@@ -8,8 +9,7 @@ import {
   addCalendarDays,
   getLocalTodayIso,
   serializeEstimate,
-  serializeEstimateItem,
-} from "@/lib/accounting/estimates";
+  serializeEstimateItem } from "@/lib/accounting/estimates";
 
 export async function POST(
   _request: Request,
@@ -198,6 +198,7 @@ export async function POST(
       insertedItems.push(serializeEstimateItem(lineRes.rows[0]));
     }
 
+    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "estimate.duplicate", entityType: "estimate", entityId: newEst.id, entityLabel: estimateNumber, summary: `Estimate duplicated from ${id}`, after: { ...newEst, lines: insertedItems }, related: { source_estimate_id: id, contact_id: src.contact_id } });
     return {
       estimate: serializeEstimate({ ...newEst, contact_name: contact.name }, todayIso),
       items: insertedItems,

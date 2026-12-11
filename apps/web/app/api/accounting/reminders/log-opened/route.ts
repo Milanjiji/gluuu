@@ -5,6 +5,7 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { logWhatsAppLinkOpened } from "@/lib/accounting/reminders";
 import { MAX_MESSAGE_LENGTH } from "@/lib/accounting/reminders-config";
 import { handleReminderRouteError } from "@/lib/accounting/reminders-http";
+import { buildAuditContext } from "@/lib/accounting/audit";
 
 const logOpenedSchema = z.object({
   contactId: z.string().uuid("Valid contactId is required"),
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
       ...parsed.data,
       sentBy: userId,
       role: roleCheck.role,
+      audit: await buildAuditContext(request),
     });
     return NextResponse.json({ success: true, result });
   } catch (err: unknown) {
