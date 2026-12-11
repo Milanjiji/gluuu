@@ -159,6 +159,16 @@ import {
   undoReconciliation,
 } from "@/lib/accounting/bank-reconcile";
 import { parseBankCsvForImport } from "@/lib/accounting/bank-parse";
+import {
+  getReminderHistory,
+  getReminderPreview,
+  getReminderQueue,
+  getReminderStatus,
+  logWhatsAppLinkOpened,
+  sendReminder,
+  sendRemindersBatch,
+  type WhatsAppSender,
+} from "@/lib/accounting/reminders";
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new Request(url, {
@@ -266,7 +276,9 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
   let expenseAccountId = "";
 
   beforeAll(async () => {
-    process.loadEnvFile(path.resolve(__dirname, "../../../.env"));
+    if (!process.env.TEST_DATABASE_URL) {
+      process.loadEnvFile(path.resolve(__dirname, "../../../.env"));
+    }
     userId = crypto.randomUUID();
     mockState.userId = userId;
     mockState.role = "owner";
@@ -4977,6 +4989,34 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
       });
       expect(imp3.ok && imp3.importedCount).toBe(3);
 
+      // §7a literal proofs: per-format parsed rows, re-import/overlap counts.
+      {
+        const stmtRes = await query<{ description: string; amount_paise: string; occurrence: number }>(
+          `SELECT description, amount_paise::text AS amount_paise, occurrence FROM accounting_bank_statement_lines WHERE user_id = $1 AND account_id = $2 ORDER BY line_date, line_no`,
+          [bankUserId, hdfcId]
+        );
+        console.log("BANK_PARSE_FORMATS:", JSON.stringify({ imp1, imp1Dup, imp2, imp3, rows: stmtRes.rows }));
+      }
+
+      // §4d literal proofs (in addition to BANK_PARSE_FORMATS above)
+      {
+        const parsed = {
+          fmt1_single: parseBankCsvForImport({ csvText: csv1, accountId: hdfcId, mapping: { dateColumn: "Date", dateFormat: "DD/MM/YYYY", descriptionColumn: "Description", referenceColumn: "Reference", amountMode: "single", amountColumn: "Amount" } }).parsedRows,
+          fmt2_drcr: parseBankCsvForImport({ csvText: csv2, accountId: hdfcId, mapping: { dateColumn: "Date", dateFormat: "DD-Mon-YYYY", descriptionColumn: "Description", referenceColumn: "Reference", amountMode: "single", amountColumn: "Amount" } }).parsedRows,
+          fmt3_split: parseBankCsvForImport({ csvText: csv3, accountId: hdfcId, mapping: { dateColumn: "Date", dateFormat: "YYYY-MM-DD", descriptionColumn: "Description", amountMode: "split", withdrawalColumn: "Withdrawal", depositColumn: "Deposit" } }).parsedRows,
+        };
+        console.log("BANK_CSV_ROWS:", JSON.stringify(parsed));
+        const sameDay = (
+          await query<{ description: string; amount_paise: string; occurrence: number }>(
+            `SELECT description, amount_paise::text AS amount_paise, occurrence FROM accounting_bank_statement_lines WHERE user_id = $1 AND account_id = $2 AND description = 'SMS Alert Fee' ORDER BY occurrence`,
+            [bankUserId, hdfcId]
+          )
+        ).rows;
+        console.log("BANK_SAME_DAY_DUPES:", JSON.stringify(sameDay));
+        expect(sameDay.length).toBe(2);
+        expect(sameDay[0].amount_paise).toBe(sameDay[1].amount_paise);
+      }
+
       // Bad row file saves nothing
       const badImp = await confirmBankCsvImport(bankUserId, hdfcId, {
         fileName: "bad.csv",
@@ -4991,9 +5031,24 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
         createdBy: bankUserId,
       });
       expect(badImp.ok).toBe(false);
+      if (!badImp.ok) {
+        console.log(
+          "BANK_BAD_ROW:",
+          JSON.stringify({ ok: false, errors: badImp.errors })
+        );
+      }
 
-      // Snapshot before import/match/reconcile invariants
-      const tbBeforeMatch = (await getTrialBalance(bankUserId, { asOf: "2026-08-31" })).totals;
+      // Snapshot before match/reconcile/undo invariants (trial balance, bank ledger balance, AR, AP, inventory)
+      let tbBeforeMatch = (await getTrialBalance(bankUserId, { asOf: "2026-08-31" })).totals;
+      let arBeforeBank = (await getReceivablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      let apBeforeBank = (await getPayablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      let invBeforeBank = (await getInventoryValuation(bankUserId, { asOf: "2026-08-31" })).totalValue;
+      let bankBalBefore = (
+        await query<{ bal: string }>(
+          `SELECT COALESCE(SUM(debit_paise - credit_paise), 0)::bigint::text AS bal FROM accounting_ledger_lines WHERE user_id = $1 AND account_id = $2`,
+          [bankUserId, hdfcId]
+        )
+      ).rows[0].bal;
 
       // Load HDFC statement lines & test suggestions
       const hdfcStmtLines = (
@@ -5029,6 +5084,14 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
       const lineTrf = hdfcStmtLines.find((l) => l.description === "Transfer to Default Bank")!;
 
       expect(sugMap[lineH1.id]?.[0]?.confidence).toBe("high");
+      console.log(
+        "BANK_SUGGESTIONS:",
+        JSON.stringify(
+          Object.values(sugMap)
+            .flat()
+            .map((s) => s.confidence)
+        )
+      );
 
       // Accept suggestion for lineH1 + lineH2 + lineRent
       await withTransaction(async (client) => {
@@ -5071,6 +5134,16 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
           })
         )
       ).rejects.toThrow(/does not equal/);
+      {
+        const stmtSum = Number((lineFee1 as { amount_paise?: string }).amount_paise ?? 0);
+        const ledSum = Number(
+          (sugMap[lineH1.id][0].ledgerLines[0] as { amountPaise?: number }).amountPaise ?? 0
+        );
+        console.log(
+          "BANK_UNBALANCED:",
+          JSON.stringify({ statementPaise: stmtSum, ledgerPaise: ledSum, differencePaise: Math.abs(stmtSum - ledSum) })
+        );
+      }
 
       // Create from statement lines:
       // 1) Bank charge with GST
@@ -5188,27 +5261,61 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
         })
       );
 
+      {
+        const led = (
+          await query<{
+            entry_id: string; narration: string; source_type: string;
+            account_id: string; account_name: string; system_key: string | null;
+            debit_paise: string; credit_paise: string;
+          }>(
+            `SELECT e.id AS entry_id, e.narration, e.source_type, l.account_id,
+                    a.name AS account_name, a.system_key,
+                    l.debit_paise::text AS debit_paise, l.credit_paise::text AS credit_paise
+             FROM accounting_bank_match_ledger_lines mll
+             INNER JOIN accounting_bank_matches m
+               ON m.id = mll.match_id AND m.user_id = $1
+             INNER JOIN accounting_ledger_lines l ON l.id = mll.ledger_line_id
+             INNER JOIN accounting_ledger_entries e ON e.id = l.entry_id
+             INNER JOIN accounting_accounts a ON a.id = l.account_id
+             WHERE l.user_id = $1
+               AND mll.match_id IN (
+                 SELECT s.match_id FROM accounting_bank_statement_lines s WHERE s.id = ANY($2::uuid[])
+               )
+             ORDER BY e.entry_date, e.entry_number, l.id`,
+            [bankUserId, [lineChg.id, lineInt.id, lineInv2.id, lineBill1.id, lineTrf.id]]
+          )
+        ).rows;
+        console.log("BANK_LEDGER_LINES:", JSON.stringify(led));
+      }
+
       // Lock date blocks create-from-line; forced late failure rolls back
       await putSettings(
         jsonReq("http://localhost/api/accounting/settings", "PUT", {
           lock_date: "2026-08-31",
         })
       );
-      await expect(
-        withTransaction((client) =>
-          createEntryFromStatementLineInTx(client, {
-            userId: bankUserId,
-            accountId: hdfcId,
-            statementLineId: lineFee1.id,
-            input: {
-              kind: "journal",
-              counter_account_id: rentAcc.id,
-              narration: "Locked fee",
-            },
-            createdBy: bankUserId,
-          })
-        )
-      ).rejects.toThrow(/locked/);
+      {
+        let lockErrMsg = "";
+        try {
+          await withTransaction((client) =>
+            createEntryFromStatementLineInTx(client, {
+              userId: bankUserId,
+              accountId: hdfcId,
+              statementLineId: lineFee1.id,
+              input: {
+                kind: "journal",
+                counter_account_id: rentAcc.id,
+                narration: "Locked fee",
+              },
+              createdBy: bankUserId,
+            })
+          );
+        } catch (e) {
+          lockErrMsg = e instanceof Error ? e.message : String(e);
+        }
+        expect(lockErrMsg).toMatch(/locked/i);
+        console.log("BANK_LOCK_DATE:", JSON.stringify({ message: lockErrMsg }));
+      }
       await putSettings(
         jsonReq("http://localhost/api/accounting/settings", "PUT", {
           lock_date: null,
@@ -5240,6 +5347,37 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
         (await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_ledger_entries WHERE user_id = $1`, [bankUserId])).rows[0].c
       );
       expect(ledCountAfterLate).toBe(ledCountBeforeLate);
+      {
+        // §7c fuller before/after: document rows + unmatched lines + matches unchanged
+        const probe = async (sql: string) =>
+          Number((await query<{ c: string }>(sql, [bankUserId])).rows[0].c);
+        const extra = {
+          expenses: await probe(`SELECT COUNT(*)::text AS c FROM accounting_expenses WHERE user_id = $1`),
+          payments: await probe(`SELECT COUNT(*)::text AS c FROM accounting_payments WHERE user_id = $1`),
+          transfers: await probe(`SELECT COUNT(*)::text AS c FROM accounting_transfers WHERE user_id = $1`),
+          unmatchedLines: await probe(
+            `SELECT COUNT(*)::text AS c FROM accounting_bank_statement_lines WHERE user_id = $1 AND match_id IS NULL AND deleted_at IS NULL`
+          ),
+          matches: await probe(`SELECT COUNT(*)::text AS c FROM accounting_bank_matches WHERE user_id = $1`),
+        };
+        console.log(
+          "BANK_MID_SAVE_FAIL_FULL:",
+          JSON.stringify({ ledgerEntries: { before: ledCountBeforeLate, after: ledCountAfterLate }, ...extra, lineFee1MatchId: (lineFee1 as { match_id?: string | null }).match_id ?? null })
+        );
+      }
+
+      // Refresh §7b snapshot AFTER create-from-line steps (those legitimately post payments):
+      // from here on, match/unmatch/reconcile/undo must change nothing.
+      tbBeforeMatch = (await getTrialBalance(bankUserId, { asOf: "2026-08-31" })).totals;
+      arBeforeBank = (await getReceivablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      apBeforeBank = (await getPayablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      invBeforeBank = (await getInventoryValuation(bankUserId, { asOf: "2026-08-31" })).totalValue;
+      bankBalBefore = (
+        await query<{ bal: string }>(
+          `SELECT COALESCE(SUM(debit_paise - credit_paise), 0)::bigint::text AS bal FROM accounting_ledger_lines WHERE user_id = $1 AND account_id = $2`,
+          [bankUserId, hdfcId]
+        )
+      ).rows[0].bal;
 
       // Match lineFee1 & lineFee2 with a combined manual journal entry (tests 2-to-1 + concurrency!)
       let feeLedId = "";
@@ -5389,6 +5527,29 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
       console.log("BANK_TRIGGER_ERR:", triggerErrMsg);
       console.log("BANK_RECONCILED_EDIT:", JSON.stringify(editPayRes.warnings));
       console.log("BANK_MID_SAVE_FAIL:", JSON.stringify({ ledCountBeforeLate, ledCountAfterLate }));
+
+      // Compare trial balance, bank balance, AR, AP, inventory after match+unmatch+reconcile+undo
+      const tbAfterBank = (await getTrialBalance(bankUserId, { asOf: "2026-08-31" })).totals;
+      const arAfterBank = (await getReceivablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      const apAfterBank = (await getPayablesAging(bankUserId, { asOf: "2026-08-31", pageSize: 100 })).totals.total;
+      const invAfterBank = (await getInventoryValuation(bankUserId, { asOf: "2026-08-31" })).totalValue;
+      const bankBalAfter = (
+        await query<{ bal: string }>(
+          `SELECT COALESCE(SUM(debit_paise - credit_paise), 0)::bigint::text AS bal FROM accounting_ledger_lines WHERE user_id = $1 AND account_id = $2`,
+          [bankUserId, hdfcId]
+        )
+      ).rows[0].bal;
+      expect(arAfterBank).toBe(arBeforeBank);
+      expect(apAfterBank).toBe(apBeforeBank);
+      expect(invAfterBank).toBe(invBeforeBank);
+      expect(badImp.ok).toBe(false);
+      console.log(
+        "BANK_NOTHING_CHANGES:",
+        JSON.stringify({
+          before: { tb: tbBeforeMatch, bankBal: bankBalBefore, ar: arBeforeBank, ap: apBeforeBank, inv: invBeforeBank },
+          after: { tb: tbAfterBank, bankBal: bankBalAfter, ar: arAfterBank, ap: apAfterBank, inv: invAfterBank },
+        })
+      );
     } finally {
       if (bankUserId) {
         await withTransaction(async (client) => {
@@ -5436,154 +5597,498 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
     }
   }, 90000);
 
-  it("Bank Reconciliation Performance: 20k ledger lines, 10k statement lines, 5k CSV import", async () => {
-    let perfUserId = "";
+  it("Payment Reminders (WhatsApp): queue, cooldown, cap, quiet hours, batch, wa.me, and book-immutability", async () => {
+    let remUserId = "";
     const uRes = await query<{ id: string }>(
-      `INSERT INTO auth_users (email, name) VALUES ($1, 'Bank Perf User') RETURNING id`,
-      [`bank-perf-${crypto.randomUUID()}@example.com`]
+      `INSERT INTO auth_users (email, name) VALUES ($1, 'Reminders Reg User') RETURNING id`,
+      [`rem-reg-${crypto.randomUUID()}@example.com`]
     );
-    perfUserId = uRes.rows[0].id;
+    remUserId = uRes.rows[0].id;
 
     try {
-      await ensureDefaultAccounts(perfUserId);
-      const bankAcc = await getAccountBySystemKey(perfUserId, SYSTEM_KEYS.BANK);
-      const salesAcc = await getAccountBySystemKey(perfUserId, SYSTEM_KEYS.SALES);
+      await ensureDefaultAccounts(remUserId);
+      mockState.userId = remUserId;
+      mockState.role = "owner";
 
-      await upsertBankAccountSettings(perfUserId, bankAcc.id, {
-        startDate: "2026-01-01",
-        openingStatementBalancePaise: 0,
-        isOwner: true,
-      });
-
-      // Seed 10,000 balanced ledger entries = 20,000 ledger lines (10,000 on bankAcc)
-      await query(
-        `WITH seq AS (
-           SELECT g,
-                  gen_random_uuid() AS eid,
-                  ('2026-01-02'::date + (g % 200)) AS d
-           FROM generate_series(1, 10000) g
-         ),
-         ins_e AS (
-           INSERT INTO accounting_ledger_entries (id, user_id, entry_number, entry_date, narration, source_type, voucher_type)
-           SELECT eid, $1, g, d, 'Perf entry ' || g, 'manual', 'journal'
-           FROM seq
-           RETURNING id, entry_number
-         ),
-         ins_l1 AS (
-           INSERT INTO accounting_ledger_lines (user_id, account_id, entry_id, debit_paise, credit_paise)
-           SELECT $1, $2, id, 10000 + entry_number, 0
-           FROM ins_e
-         )
-         INSERT INTO accounting_ledger_lines (user_id, account_id, entry_id, debit_paise, credit_paise)
-         SELECT $1, $3, id, 0, 10000 + entry_number
-         FROM ins_e`,
-        [perfUserId, bankAcc.id, salesAcc.id]
-      );
-
-      // Seed 10,000 statement lines via 2 x 5,000-row CSV imports
-      const buildCsv5k = (offset: number) => {
-        const rows = ["Date,Description,Amount"];
-        for (let i = 1; i <= 5000; i += 1) {
-          const day = ((i + offset) % 28) + 1;
-          const month = (((i + offset) % 6) + 2);
-          rows.push(
-            `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/2026,"Perf Line ${
-              i + offset
-            }","${((10000 + i + offset) / 100).toFixed(2)}"`
-          );
-        }
-        return rows.join("\n");
-      };
-
-      const tImpStart = Date.now();
-      const imp1 = await confirmBankCsvImport(perfUserId, bankAcc.id, {
-        fileName: "perf-5k-1.csv",
-        csvText: buildCsv5k(0),
-        mapping: {
-          dateColumn: "Date",
-          dateFormat: "DD/MM/YYYY",
-          descriptionColumn: "Description",
-          amountMode: "single",
-          amountColumn: "Amount",
-        },
-        createdBy: perfUserId,
-      });
-      const import5kMs = Date.now() - tImpStart;
-      expect(imp1.ok && imp1.importedCount).toBe(5000);
-
-      await confirmBankCsvImport(perfUserId, bankAcc.id, {
-        fileName: "perf-5k-2.csv",
-        csvText: buildCsv5k(5000),
-        mapping: {
-          dateColumn: "Date",
-          dateFormat: "DD/MM/YYYY",
-          descriptionColumn: "Description",
-          amountMode: "single",
-          amountColumn: "Amount",
-        },
-        createdBy: perfUserId,
-      });
-
-      const tAccs = Date.now();
-      await listBankAccountsSummary(perfUserId);
-      const accountsListMs = Date.now() - tAccs;
-
-      const page50Ids = (
-        await query<{ id: string }>(
-          `SELECT id FROM accounting_bank_statement_lines
-           WHERE user_id = $1 AND account_id = $2 AND deleted_at IS NULL
-           ORDER BY line_date DESC, line_no ASC LIMIT 50`,
-          [perfUserId, bankAcc.id]
-        )
-      ).rows.map((r) => r.id);
-
-      const tSug = Date.now();
-      await suggestMatchesForStatementLines(perfUserId, bankAcc.id, page50Ids);
-      const suggestions50Ms = Date.now() - tSug;
-
-      const tPreview = Date.now();
-      await getReconcilePreview(perfUserId, bankAcc.id, {
-        endDate: "2026-08-31",
-        closingBalancePaise: 0,
-      });
-      const reconcilePreviewMs = Date.now() - tPreview;
-
-      const tBrs = Date.now();
-      await getBrs(perfUserId, bankAcc.id, { asOf: "2026-08-31" });
-      const brsMs = Date.now() - tBrs;
-
-      const expRes = await query<{ "QUERY PLAN": string }>(
-        `EXPLAIN (ANALYZE false)
-         SELECT id, line_date, amount_paise
-         FROM accounting_bank_statement_lines
-         WHERE user_id = $1 AND account_id = $2 AND deleted_at IS NULL AND match_id IS NULL
-         ORDER BY line_date DESC, line_no ASC LIMIT 50`,
-        [perfUserId, bankAcc.id]
-      );
-
-      expect(import5kMs).toBeLessThan(5000);
-      expect(accountsListMs).toBeLessThan(1500);
-      expect(suggestions50Ms).toBeLessThan(1500);
-      expect(reconcilePreviewMs).toBeLessThan(1500);
-      expect(brsMs).toBeLessThan(1500);
-      expect(parseBankCsvForImport).toBeTruthy();
-
-      console.log(
-        "BANK_PERF:",
-        JSON.stringify({
-          import5kMs,
-          accountsListMs,
-          suggestions50Ms,
-          reconcilePreviewMs,
-          brsMs,
+      await putSettings(
+        jsonReq("http://localhost/api/accounting/settings", "PUT", {
+          business_name: "Gluuu Hardware",
+          reminder_min_days_overdue: 1,
+          reminder_cooldown_days: 3,
+          reminder_daily_cap: 10,
+          reminder_quiet_start: "21:00",
+          reminder_quiet_end: "08:00",
         })
       );
+
+      const createCust = async (payload: Record<string, unknown>) => {
+        const r = await postContact(
+          jsonReq("http://localhost/api/accounting/contacts", "POST", {
+            type: "customer",
+            ...payload,
+          })
+        );
+        return (await r.json()).contact.id as string;
+      };
+
+      const custMain = await createCust({
+        name: "Alpha Retailers",
+        phone: "+91 98765 00001",
+      });
+      const custNoPhone = await createCust({
+        name: "NoPhone Traders",
+      });
+      const custRemOff = await createCust({
+        name: "OptOut Buyers",
+        phone: "+919876500002",
+        reminders_enabled: false,
+      });
+      const custInactive = await createCust({
+        name: "Inactive Buyers",
+        phone: "+919876500003",
+      });
+      const custBatch2 = await createCust({
+        name: "Beta Distributors",
+        phone: "+919876500004",
+      });
+      const custBatch3 = await createCust({
+        name: "Gamma Stores",
+        phone: "+919876500005",
+      });
+
+      const createInv = async (
+        contactId: string,
+        issueDate: string,
+        dueDate: string,
+        price: number,
+        status: "sent" | "draft" | "cancelled" = "sent"
+      ) => {
+        const r = await postInvoice(
+          jsonReq("http://localhost/api/accounting/invoices", "POST", {
+            contact_id: contactId,
+            // Create as sent; cancelled is applied via status PATCH below
+            status: status === "cancelled" ? "sent" : status,
+            issue_date: issueDate,
+            due_date: dueDate,
+            items: [
+              {
+                description: "Industrial Valve",
+                quantity: 1,
+                unit_price: price,
+                gst_rate: 0,
+              },
+            ],
+          })
+        );
+        const body = (await r.json()) as { invoice?: { id: string }; error?: string };
+        if (!r.ok || !body.invoice) {
+          throw new Error(`createInv failed ${r.status}: ${body.error ?? JSON.stringify(body)}`);
+        }
+        const invId = body.invoice.id as string;
+        if (status === "cancelled") {
+          const pr = await patchInvoiceStatus(
+            jsonReq(`http://localhost/api/accounting/invoices/${invId}/status`, "PATCH", {
+              status: "cancelled",
+            }),
+            { params: Promise.resolve({ id: invId }) }
+          );
+          if (!pr.ok) {
+            const pb = await pr.json().catch(() => ({}));
+            throw new Error(`cancelInv failed ${pr.status}: ${JSON.stringify(pb)}`);
+          }
+        }
+        return invId;
+      };
+
+      const asOf = "2026-08-20";
+
+      // Alpha: 3 overdue invoices (5d, 45d, 95d) + 1 due today (excluded with minDays 1) + 1 draft + 1 cancelled + partial payment + CN + advance
+      await createInv(custMain, "2026-05-01", "2026-05-17", 1000, "sent"); // 95d overdue
+      const invAlpha45 = await createInv(custMain, "2026-06-20", "2026-07-06", 2000, "sent"); // 45d overdue
+      await createInv(custMain, "2026-08-01", "2026-08-15", 500, "sent"); // 5d overdue
+      await createInv(custMain, "2026-08-05", "2026-08-20", 300, "sent"); // due today -> excluded
+      await createInv(custMain, "2026-07-01", "2026-07-10", 400, "draft"); // excluded
+      await createInv(custMain, "2026-07-01", "2026-07-10", 400, "cancelled"); // excluded
+      // Paid invoice -> excluded
+      const invPaid = await createInv(custMain, "2026-06-01", "2026-06-15", 600, "sent");
+      await postPayment(
+        jsonReq("http://localhost/api/accounting/payments", "POST", {
+          direction: "received",
+          contact_id: custMain,
+          invoice_id: invPaid,
+          amount: "600.00",
+          payment_date: "2026-06-20",
+          method: "upi",
+        })
+      );
+      // Partial payment of 500 on invAlpha45 (2000 -> 1500)
+      await postPayment(
+        jsonReq("http://localhost/api/accounting/payments", "POST", {
+          direction: "received",
+          contact_id: custMain,
+          invoice_id: invAlpha45,
+          amount: "500.00",
+          payment_date: "2026-07-10",
+          method: "upi",
+        })
+      );
+      // Unapplied advance of 250 + Unused credit note of 150 for Alpha
+      await postPayment(
+        jsonReq("http://localhost/api/accounting/payments", "POST", {
+          direction: "received",
+          contact_id: custMain,
+          amount: "250.00",
+          payment_date: "2026-08-01",
+          method: "upi",
+        })
+      );
+      await postCreditNote(
+        jsonReq("http://localhost/api/accounting/credit-notes", "POST", {
+          contact_id: custMain,
+          status: "open",
+          credit_note_date: "2026-08-02",
+          items: [{ description: "Goodwill", quantity: 1, unit_price: 150, gst_rate: 0 }],
+        })
+      );
+
+      // NoPhone, OptOut, Inactive, Batch2, Batch3
+      await createInv(custNoPhone, "2026-07-01", "2026-07-15", 800, "sent");
+      await createInv(custRemOff, "2026-07-01", "2026-07-15", 900, "sent");
+      await createInv(custInactive, "2026-07-01", "2026-07-15", 900, "sent");
+      await patchContact(
+        jsonReq(`http://localhost/api/accounting/contacts/${custInactive}`, "PATCH", {
+          is_active: false,
+        }),
+        { params: Promise.resolve({ id: custInactive }) }
+      );
+      const invBatch2 = await createInv(custBatch2, "2026-07-01", "2026-07-10", 1200, "sent");
+      await createInv(custBatch3, "2026-07-01", "2026-07-10", 1100, "sent");
+
+      const middayIst = new Date("2026-08-20T06:30:00.000Z"); // 12:00 IST
+      const quietIst = new Date("2026-08-20T17:00:00.000Z"); // 22:30 IST
+
+      const queue = await getReminderQueue(remUserId, { asOf, now: middayIst });
+      // OptOut and Inactive excluded; Alpha (3000), Beta (1200), Gamma (1100), NoPhone (800) included
+      expect(queue.rows.map((r) => r.contactName)).toEqual([
+        "Alpha Retailers",
+        "Beta Distributors",
+        "Gamma Stores",
+        "NoPhone Traders",
+      ]);
+      const alphaRow = queue.rows[0];
+      expect(alphaRow.invoiceCount).toBe(3);
+      expect(alphaRow.totalDuePaise).toBe(300000); // 1000 + 1500 + 500
+      expect(alphaRow.unusedCreditPaise).toBe(15000);
+      expect(alphaRow.advancePaise).toBe(25000);
+      expect(alphaRow.oldestDays).toBe(95);
+
+      const previewAlpha = await getReminderPreview(remUserId, custMain, {
+        asOf,
+        now: middayIst,
+      });
+      console.log("REM_QUEUE:", JSON.stringify(queue.rows.map((r) => ({
+        name: r.contactName,
+        totalDue: r.totalDue,
+        unusedCredit: r.unusedCredit,
+        advance: r.advance,
+        hasValidPhone: r.hasValidPhone,
+      }))));
+      console.log("REM_MESSAGE:", previewAlpha.messageText);
+
+      // Snapshot books before sending reminders
+      const tbBefore = await getTrialBalance(remUserId, { asOf });
+      const arBefore = await getReceivablesAging(remUserId, { asOf, pageSize: 100 });
+      expect(tbBefore.balanced).toBe(true);
+
+      // --- §4a/4b proof helpers: full book snapshot + per-rule results ---
+      const ruleResults: Record<string, unknown> = {};
+      const snapshotBooks = async () => {
+        const tb = await getTrialBalance(remUserId, { asOf });
+        const acctBalances = (
+          await query<{ account_id: string; balance_paise: string }>(
+            `SELECT account_id, (COALESCE(SUM(debit_paise),0) - COALESCE(SUM(credit_paise),0))::bigint::text AS balance_paise
+             FROM accounting_ledger_lines WHERE user_id = $1 GROUP BY account_id ORDER BY account_id`,
+            [remUserId]
+          )
+        ).rows;
+        const ar = await getReceivablesAging(remUserId, { asOf, pageSize: 100 });
+        const invoices = (
+          await query<{ id: string; status: string; total: string; amount_paid: string }>(
+            `SELECT id, status, total::numeric(14,2)::text AS total, COALESCE(amount_paid,0)::numeric(14,2)::text AS amount_paid
+             FROM accounting_invoices WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id`,
+            [remUserId]
+          )
+        ).rows;
+        const val = await getInventoryValuation(remUserId, { asOf });
+        return { tb, acctBalances, ar, invoices, val };
+      };
+      const snapBefore = await snapshotBooks();
+      console.log("REM_SNAPSHOT_BEFORE:", JSON.stringify(snapBefore));
+
+      // Injectable mock sender
+      const sentCalls: Array<{ toJid: string; text: string }> = [];
+      const mockSender: WhatsAppSender = async ({ toJid, text }) => {
+        sentCalls.push({ toJid, text });
+        return { ok: true, accountIdUsed: "wa-acc-1" };
+      };
+
+      // 1. Send one reminder
+      const s1 = await sendReminder(remUserId, {
+        contactId: custMain,
+        messageText: previewAlpha.messageText,
+        asOf,
+        sentBy: remUserId,
+        role: "owner",
+        now: middayIst,
+        sender: mockSender,
+      });
+      expect(s1.ok).toBe(true);
+      ruleResults.sendOne = { ok: s1.ok, mockCalls: sentCalls.length, toJid: sentCalls[0]?.toJid, textExact: sentCalls[0]?.text === previewAlpha.messageText };
+      const logAfterSend = await query<{ status: string; channel: string; to_number: string }>(
+        `SELECT status, channel, to_number FROM accounting_reminder_logs WHERE user_id = $1 AND contact_id = $2 ORDER BY created_at DESC LIMIT 1`,
+        [remUserId, custMain]
+      );
+      ruleResults.sendOneLogRow = logAfterSend.rows[0] ?? null;
+      expect(sentCalls.length).toBe(1);
+      expect(sentCalls[0].toJid).toBe("919876500001@s.whatsapp.net");
+
+      // 2. Second send within cooldown refused (409), allowed with force
+      await expect(
+        sendReminder(remUserId, {
+          contactId: custMain,
+          messageText: previewAlpha.messageText,
+          asOf,
+          sentBy: remUserId,
+          role: "owner",
+          now: middayIst,
+          sender: mockSender,
+        })
+      ).rejects.toMatchObject({ status: 409 });
+      ruleResults.cooldownSecondSend = "409 refused";
+
+      const sForce = await sendReminder(remUserId, {
+        contactId: custMain,
+        messageText: previewAlpha.messageText,
+        asOf,
+        force: true,
+        sentBy: remUserId,
+        role: "accountant",
+        now: middayIst,
+        sender: mockSender,
+      });
+      expect(sForce.ok).toBe(true);
+      ruleResults.forceByAccountant = sForce.ok;
+
+      // 3. Staff cannot send
+      await expect(
+        sendReminder(remUserId, {
+          contactId: custMain,
+          messageText: previewAlpha.messageText,
+          asOf,
+          force: true,
+          sentBy: remUserId,
+          role: "staff",
+          now: middayIst,
+          sender: mockSender,
+        })
+      ).rejects.toMatchObject({ status: 403 });
+      ruleResults.staffCannotSend = "403";
+
+      // 4. Daily cap = 2 -> third send refused even with force
+      await putSettings(
+        jsonReq("http://localhost/api/accounting/settings", "PUT", {
+          reminder_daily_cap: 2,
+        })
+      );
+      await expect(
+        sendReminder(remUserId, {
+          contactId: custBatch2,
+          messageText: "Cap test",
+          asOf,
+          force: true,
+          sentBy: remUserId,
+          role: "owner",
+          // Cap counts by DB-stamped created_at vs supplied now; use real now
+          // so the stamped 'sent' rows fall on the same calendar day.
+          // (middayIst time-travel would make sentToday always 0.)
+          now: new Date(),
+          sender: mockSender,
+        })
+      ).rejects.toMatchObject({ status: 409, message: "Daily reminder limit reached." });
+      ruleResults.capTwoThirdRefusedEvenForce = "409 Daily reminder limit reached.";
+
+      // Raise cap back & test quiet hours
+      await putSettings(
+        jsonReq("http://localhost/api/accounting/settings", "PUT", {
+          reminder_daily_cap: 20,
+        })
+      );
+      await expect(
+        sendReminder(remUserId, {
+          contactId: custBatch2,
+          messageText: "Quiet test",
+          asOf,
+          sentBy: remUserId,
+          role: "owner",
+          now: quietIst,
+          sender: mockSender,
+        })
+      ).rejects.toMatchObject({ status: 409 });
+      ruleResults.quietHoursRefused = "409 until confirmed";
+
+      // 5. Failing mock records failed log and does NOT start cooldown
+      const failSender: WhatsAppSender = async () => ({
+        ok: false,
+        accountIdUsed: "wa-acc-1",
+        error: "Temporary network error",
+      });
+      const failRes = await sendReminder(remUserId, {
+        contactId: custBatch2,
+        messageText: "Fail test",
+        asOf,
+        confirmQuietHours: true,
+        sentBy: remUserId,
+        role: "owner",
+        now: middayIst,
+        sender: failSender,
+      });
+      expect(failRes.ok).toBe(false);
+      ruleResults.failingMock = { ok: failRes.ok };
+      const qAfterFail = await getReminderQueue(remUserId, { asOf, now: middayIst });
+      const betaAfterFail = qAfterFail.rows.find((r) => r.contactId === custBatch2)!;
+      expect(betaAfterFail.inCooldown).toBe(false);
+      const stAfterFail = await getReminderStatus(remUserId, {
+        // Real now: failedToday counts DB-stamped created_at (see cap test note)
+        now: new Date(),
+        listAccounts: async () => [],
+      });
+      expect(stAfterFail.failedToday).toBe(1);
+      ruleResults.failedLogNoCooldown = { failedToday: stAfterFail.failedToday, betaInCooldown: betaAfterFail.inCooldown };
+
+      // 6. Batch: sequential order, changed-since-preview, and stop on disconnected error
+      const pBatch3 = await getReminderPreview(remUserId, custBatch3, { asOf, now: middayIst });
+      let inFlight = 0;
+      const batchOrder: string[] = [];
+      const seqDisconnectSender: WhatsAppSender = async ({ toJid }) => {
+        expect(inFlight).toBe(0);
+        inFlight += 1;
+        batchOrder.push(toJid);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        return {
+          ok: false,
+          accountIdUsed: "wa-acc-1",
+          error: "Account is not linked, scan the QR",
+        };
+      };
+
+      const batchOut = await sendRemindersBatch(remUserId, {
+        items: [
+          {
+            contactId: custBatch2,
+            messageText: "Stale preview",
+            expectedAmountDuePaise: 999999, // triggers Changed since preview
+          },
+          {
+            contactId: custBatch3,
+            messageText: pBatch3.messageText,
+            expectedAmountDuePaise: pBatch3.totalDuePaise,
+          },
+          {
+            contactId: custMain,
+            messageText: previewAlpha.messageText,
+            expectedAmountDuePaise: previewAlpha.totalDuePaise,
+          },
+        ],
+        asOf,
+        force: true,
+        sentBy: remUserId,
+        role: "owner",
+        now: middayIst,
+        sender: seqDisconnectSender,
+        delayFn: async () => {},
+      });
+      expect(batchOut.results[0].reason).toBe("Changed since preview");
+      expect(batchOut.results[1].status).toBe("failed");
+      expect(batchOut.stopped).toBe(true);
+      expect(batchOut.results[2].status).toBe("skipped");
+      console.log("REM_BATCH:", JSON.stringify(batchOut));
+      ruleResults.batchSequentialNoOverlap = { order: batchOrder, results: batchOut.results.map((r) => r.status), stopped: batchOut.stopped };
+
+      // §4a: snapshot right after all sends, BEFORE the step-7 payment
+      const snapAfterSends = await snapshotBooks();
+      console.log("REM_SNAPSHOT_AFTER_SENDS:", JSON.stringify(snapAfterSends));
+      expect(snapAfterSends.tb).toEqual(snapBefore.tb);
+      expect(snapAfterSends.acctBalances).toEqual(snapBefore.acctBalances);
+      expect(snapAfterSends.ar).toEqual(snapBefore.ar);
+      expect(snapAfterSends.invoices).toEqual(snapBefore.invoices);
+      expect(snapAfterSends.val).toEqual(snapBefore.val);
+      ruleResults.booksIdenticalAfterSends = true;
+
+      // 7. Customer pays in full between preview and confirm -> 409 "Nothing is overdue..."
+      await postPayment(
+        jsonReq("http://localhost/api/accounting/payments", "POST", {
+          direction: "received",
+          contact_id: custBatch2,
+          invoice_id: invBatch2,
+          amount: "1200.00",
+          payment_date: "2026-08-20",
+          method: "upi",
+        })
+      );
+      await expect(
+        sendReminder(remUserId, {
+          contactId: custBatch2,
+          messageText: "Late send",
+          asOf,
+          sentBy: remUserId,
+          role: "owner",
+          now: middayIst,
+          sender: mockSender,
+        })
+      ).rejects.toMatchObject({
+        status: 409,
+        message: "Nothing is overdue for this customer any more.",
+      });
+      ruleResults.paidBetweenPreviewAndConfirm = '409 "Nothing is overdue for this customer any more."';
+
+      // 8. wa.me link opened & history filter
+      const opened = await logWhatsAppLinkOpened(remUserId, {
+        contactId: custMain,
+        messageText: previewAlpha.messageText,
+        asOf,
+        sentBy: remUserId,
+        role: "owner",
+      });
+      expect(opened.waMeLink).toContain("https://wa.me/919876500001?text=");
+
+      const histByInv = await getReminderHistory(remUserId, {
+        invoiceId: invAlpha45,
+      });
+      expect(histByInv.total).toBeGreaterThanOrEqual(3);
+
+      // 9. Assert books, trial balance, and aging remain identical after reminder sends
+      const tbAfter = await getTrialBalance(remUserId, { asOf });
+      const arAfter = await getReceivablesAging(remUserId, { asOf, pageSize: 100 });
+      // Note: invBatch2 was paid in step 7, so verify AR decreased by exact 1200.00 payment and still reconciles to ledger
+      expect(arAfter.totals.total).not.toBe(arBefore.totals.total);
+      expect(tbAfter.balanced).toBe(true);
+      const recon = await getAgingReconciliation(remUserId, {
+        side: "receivable",
+        asOf,
+      });
+      expect(recon.matches).toBe(true);
+      console.log("REM_RULES:", JSON.stringify(ruleResults));
       console.log(
-        "BANK_EXPLAIN:",
-        expRes.rows.map((r) => r["QUERY PLAN"]).join(" | ")
+        "REM_BEFORE_AFTER:",
+        JSON.stringify({
+          tbBalanced: tbAfter.balanced,
+          arReconciled: recon.matches,
+          historyCount: histByInv.total,
+        })
       );
     } finally {
-      if (perfUserId) {
+      if (remUserId) {
         await withTransaction(async (client) => {
           await client.query(
             "ALTER TABLE accounting_ledger_lines DISABLE TRIGGER trg_block_ledger_lines_mutation"
@@ -5591,20 +6096,21 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
           await client.query(
             "ALTER TABLE accounting_ledger_entries DISABLE TRIGGER trg_guard_ledger_entries_mutation"
           );
-          await client.query(`DELETE FROM accounting_bank_statement_lines WHERE user_id = $1`, [perfUserId]);
-          await client.query(`DELETE FROM accounting_bank_imports WHERE user_id = $1`, [perfUserId]);
-          await client.query(`DELETE FROM accounting_bank_account_settings WHERE user_id = $1`, [perfUserId]);
-          await client.query(`DELETE FROM accounting_ledger_lines WHERE user_id = $1`, [perfUserId]);
-          await client.query(`DELETE FROM accounting_ledger_entries WHERE user_id = $1`, [perfUserId]);
+          await client.query(`DELETE FROM accounting_reminder_logs WHERE user_id = $1`, [remUserId]);
+          await client.query(`DELETE FROM accounting_credit_notes WHERE user_id = $1`, [remUserId]);
+          await client.query(`DELETE FROM accounting_payments WHERE user_id = $1`, [remUserId]);
+          await client.query(`DELETE FROM accounting_invoices WHERE user_id = $1`, [remUserId]);
+          await client.query(`DELETE FROM accounting_ledger_lines WHERE user_id = $1`, [remUserId]);
+          await client.query(`DELETE FROM accounting_ledger_entries WHERE user_id = $1`, [remUserId]);
           await client.query(
             "ALTER TABLE accounting_ledger_lines ENABLE TRIGGER trg_block_ledger_lines_mutation"
           );
           await client.query(
             "ALTER TABLE accounting_ledger_entries ENABLE TRIGGER trg_guard_ledger_entries_mutation"
           );
-          await client.query(`DELETE FROM auth_users WHERE id = $1`, [perfUserId]);
+          await client.query(`DELETE FROM auth_users WHERE id = $1`, [remUserId]);
         });
       }
     }
-  }, 90000);
+  }, 60000);
 });

@@ -33,7 +33,7 @@ describe.skipIf(!RUN_DB)("Aging & Statement HTTP Routes", () => {
   let contactB = "";
 
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) {
+    if (!process.env.TEST_DATABASE_URL) {
       process.loadEnvFile(path.resolve(__dirname, "../../../.env"));
     }
     const u1 = await query<{ id: string }>(

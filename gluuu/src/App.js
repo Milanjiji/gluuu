@@ -1,25 +1,27 @@
-import logo from './logo.svg';
-import './App.css';
+/**
+ * App.js
+ * ------
+ * Gluuu React Native CLI app entry point.
+ *
+ * Renders the DesignTemplateScreen — the visible design template page
+ * that mirrors the web DesignSystemShowcasePage. Any AI agent working
+ * on this app should start here to understand the design system.
+ *
+ * Do NOT modify the web/Next.js side (apps/web). This file belongs to
+ * the React Native CLI project at /Volumes/Personal/gluuu/gluuu.
+ */
 
-function App() {
+import React from "react";
+import { SafeAreaView, StatusBar } from "react-native";
+import { DesignTemplateScreen } from "./screens/DesignTemplateScreen";
+
+export default function App() {
   return (
-    <div className="App">
-      <header className="App-header">
-        <img src={logo} className="App-logo" alt="logo" />
-        <p>
-          Edit <code>src/App.js</code> and save to reload.
-        </p>
-        <a
-          className="App-link"
-          href="https://reactjs.org"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Learn React
-        </a>
-      </header>
-    </div>
+    <>
+      <StatusBar barStyle="default" backgroundColor="#F8F7F9" />
+      <SafeAreaView style={{ flex: 1 }}>
+        <DesignTemplateScreen />
+      </SafeAreaView>
+    </>
   );
 }
-
-export default App;

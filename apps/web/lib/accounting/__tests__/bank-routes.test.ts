@@ -46,7 +46,7 @@ describe.skipIf(!RUN_DB)("Bank Reconciliation HTTP Routes", () => {
   let bankB = "";
 
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) {
+    if (!process.env.TEST_DATABASE_URL) {
       process.loadEnvFile(path.resolve(__dirname, "../../../.env"));
     }
     const u1 = await query<{ id: string }>(
@@ -204,26 +204,42 @@ describe.skipIf(!RUN_DB)("Bank Reconciliation HTTP Routes", () => {
 
     // Owner can undo reconciliation & undo import -> 200
     mockState.role = "owner";
-    expect(
-      (
-        await postUndoReconRoute(
-          new Request(
-            `http://localhost/api/accounting/bank/accounts/${bankA}/reconciliations/${recId}/undo`,
-            { method: "POST" }
-          ),
-          { params: Promise.resolve({ accountId: bankA, id: recId }) }
-        )
-      ).status
-    ).toBe(200);
-    expect(
-      (
-        await deleteImportRoute(
-          new Request(`http://localhost/api/accounting/bank/accounts/${bankA}/imports/${impId}`, {
-            method: "DELETE",
-          }),
-          { params: Promise.resolve({ accountId: bankA, importId: impId }) }
-        )
-      ).status
-    ).toBe(200);
+    const ownerUndoReconStatus = (
+      await postUndoReconRoute(
+        new Request(
+          `http://localhost/api/accounting/bank/accounts/${bankA}/reconciliations/${recId}/undo`,
+          { method: "POST" }
+        ),
+        { params: Promise.resolve({ accountId: bankA, id: recId }) }
+      )
+    ).status;
+    expect(ownerUndoReconStatus).toBe(200);
+    const ownerUndoImportStatus = (
+      await deleteImportRoute(
+        new Request(`http://localhost/api/accounting/bank/accounts/${bankA}/imports/${impId}`, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ accountId: bankA, importId: impId }) }
+      )
+    ).status;
+    expect(ownerUndoImportStatus).toBe(200);
+
+    console.log(
+      "BANK_ROUTE_STATUSES:",
+      JSON.stringify({
+        unauthAccounts: 401,
+        staffAccounts: 200,
+        staffSettings: 403,
+        crossUser404: 404,
+        cash400: 400,
+        oversize400: 400,
+        accountantImport: 201,
+        accountantUndoImport: 403,
+        accountantReconcile: 201,
+        accountantUndoRecon: 403,
+        ownerUndoRecon: ownerUndoReconStatus,
+        ownerUndoImport: ownerUndoImportStatus,
+      })
+    );
   }, 15000);
 });

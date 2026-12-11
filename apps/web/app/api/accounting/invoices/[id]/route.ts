@@ -74,7 +74,7 @@ export async function GET(
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) return badRequest("Invalid invoice id");
 
-  const [invRes, itemsRes, cogsRes] = await Promise.all([
+  const [invRes, itemsRes, cogsRes, lastRemRes] = await Promise.all([
     query(
       `SELECT i.*, c.name AS contact_name, c.gstin AS contact_gstin,
               e.estimate_number AS estimate_number,
@@ -115,6 +115,16 @@ export async function GET(
        LIMIT 1`,
       [userId, id]
     ),
+    query<{ created_at: string }>(
+      `SELECT created_at::text AS created_at
+       FROM accounting_reminder_logs
+       WHERE user_id = $1
+         AND $2::uuid = ANY(invoice_ids)
+         AND status IN ('sent', 'opened')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [userId, id]
+    ),
   ]);
 
   if (!invRes.rows[0]) return notFound("Invoice");
@@ -123,7 +133,10 @@ export async function GET(
 
   return NextResponse.json({
     success: true,
-    invoice: serializeInvoice(invRes.rows[0]),
+    invoice: {
+      ...serializeInvoice(invRes.rows[0]),
+      last_reminded_at: lastRemRes.rows[0]?.created_at ?? null,
+    },
     items: itemsRes.rows.map(serializeInvoiceItem),
     cogs_entry: cogsRow
       ? {

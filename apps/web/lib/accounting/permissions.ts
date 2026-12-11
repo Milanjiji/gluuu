@@ -22,6 +22,10 @@ export async function requireRole(
   return { ok: false };
 }
 
+export function canSendReminders(role: Role): boolean {
+  return role === "owner" || role === "accountant";
+}
+
 export function forbiddenResponse() {
   return NextResponse.json(
     { success: false, error: "Forbidden: insufficient role" },

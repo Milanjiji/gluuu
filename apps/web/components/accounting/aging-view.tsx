@@ -463,7 +463,15 @@ export function AgingView({ side }: { side: AgingSide }) {
                             <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--text-main)]">
                               {formatRupees(r.total)}
                             </td>
-                            <td className="py-2.5 px-3 text-right print:hidden">
+                            <td className="py-2.5 px-3 text-right print:hidden space-x-2 whitespace-nowrap">
+                              {side === "receivable" && (
+                                <Link
+                                  href={`/accounting/reminders?contactId=${r.contactId}`}
+                                  className="text-[11px] text-[#6B5B7B] hover:underline"
+                                >
+                                  Send reminder
+                                </Link>
+                              )}
                               <Link
                                 href={`/accounting/statements/${side}/${r.contactId}`}
                                 className="text-[11px] text-[#6B5B7B] hover:underline inline-flex items-center gap-1"

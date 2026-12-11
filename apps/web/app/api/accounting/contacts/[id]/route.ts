@@ -22,6 +22,7 @@ import {
   getOpeningBalanceDate,
   repostSource,
 } from "@/lib/accounting/postings";
+import { normalizeWhatsAppNumber } from "@/lib/accounting/reminders-math";
 
 const updateContactSchema = z
   .object({
@@ -38,6 +39,8 @@ const updateContactSchema = z
         { message: "Invalid email address" }
       ),
     phone: optionalTrimmedString,
+    whatsapp_number: optionalTrimmedString,
+    reminders_enabled: z.boolean().optional(),
     gstin: optionalGstinSchema,
     pan: optionalTrimmedString,
     billing_address: optionalTrimmedString,
@@ -99,6 +102,14 @@ export async function PATCH(
   }
 
   const d = parsed.data;
+  if (d.phone) {
+    const chk = normalizeWhatsAppNumber(d.phone);
+    if (!chk.ok) return badRequest(chk.error);
+  }
+  if (d.whatsapp_number) {
+    const chk = normalizeWhatsAppNumber(d.whatsapp_number);
+    if (!chk.ok) return badRequest(`WhatsApp number: ${chk.error}`);
+  }
   if (d.is_active === false) {
     const ownerCheck = await requireRole(["owner"]);
     if (!ownerCheck.ok) return forbiddenResponse();
@@ -150,6 +161,8 @@ export async function PATCH(
       if (d.name !== undefined) pushField("name", d.name);
       if (d.email !== undefined) pushField("email", d.email);
       if (d.phone !== undefined) pushField("phone", d.phone);
+      if (d.whatsapp_number !== undefined) pushField("whatsapp_number", d.whatsapp_number);
+      if (d.reminders_enabled !== undefined) pushField("reminders_enabled", d.reminders_enabled);
       if (d.gstin !== undefined) pushField("gstin", d.gstin);
       if (d.pan !== undefined) pushField("pan", d.pan);
       if (d.billing_address !== undefined) pushField("billing_address", d.billing_address);

@@ -21,6 +21,7 @@ import {
   getOpeningBalanceDate,
   postEntry,
 } from "@/lib/accounting/postings";
+import { normalizeWhatsAppNumber } from "@/lib/accounting/reminders-math";
 
 const createContactSchema = z.object({
   type: z.enum(["customer", "vendor", "both"]),
@@ -36,6 +37,8 @@ const createContactSchema = z.object({
       { message: "Invalid email address" }
     ),
   phone: optionalTrimmedString,
+  whatsapp_number: optionalTrimmedString,
+  reminders_enabled: z.boolean().optional().default(true),
   gstin: optionalGstinSchema,
   pan: optionalTrimmedString,
   billing_address: optionalTrimmedString,
@@ -138,6 +141,14 @@ export async function POST(request: Request) {
   }
 
   const d = parsed.data;
+  if (d.phone) {
+    const chk = normalizeWhatsAppNumber(d.phone);
+    if (!chk.ok) return badRequest(chk.error);
+  }
+  if (d.whatsapp_number) {
+    const chk = normalizeWhatsAppNumber(d.whatsapp_number);
+    if (!chk.ok) return badRequest(`WhatsApp number: ${chk.error}`);
+  }
   let openingPaise: number;
   try {
     openingPaise = toPaise(d.opening_balance);
@@ -159,10 +170,10 @@ export async function POST(request: Request) {
     const contact = await withTransaction(async (client) => {
       const res = await client.query<{ id: string; [key: string]: unknown }>(
         `INSERT INTO accounting_contacts (
-           user_id, type, name, email, phone, gstin, pan,
+           user_id, type, name, email, phone, whatsapp_number, reminders_enabled, gstin, pan,
            billing_address, shipping_address, opening_balance, opening_balance_side, is_active
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, TRUE)
          RETURNING *`,
         [
           userId,
@@ -170,6 +181,8 @@ export async function POST(request: Request) {
           d.name,
           d.email ?? null,
           d.phone ?? null,
+          d.whatsapp_number ?? null,
+          d.reminders_enabled ?? true,
           d.gstin ?? null,
           d.pan ?? null,
           d.billing_address ?? null,

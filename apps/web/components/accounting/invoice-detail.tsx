@@ -528,6 +528,19 @@ export function InvoiceDetail({
             <div className="text-xs text-[#6C6877] font-mono space-y-0.5 pt-1">
               <div>Issue Date: {formatIsoDate(invoice.issue_date)}</div>
               <div>Due Date: {formatIsoDate(invoice.due_date)}</div>
+              {(invoice as unknown as { last_reminded_at?: string | null }).last_reminded_at && (
+                <div>
+                  Last reminded on{" "}
+                  <Link
+                    href={`/accounting/reminders?tab=history&invoiceId=${invoice.id}`}
+                    className="text-[#6B5B7B] underline"
+                  >
+                    {String(
+                      (invoice as unknown as { last_reminded_at?: string | null }).last_reminded_at
+                    ).slice(0, 10)}
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         </div>

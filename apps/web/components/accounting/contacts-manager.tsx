@@ -29,6 +29,8 @@ interface AccountingContact {
   name: string;
   email: string | null;
   phone: string | null;
+  whatsapp_number?: string | null;
+  reminders_enabled?: boolean;
   gstin: string | null;
   pan: string | null;
   billing_address: string | null;
@@ -42,6 +44,8 @@ interface ContactFormState {
   name: string;
   type: ContactType;
   phone: string;
+  whatsapp_number: string;
+  reminders_enabled: boolean;
   email: string;
   gstin: string;
   pan: string;
@@ -55,6 +59,8 @@ const EMPTY_FORM: ContactFormState = {
   name: "",
   type: "customer",
   phone: "",
+  whatsapp_number: "",
+  reminders_enabled: true,
   email: "",
   gstin: "",
   pan: "",
@@ -220,6 +226,8 @@ export function ContactsManager() {
       name: contact.name,
       type: contact.type,
       phone: contact.phone || "",
+      whatsapp_number: contact.whatsapp_number || "",
+      reminders_enabled: contact.reminders_enabled ?? true,
       email: contact.email || "",
       gstin: contact.gstin || "",
       pan: contact.pan || "",
@@ -291,6 +299,8 @@ export function ContactsManager() {
         name: trimmedName,
         type: form.type,
         phone: form.phone.trim() || null,
+        whatsapp_number: form.whatsapp_number.trim() || null,
+        reminders_enabled: form.reminders_enabled,
         email: form.email.trim() || null,
         gstin: form.gstin.trim() ? form.gstin.trim().toUpperCase() : null,
         pan: form.pan.trim() ? form.pan.trim().toUpperCase() : null,
@@ -527,12 +537,26 @@ export function ContactsManager() {
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         {(c.type === "customer" || c.type === "both") && (
-                          <Link
-                            href={`/accounting/statements/receivable/${c.id}`}
-                            className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[#6B5B7B]"
-                          >
-                            Statement
-                          </Link>
+                          <>
+                            <Link
+                              href={`/accounting/statements/receivable/${c.id}`}
+                              className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[#6B5B7B]"
+                            >
+                              Statement
+                            </Link>
+                            <Link
+                              href={`/accounting/reminders?contactId=${c.id}`}
+                              className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[#6B5B7B]"
+                            >
+                              Send reminder
+                            </Link>
+                            <Link
+                              href={`/accounting/reminders?tab=history&contactId=${c.id}`}
+                              className="px-2 py-1 text-[11px] rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)]"
+                            >
+                              Reminder history
+                            </Link>
+                          </>
                         )}
                         {(c.type === "vendor" || c.type === "both") && (
                           <Link
@@ -716,6 +740,36 @@ export function ContactsManager() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
+                    WhatsApp Number (optional override)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.whatsapp_number}
+                    onChange={(e) =>
+                      setForm({ ...form, whatsapp_number: e.target.value })
+                    }
+                    placeholder="Same as phone if blank"
+                    className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-main)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.reminders_enabled}
+                      onChange={(e) =>
+                        setForm({ ...form, reminders_enabled: e.target.checked })
+                      }
+                      className="rounded-[2px]"
+                    />
+                    <span>Payment reminders enabled</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
                     Phone
                   </label>
                   <input
@@ -737,6 +791,36 @@ export function ContactsManager() {
                     placeholder="billing@company.in"
                     className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    WhatsApp Number (optional override)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.whatsapp_number}
+                    onChange={(e) =>
+                      setForm({ ...form, whatsapp_number: e.target.value })
+                    }
+                    placeholder="Same as phone if blank"
+                    className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-main)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.reminders_enabled}
+                      onChange={(e) =>
+                        setForm({ ...form, reminders_enabled: e.target.checked })
+                      }
+                      className="rounded-[2px]"
+                    />
+                    <span>Payment reminders enabled</span>
+                  </label>
                 </div>
               </div>
 

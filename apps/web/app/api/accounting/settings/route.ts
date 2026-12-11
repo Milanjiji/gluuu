@@ -11,6 +11,13 @@ import {
 } from "@/lib/accounting/ledger";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import {
+  DEFAULT_REMINDER_LINE_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
+  REMINDER_LINE_PLACEHOLDERS,
+  REMINDER_PLACEHOLDERS,
+} from "@/lib/accounting/reminders-config";
+import { validatePlaceholders } from "@/lib/accounting/reminders-math";
+import {
   badRequest,
   optionalGstinSchema,
   optionalTrimmedString,
@@ -58,6 +65,24 @@ const settingsSchema = z.object({
   estimate_validity_days: z.number().int().min(1).max(365).optional(),
   estimate_default_terms: optionalTrimmedString,
   timezone: z.string().trim().min(1).max(100).optional(),
+  reminder_template: z.string().trim().min(1, "Reminder template cannot be empty").max(3500).optional(),
+  reminder_line_template: z
+    .string()
+    .trim()
+    .min(1, "Reminder line template cannot be empty")
+    .max(500)
+    .optional(),
+  reminder_min_days_overdue: z.number().int().min(0).max(365).optional(),
+  reminder_cooldown_days: z.number().int().min(0).max(60).optional(),
+  reminder_daily_cap: z.number().int().min(1).max(100).optional(),
+  reminder_quiet_start: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "reminder_quiet_start must be HH:MM")
+    .optional(),
+  reminder_quiet_end: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "reminder_quiet_end must be HH:MM")
+    .optional(),
 });
 
 export async function GET() {
@@ -101,6 +126,26 @@ export async function PUT(request: Request) {
   }
 
   const d = parsed.data;
+
+  if (d.reminder_template !== undefined) {
+    const check = validatePlaceholders(d.reminder_template, REMINDER_PLACEHOLDERS);
+    if (!check.ok) {
+      return badRequest(
+        `Unknown placeholder(s) in reminder_template: ${check.unknown.map((u) => `{${u}}`).join(", ")}`
+      );
+    }
+  }
+  if (d.reminder_line_template !== undefined) {
+    const check = validatePlaceholders(
+      d.reminder_line_template,
+      REMINDER_LINE_PLACEHOLDERS
+    );
+    if (!check.ok) {
+      return badRequest(
+        `Unknown placeholder(s) in reminder_line_template: ${check.unknown.map((u) => `{${u}}`).join(", ")}`
+      );
+    }
+  }
 
   await ensureDefaultAccounts(userId);
 
@@ -239,9 +284,11 @@ export async function PUT(request: Request) {
            financial_year_start_month, currency, default_payment_terms_days,
            lock_date, opening_balance_date, business_state, gst_registration_type,
            estimate_prefix, estimate_next_number, estimate_validity_days, estimate_default_terms,
-           timezone
+           timezone,
+           reminder_template, reminder_line_template, reminder_min_days_overdue,
+           reminder_cooldown_days, reminder_daily_cap, reminder_quiet_start, reminder_quiet_end
          )
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'))
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'), COALESCE($25, $32), COALESCE($26, $33), COALESCE($27, 1), COALESCE($28, 3), COALESCE($29, 20), COALESCE($30::time, '21:00'::time), COALESCE($31::time, '08:00'::time))
          ON CONFLICT (user_id) DO UPDATE SET
            business_name = COALESCE($2, accounting_settings.business_name),
            business_address = COALESCE($3, accounting_settings.business_address),
@@ -262,6 +309,13 @@ export async function PUT(request: Request) {
            estimate_validity_days = COALESCE($21, accounting_settings.estimate_validity_days),
            estimate_default_terms = CASE WHEN $23::boolean THEN $22 ELSE accounting_settings.estimate_default_terms END,
            timezone = COALESCE($24, accounting_settings.timezone),
+           reminder_template = COALESCE($25, accounting_settings.reminder_template),
+           reminder_line_template = COALESCE($26, accounting_settings.reminder_line_template),
+           reminder_min_days_overdue = COALESCE($27, accounting_settings.reminder_min_days_overdue),
+           reminder_cooldown_days = COALESCE($28, accounting_settings.reminder_cooldown_days),
+           reminder_daily_cap = COALESCE($29, accounting_settings.reminder_daily_cap),
+           reminder_quiet_start = COALESCE($30::time, accounting_settings.reminder_quiet_start),
+           reminder_quiet_end = COALESCE($31::time, accounting_settings.reminder_quiet_end),
            deleted_at = NULL,
            updated_at = NOW()
          RETURNING *`,
@@ -290,6 +344,15 @@ export async function PUT(request: Request) {
           d.estimate_default_terms ?? null,
           estimateDefaultTermsProvided,
           d.timezone ?? null,
+          d.reminder_template ?? null,
+          d.reminder_line_template ?? null,
+          d.reminder_min_days_overdue ?? null,
+          d.reminder_cooldown_days ?? null,
+          d.reminder_daily_cap ?? null,
+          d.reminder_quiet_start ?? null,
+          d.reminder_quiet_end ?? null,
+          DEFAULT_REMINDER_TEMPLATE,
+          DEFAULT_REMINDER_LINE_TEMPLATE,
         ]
       );
 

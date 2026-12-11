@@ -9,6 +9,13 @@ import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { GSTIN_REGEX } from "@/components/accounting/format";
 import { INDIAN_STATES } from "@/lib/accounting/indian-states";
+import {
+  DEFAULT_REMINDER_LINE_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
+  REMINDER_LINE_PLACEHOLDERS,
+  REMINDER_PLACEHOLDERS,
+} from "@/lib/accounting/reminders-config";
+import { renderReminderText } from "@/lib/accounting/reminders-math";
 
 interface SettingsPayload {
   business_name: string;
@@ -28,6 +35,13 @@ interface SettingsPayload {
   estimate_next_number: string;
   estimate_validity_days: string;
   estimate_default_terms: string;
+  reminder_template: string;
+  reminder_line_template: string;
+  reminder_min_days_overdue: string;
+  reminder_cooldown_days: string;
+  reminder_daily_cap: string;
+  reminder_quiet_start: string;
+  reminder_quiet_end: string;
 }
 
 const DEFAULT_FORM: SettingsPayload = {
@@ -48,6 +62,13 @@ const DEFAULT_FORM: SettingsPayload = {
   estimate_next_number: "1",
   estimate_validity_days: "15",
   estimate_default_terms: "",
+  reminder_template: DEFAULT_REMINDER_TEMPLATE,
+  reminder_line_template: DEFAULT_REMINDER_LINE_TEMPLATE,
+  reminder_min_days_overdue: "1",
+  reminder_cooldown_days: "3",
+  reminder_daily_cap: "20",
+  reminder_quiet_start: "21:00",
+  reminder_quiet_end: "08:00",
 };
 
 const STATE_OPTIONS = [
@@ -111,6 +132,13 @@ export function AccountingSettingsManager() {
             estimate_next_number?: number;
             estimate_validity_days?: number;
             estimate_default_terms?: string | null;
+            reminder_template?: string | null;
+            reminder_line_template?: string | null;
+            reminder_min_days_overdue?: number | null;
+            reminder_cooldown_days?: number | null;
+            reminder_daily_cap?: number | null;
+            reminder_quiet_start?: string | null;
+            reminder_quiet_end?: string | null;
           };
           error?: string;
         };
@@ -150,6 +178,18 @@ export function AccountingSettingsManager() {
             estimate_next_number: String(s.estimate_next_number ?? 1),
             estimate_validity_days: String(s.estimate_validity_days ?? 15),
             estimate_default_terms: s.estimate_default_terms || "",
+            reminder_template: s.reminder_template || DEFAULT_REMINDER_TEMPLATE,
+            reminder_line_template:
+              s.reminder_line_template || DEFAULT_REMINDER_LINE_TEMPLATE,
+            reminder_min_days_overdue: String(s.reminder_min_days_overdue ?? 1),
+            reminder_cooldown_days: String(s.reminder_cooldown_days ?? 3),
+            reminder_daily_cap: String(s.reminder_daily_cap ?? 20),
+            reminder_quiet_start: s.reminder_quiet_start
+              ? String(s.reminder_quiet_start).slice(0, 5)
+              : "21:00",
+            reminder_quiet_end: s.reminder_quiet_end
+              ? String(s.reminder_quiet_end).slice(0, 5)
+              : "08:00",
           };
           setForm(loaded);
           setSavedSnapshot(loaded);
@@ -251,6 +291,22 @@ export function AccountingSettingsManager() {
         estimate_next_number: estNextNum,
         estimate_validity_days: estValidityDays,
         estimate_default_terms: form.estimate_default_terms.trim() || null,
+        reminder_template: form.reminder_template,
+        reminder_line_template: form.reminder_line_template,
+        reminder_min_days_overdue: Math.max(
+          0,
+          Math.min(365, parseInt(form.reminder_min_days_overdue || "1", 10) || 0)
+        ),
+        reminder_cooldown_days: Math.max(
+          0,
+          Math.min(60, parseInt(form.reminder_cooldown_days || "3", 10) || 0)
+        ),
+        reminder_daily_cap: Math.max(
+          1,
+          Math.min(100, parseInt(form.reminder_daily_cap || "20", 10) || 20)
+        ),
+        reminder_quiet_start: form.reminder_quiet_start || "21:00",
+        reminder_quiet_end: form.reminder_quiet_end || "08:00",
       };
 
       const res = await fetch("/api/accounting/settings", {
@@ -683,6 +739,160 @@ export function AccountingSettingsManager() {
                   </Link>
                 </p>
               </div>
+            </div>
+          </section>
+
+          {/* Payment Reminders (WhatsApp) */}
+          <section className="p-5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-4">
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              Payment Reminders (WhatsApp)
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Min days overdue
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  disabled={role !== "owner"}
+                  value={form.reminder_min_days_overdue}
+                  onChange={(e) =>
+                    setForm({ ...form, reminder_min_days_overdue: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Cooldown (days)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  disabled={role !== "owner"}
+                  value={form.reminder_cooldown_days}
+                  onChange={(e) =>
+                    setForm({ ...form, reminder_cooldown_days: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Daily cap (1–100)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  disabled={role !== "owner"}
+                  value={form.reminder_daily_cap}
+                  onChange={(e) =>
+                    setForm({ ...form, reminder_daily_cap: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Quiet hours start
+                </label>
+                <input
+                  type="time"
+                  disabled={role !== "owner"}
+                  value={form.reminder_quiet_start}
+                  onChange={(e) =>
+                    setForm({ ...form, reminder_quiet_start: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Quiet hours end
+                </label>
+                <input
+                  type="time"
+                  disabled={role !== "owner"}
+                  value={form.reminder_quiet_end}
+                  onChange={(e) =>
+                    setForm({ ...form, reminder_quiet_end: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[var(--text-main)]">
+                Message template
+              </label>
+              <textarea
+                rows={5}
+                disabled={role !== "owner"}
+                value={form.reminder_template}
+                onChange={(e) =>
+                  setForm({ ...form, reminder_template: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+              />
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Placeholders:{" "}
+                {REMINDER_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[var(--text-main)]">
+                Per-invoice line template
+              </label>
+              <input
+                type="text"
+                disabled={role !== "owner"}
+                value={form.reminder_line_template}
+                onChange={(e) =>
+                  setForm({ ...form, reminder_line_template: e.target.value })
+                }
+                className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] disabled:opacity-60"
+              />
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Line placeholders:{" "}
+                {REMINDER_LINE_PLACEHOLDERS.map((p) => `{${p}}`).join(", ")}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                Live Preview (sample)
+              </div>
+              <pre className="p-3 text-xs whitespace-pre-wrap rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-main)]">
+                {
+                  renderReminderText({
+                    template: form.reminder_template,
+                    lineTemplate: form.reminder_line_template,
+                    customerName: "Acme Traders",
+                    businessName: form.business_name || "Our Business",
+                    asOfDate: "2026-08-20",
+                    invoices: [
+                      {
+                        id: "1",
+                        invoiceNumber: `${form.invoice_prefix || "INV-"}101`,
+                        issueDate: "2026-07-01",
+                        dueDate: "2026-07-16",
+                        duePaise: 12500050,
+                        daysOverdue: 35,
+                      },
+                    ],
+                  }).text
+                }
+              </pre>
             </div>
           </section>
 

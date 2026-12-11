@@ -60,7 +60,7 @@ describe.skipIf(!RUN_DB)("Estimates, Recurring & Scheduler HTTP Routes", () => {
   let origCronSecret: string | undefined;
 
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) {
+    if (!process.env.TEST_DATABASE_URL) {
       process.loadEnvFile(path.resolve(__dirname, "../../../.env"));
     }
     origCronSecret = process.env.CRON_SECRET;
