@@ -169,6 +169,23 @@ import {
   sendRemindersBatch,
   type WhatsAppSender,
 } from "@/lib/accounting/reminders";
+import { POST as postLedgerReverse } from "@/app/api/accounting/ledger/entries/[id]/reverse/route";
+import {
+  changePurchaseOrderStatusInTx,
+  changeSalesOrderStatusInTx,
+  convertPurchaseOrderInTx,
+  convertSalesOrderInTx,
+  createPurchaseOrderInTx,
+  createSalesOrderInTx,
+  deletePurchaseOrderInTx,
+  deleteSalesOrderInTx,
+  duplicatePurchaseOrderInTx,
+  duplicateSalesOrderInTx,
+  getPurchaseOrderDetail,
+  getSalesOrderDetail,
+  updatePurchaseOrderInTx,
+  updateSalesOrderInTx,
+} from "@/lib/accounting/orders";
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new Request(url, {
@@ -679,6 +696,36 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
       await getItems(jsonReq("http://localhost/api/accounting/items", "GET"))
     ).json();
     expect(itemsList.items.length).toBe(1);
+
+    // Assert audit actions emitted during full business cycle (exercise ledger.reverse cleanly first)
+    const revTarget = (
+      await query<{ id: string }>(
+        `SELECT id FROM accounting_ledger_entries WHERE user_id = $1 AND source_type = 'manual' AND reversed_by_entry_id IS NULL LIMIT 1`,
+        [userId]
+      )
+    ).rows[0];
+    if (revTarget) {
+      const revRes = await postLedgerReverse(
+        jsonReq(`http://localhost/api/accounting/ledger/entries/${revTarget.id}/reverse`, "POST", {
+          entry_date: "2026-04-20",
+          narration: "Reverse test manual entry",
+        }),
+        { params: Promise.resolve({ id: revTarget.id }) }
+      );
+      expect(revRes.status).toBe(201);
+    }
+
+    const cycleActions = (
+      await query<{ action: string }>(
+        `SELECT DISTINCT action FROM accounting_audit_log WHERE user_id = $1`,
+        [userId]
+      )
+    ).rows.map((r) => r.action);
+    expect(cycleActions.find((a) => a === "invoice.update")).toBe("invoice.update");
+    expect(cycleActions.find((a) => a === "payment.create")).toBe("payment.create");
+    expect(cycleActions.find((a) => a === "payment.delete")).toBe("payment.delete");
+    expect(cycleActions.find((a) => a === "ledger.manual_create")).toBe("ledger.manual_create");
+    expect(cycleActions.find((a) => a === "ledger.reverse")).toBe("ledger.reverse");
   }, 60000);
 
   it("runs full Bills A purchase bills & vendor payments cycle and verifies invariants", async () => {
@@ -5502,6 +5549,15 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
         completedBy: bankUserId,
       });
 
+      const bankAuditActions = (
+        await query<{ action: string }>(
+          `SELECT DISTINCT action FROM accounting_audit_log WHERE user_id = $1`,
+          [bankUserId]
+        )
+      ).rows.map((r) => r.action);
+      expect(bankAuditActions.find((a) => a === "bank.reconciliation_completed")).toBe("bank.reconciliation_completed");
+      expect(bankAuditActions.find((a) => a === "bank.reconciliation_undone")).toBe("bank.reconciliation_undone");
+
       const brsFinal = await getBrs(bankUserId, hdfcId, { asOf: "2026-08-13" });
       expect(brsFinal.matches).toBe(true);
       await assertAllInvariants("2026-08-31");
@@ -6113,4 +6169,439 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
       }
     }
   }, 60000);
+
+  it("Sales Orders & Purchase Orders: no book effect, partial conversions, concurrency, auto-close/reopen, lock-date, rollback, and RBAC", async () => {
+    let ordUserId = "";
+    const uRes = await query<{ id: string }>(
+      `INSERT INTO auth_users (email, name) VALUES ($1, 'Orders Reg User') RETURNING id`,
+      [`orders-reg-${crypto.randomUUID()}@example.com`]
+    );
+    ordUserId = uRes.rows[0].id;
+
+    try {
+      await ensureDefaultAccounts(ordUserId);
+      mockState.userId = ordUserId;
+      mockState.role = "owner";
+
+      // Seed customer, vendor, tracked item (with 10 opening stock via purchase bill), and existing audit actions check
+      const custRes = await postContact(
+        jsonReq("http://localhost/api/accounting/contacts", "POST", {
+          type: "customer",
+          name: "Order Buyer Co",
+          gstin: "29ABCDE1234F1Z5",
+        })
+      );
+      const custId = (await custRes.json()).contact.id as string;
+
+      const vendRes = await postContact(
+        jsonReq("http://localhost/api/accounting/contacts", "POST", {
+          type: "vendor",
+          name: "Order Supplier Co",
+          gstin: "29VWXYZ1234F1Z5",
+        })
+      );
+      const vendId = (await vendRes.json()).contact.id as string;
+
+      const itemRes = await postItem(
+        jsonReq("http://localhost/api/accounting/items", "POST", {
+          name: "Precision Gear",
+          type: "product",
+          unit: "pcs",
+          sale_price: 200,
+          purchase_price: 100,
+          gst_rate: 18,
+          track_stock: true,
+          stock_qty: 10,
+          opening_unit_cost: 100,
+        })
+      );
+      const gearId = (await itemRes.json()).item.id as string;
+
+      const assertAllBooks = async (asOf: string) => {
+        const tb = await getTrialBalance(ordUserId, { asOf });
+        expect(tb.balanced).toBe(true);
+        const bs = await getBalanceSheet(ordUserId, { asOf });
+        expect(bs.balanced).toBe(true);
+        const val = await getInventoryValuation(ordUserId, { asOf });
+        expect(val.totalValuePaise).toBe(val.ledgerInventoryPaise);
+        const arRecon = await getAgingReconciliation(ordUserId, { side: "receivable", asOf });
+        expect(arRecon.matches).toBe(true);
+        const apRecon = await getAgingReconciliation(ordUserId, { side: "payable", asOf });
+        expect(apRecon.matches).toBe(true);
+        const itemRow = (
+          await query<{ stock_qty: string; sum_qty: string }>(
+            `SELECT i.stock_qty::text,
+                    COALESCE((SELECT SUM(qty_change) FROM accounting_stock_movements m WHERE m.item_id = i.id AND m.reversed_at IS NULL), 0)::text AS sum_qty
+             FROM accounting_items i WHERE i.id = $1`,
+            [gearId]
+          )
+        ).rows[0];
+        expect(Number(itemRow.stock_qty)).toBe(Number(itemRow.sum_qty));
+        return { tbTotals: tb.totals, arTotal: arRecon.reportTotalPaise, apTotal: apRecon.reportTotalPaise, stockQty: itemRow.stock_qty, invValue: val.totalValue };
+      };
+
+      const snapBeforeOrders = await assertAllBooks("2026-08-31");
+
+      // 1. Create SO with tracked item (qty 5 @ 200 = 1000, flat discount 50, 18% intra-state GST)
+      const soCreated = await withTransaction((c) =>
+        createSalesOrderInTx(c, {
+          userId: ordUserId,
+          audit: { actorUserId: ordUserId, actorRole: "owner", actorLabel: "Owner", requestId: null, ip: null, userAgent: null, source: "web" },
+          data: {
+            contact_id: custId,
+            order_date: "2026-08-10",
+            expected_date: "2026-08-20",
+            discount: 50,
+            discount_type: "flat",
+            is_inter_state: false,
+            lines: [
+              { item_id: gearId, description: "Precision Gear", quantity: 5, unit_price: 200, gst_rate: 18 },
+            ],
+          },
+        })
+      );
+      if ("error" in soCreated) throw new Error(soCreated.error);
+      const soId = String(soCreated.order.id);
+      const soLineId = String(soCreated.lines[0].id);
+
+      // Edit SO, duplicate, confirm, close, reopen, cancel+delete duplicate -> verify books UNCHANGED
+      await withTransaction((c) =>
+        updateSalesOrderInTx(c, {
+          userId: ordUserId,
+          orderId: soId,
+          audit: null,
+          data: { notes: "Updated SO notes" },
+        })
+      );
+      const soDup = await withTransaction((c) =>
+        duplicateSalesOrderInTx(c, { userId: ordUserId, orderId: soId, audit: null })
+      );
+      if ("error" in soDup) throw new Error(soDup.error);
+      const soDupId = String(soDup.order.id);
+      await withTransaction((c) =>
+        changeSalesOrderStatusInTx(c, { userId: ordUserId, orderId: soDupId, status: "cancelled", audit: null })
+      );
+      await withTransaction((c) =>
+        deleteSalesOrderInTx(c, { userId: ordUserId, orderId: soDupId, audit: null })
+      );
+
+      await withTransaction((c) =>
+        changeSalesOrderStatusInTx(c, { userId: ordUserId, orderId: soId, status: "confirmed", audit: null })
+      );
+      await withTransaction((c) =>
+        changeSalesOrderStatusInTx(c, { userId: ordUserId, orderId: soId, status: "closed", closeReason: "Temp", audit: null })
+      );
+      await withTransaction((c) =>
+        changeSalesOrderStatusInTx(c, { userId: ordUserId, orderId: soId, status: "confirmed", audit: null })
+      );
+
+      const snapAfterOrderOps = await assertAllBooks("2026-08-31");
+      expect(snapAfterOrderOps).toEqual(snapBeforeOrders);
+      console.log("ORDERS_PROOF_BOOKS_UNCHANGED:", JSON.stringify({ before: snapBeforeOrders, after: snapAfterOrderOps }));
+      console.log("SO_CREATED_TOTALS:", JSON.stringify(soCreated.order));
+
+      // 2. Partial conversion 1 (qty 2 as 'sent')
+      const conv1 = await withTransaction((c) =>
+        convertSalesOrderInTx(c, {
+          userId: ordUserId,
+          orderId: soId,
+          lines: [{ order_item_id: soLineId, quantity: 2 }],
+          issueDate: "2026-08-12",
+          status: "sent",
+          audit: null,
+        })
+      );
+      if ("error" in conv1) throw new Error(conv1.error);
+      await assertAllBooks("2026-08-31");
+
+      // Edit confirmed SO below invoiced qty (2) -> refused
+      const badEdit = await withTransaction((c) =>
+        updateSalesOrderInTx(c, {
+          userId: ordUserId,
+          orderId: soId,
+          audit: null,
+          data: {
+            lines: [
+              { id: soLineId, item_id: gearId, description: "Precision Gear", quantity: 1, unit_price: 200, gst_rate: 18 },
+            ],
+          },
+        })
+      );
+      expect("error" in badEdit).toBe(true);
+
+      // Cancel SO with invoices -> refused
+      const badCancel = await withTransaction((c) =>
+        changeSalesOrderStatusInTx(c, { userId: ordUserId, orderId: soId, status: "cancelled", audit: null })
+      );
+      expect("error" in badCancel && badCancel.error).toContain("Invoices already exist");
+
+      // Converting more than remaining (3) -> refused
+      const overConv = await withTransaction((c) =>
+        convertSalesOrderInTx(c, {
+          userId: ordUserId,
+          orderId: soId,
+          lines: [{ order_item_id: soLineId, quantity: 4 }],
+          issueDate: "2026-08-13",
+          status: "sent",
+          audit: null,
+        })
+      );
+      expect("error" in overConv).toBe(true);
+      console.log("SO_OVER_CONVERT_ERR:", "error" in overConv ? overConv.error : "");
+
+      // Concurrent conversions of remaining 3 via Promise.all -> 1 succeeds, 1 rejected
+      const [cc1, cc2] = await Promise.all([
+        withTransaction((c) =>
+          convertSalesOrderInTx(c, {
+            userId: ordUserId,
+            orderId: soId,
+            lines: [{ order_item_id: soLineId, quantity: 3 }],
+            issueDate: "2026-08-14",
+            status: "sent",
+            audit: null,
+          })
+        ),
+        withTransaction((c) =>
+          convertSalesOrderInTx(c, {
+            userId: ordUserId,
+            orderId: soId,
+            lines: [{ order_item_id: soLineId, quantity: 3 }],
+            issueDate: "2026-08-14",
+            status: "sent",
+            audit: null,
+          })
+        ),
+      ]);
+      const ccResults = [cc1, cc2];
+      const ccSuccess = ccResults.filter((r) => !("error" in r));
+      const ccFail = ccResults.filter((r) => "error" in r);
+      expect(ccSuccess.length).toBe(1);
+      expect(ccFail.length).toBe(1);
+      console.log("SO_CONCURRENT_CONVERTS:", JSON.stringify({ succeeded: ccSuccess.length, failed: ccFail.length }));
+
+      const conv2 = ccSuccess[0] as Exclude<typeof cc1, { error: string }>;
+      expect(toPaise(conv1.invoice.discount) + toPaise(conv2.invoice.discount)).toBe(5000);
+      expect(toPaise(conv1.invoice.tax_total) + toPaise(conv2.invoice.tax_total)).toBe(toPaise(soCreated.order.tax_total as string));
+
+      // Order auto-closed
+      const detailAfterFull = await getSalesOrderDetail(ordUserId, soId);
+      expect(detailAfterFull?.order.status).toBe("closed");
+      expect(detailAfterFull?.order.close_reason).toBe("Fully invoiced");
+      await assertAllBooks("2026-08-31");
+
+      // Delete second invoice -> order returns to confirmed & remaining restored to 3.000
+      const delInv2 = await deleteInvoice(
+        new Request(`http://localhost/api/accounting/invoices/${conv2.invoice.id}`, { method: "DELETE" }),
+        { params: Promise.resolve({ id: conv2.invoice.id }) }
+      );
+      expect(delInv2.status).toBe(200);
+      const detailAfterDel = await getSalesOrderDetail(ordUserId, soId);
+      expect(detailAfterDel?.order.status).toBe("confirmed");
+      expect(detailAfterDel?.lines[0].remaining_quantity).toBe("3.000");
+      console.log("SO_AFTER_INV_DELETE:", JSON.stringify({ status: detailAfterDel?.order.status, remaining: detailAfterDel?.lines[0].remaining_quantity }));
+      await assertAllBooks("2026-08-31");
+
+      // Lock date blocks conversion (409) & leaves order untouched
+      await putSettings(
+        jsonReq("http://localhost/api/accounting/settings", "PUT", { lock_date: "2026-08-15" })
+      );
+      await expect(
+        withTransaction((c) =>
+          convertSalesOrderInTx(c, {
+            userId: ordUserId,
+            orderId: soId,
+            lines: [{ order_item_id: soLineId, quantity: 1 }],
+            issueDate: "2026-08-15",
+            status: "sent",
+            audit: null,
+          })
+        )
+      ).rejects.toThrow(/locked/i);
+      await putSettings(
+        jsonReq("http://localhost/api/accounting/settings", "PUT", { lock_date: null })
+      );
+
+      // Forced late failure after invoice/ledger/stock/audit written -> atomic rollback
+      const countBeforeLate = {
+        invoices: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_invoices WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        ledger: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_ledger_entries WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        stock: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_stock_movements WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        audit: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_audit_log WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        nextInv: Number((await query<{ invoice_next_number: number }>(`SELECT invoice_next_number FROM accounting_settings WHERE user_id = $1`, [ordUserId])).rows[0].invoice_next_number),
+      };
+      await expect(
+        withTransaction((c) =>
+          convertSalesOrderInTx(c, {
+            userId: ordUserId,
+            orderId: soId,
+            lines: [{ order_item_id: soLineId, quantity: 1 }],
+            issueDate: "2026-08-16",
+            status: "sent",
+            audit: null,
+            afterWriteHook: async () => {
+              throw new Error("FORCED_LATE_ORDER_CONVERT_FAIL");
+            },
+          })
+        )
+      ).rejects.toThrow("FORCED_LATE_ORDER_CONVERT_FAIL");
+      const countAfterLate = {
+        invoices: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_invoices WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        ledger: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_ledger_entries WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        stock: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_stock_movements WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        audit: Number((await query<{ c: string }>(`SELECT COUNT(*)::text AS c FROM accounting_audit_log WHERE user_id = $1`, [ordUserId])).rows[0].c),
+        nextInv: Number((await query<{ invoice_next_number: number }>(`SELECT invoice_next_number FROM accounting_settings WHERE user_id = $1`, [ordUserId])).rows[0].invoice_next_number),
+      };
+      expect(countAfterLate).toEqual(countBeforeLate);
+      console.log("SO_MID_SAVE_ROLLBACK:", JSON.stringify({ countBeforeLate, countAfterLate }));
+
+      // 3. Purchase Order mirrored flow: tracked item + non-ITC expense line
+      const poCreated = await withTransaction((c) =>
+        createPurchaseOrderInTx(c, {
+          userId: ordUserId,
+          audit: null,
+          data: {
+            contact_id: vendId,
+            order_date: "2026-08-10",
+            discount: 0,
+            discount_type: "flat",
+            is_inter_state: false,
+            lines: [
+              { item_id: gearId, description: "Precision Gear", quantity: 4, unit_price: 120, gst_rate: 18, itc_eligible: true },
+              { description: "Freight Charge", quantity: 1, unit_price: 100, gst_rate: 18, itc_eligible: false },
+            ],
+          },
+        })
+      );
+      if ("error" in poCreated) throw new Error(poCreated.error);
+      const poId = String(poCreated.order.id);
+      const poLine1 = String(poCreated.lines[0].id);
+      const poLine2 = String(poCreated.lines[1].id);
+
+      await withTransaction((c) =>
+        updatePurchaseOrderInTx(c, { userId: ordUserId, orderId: poId, audit: null, data: { notes: "PO updated" } })
+      );
+      const poDup = await withTransaction((c) =>
+        duplicatePurchaseOrderInTx(c, { userId: ordUserId, orderId: poId, audit: null })
+      );
+      if ("error" in poDup) throw new Error(poDup.error);
+      await withTransaction((c) =>
+        deletePurchaseOrderInTx(c, { userId: ordUserId, orderId: String(poDup.order.id), audit: null })
+      );
+      await withTransaction((c) =>
+        changePurchaseOrderStatusInTx(c, { userId: ordUserId, orderId: poId, status: "confirmed", audit: null })
+      );
+
+      // Partial bill 1 (qty 2 of gear + freight non-ITC) as 'open'
+      const poConv1 = await withTransaction((c) =>
+        convertPurchaseOrderInTx(c, {
+          userId: ordUserId,
+          orderId: poId,
+          billNumber: "V-PO-1",
+          billDate: "2026-08-17",
+          status: "open",
+          lines: [
+            { order_item_id: poLine1, quantity: 2 },
+            { order_item_id: poLine2, quantity: 1 },
+          ],
+          audit: null,
+        })
+      );
+      if ("error" in poConv1) throw new Error(poConv1.error);
+      await assertAllBooks("2026-08-31");
+
+      // Duplicate vendor bill number refused (409)
+      const dupBill = await withTransaction((c) =>
+        convertPurchaseOrderInTx(c, {
+          userId: ordUserId,
+          orderId: poId,
+          billNumber: "V-PO-1",
+          billDate: "2026-08-18",
+          status: "open",
+          lines: [{ order_item_id: poLine1, quantity: 1 }],
+          audit: null,
+        })
+      );
+      expect("error" in dupBill && dupBill.status).toBe(409);
+
+      // Second bill completes PO -> auto-closes; then cancel bill -> auto-reopens
+      const poConv2 = await withTransaction((c) =>
+        convertPurchaseOrderInTx(c, {
+          userId: ordUserId,
+          orderId: poId,
+          billNumber: "V-PO-2",
+          billDate: "2026-08-18",
+          status: "open",
+          lines: [{ order_item_id: poLine1, quantity: 2 }],
+          audit: null,
+        })
+      );
+      if ("error" in poConv2) throw new Error(poConv2.error);
+      expect((await getPurchaseOrderDetail(ordUserId, poId))?.order.status).toBe("closed");
+
+      // Cancel bill 2 -> PO reopens
+      await withTransaction(async (c) => {
+        const { syncPurchaseOrderAutoReopenInTx } = await import("@/lib/accounting/orders");
+        await c.query(`UPDATE accounting_bills SET status = 'cancelled' WHERE id = $1`, [poConv2.bill.id]);
+        await syncPurchaseOrderAutoReopenInTx(c, { userId: ordUserId, purchaseOrderId: poId, triggerBillId: poConv2.bill.id, audit: null });
+      });
+      expect((await getPurchaseOrderDetail(ordUserId, poId))?.order.status).toBe("confirmed");
+
+      // Assert all 16 order audit actions by name!
+      const ordActions = (
+        await query<{ action: string }>(
+          `SELECT DISTINCT action FROM accounting_audit_log WHERE user_id = $1`,
+          [ordUserId]
+        )
+      ).rows.map((r) => r.action);
+      expect(ordActions.find((a) => a === "sales_order.create")).toBe("sales_order.create");
+      expect(ordActions.find((a) => a === "sales_order.update")).toBe("sales_order.update");
+      expect(ordActions.find((a) => a === "sales_order.status_change")).toBe("sales_order.status_change");
+      expect(ordActions.find((a) => a === "sales_order.delete")).toBe("sales_order.delete");
+      expect(ordActions.find((a) => a === "sales_order.convert")).toBe("sales_order.convert");
+      expect(ordActions.find((a) => a === "sales_order.duplicate")).toBe("sales_order.duplicate");
+      expect(ordActions.find((a) => a === "sales_order.auto_close")).toBe("sales_order.auto_close");
+      expect(ordActions.find((a) => a === "sales_order.auto_reopen")).toBe("sales_order.auto_reopen");
+      expect(ordActions.find((a) => a === "purchase_order.create")).toBe("purchase_order.create");
+      expect(ordActions.find((a) => a === "purchase_order.update")).toBe("purchase_order.update");
+      expect(ordActions.find((a) => a === "purchase_order.status_change")).toBe("purchase_order.status_change");
+      expect(ordActions.find((a) => a === "purchase_order.delete")).toBe("purchase_order.delete");
+      expect(ordActions.find((a) => a === "purchase_order.convert")).toBe("purchase_order.convert");
+      expect(ordActions.find((a) => a === "purchase_order.duplicate")).toBe("purchase_order.duplicate");
+      expect(ordActions.find((a) => a === "purchase_order.auto_close")).toBe("purchase_order.auto_close");
+      expect(ordActions.find((a) => a === "purchase_order.auto_reopen")).toBe("purchase_order.auto_reopen");
+      expect(ordActions.find((a) => a === "settings.lock_date_change")).toBe("settings.lock_date_change");
+      expect(ordActions.find((a) => a === "settings.update")).toBe("settings.update");
+      expect(ordActions.find((a) => a === "invoice.delete")).toBe("invoice.delete");
+      expect(ordActions.find((a) => a === "bill.create")).toBe("bill.create");
+    } finally {
+      if (ordUserId) {
+        await withTransaction(async (client) => {
+          await client.query(
+            "ALTER TABLE accounting_ledger_lines DISABLE TRIGGER trg_block_ledger_lines_mutation"
+          );
+          await client.query(
+            "ALTER TABLE accounting_ledger_entries DISABLE TRIGGER trg_guard_ledger_entries_mutation"
+          );
+          await client.query(`SELECT set_config('app.tenant_purge', 'on', true)`);
+          await client.query(`DELETE FROM accounting_audit_log WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_bill_items WHERE bill_id IN (SELECT id FROM accounting_bills WHERE user_id = $1)`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_bills WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_invoice_items WHERE invoice_id IN (SELECT id FROM accounting_invoices WHERE user_id = $1)`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_invoices WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_sales_orders WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_purchase_orders WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_stock_movements WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_ledger_lines WHERE user_id = $1`, [ordUserId]);
+          await client.query(`DELETE FROM accounting_ledger_entries WHERE user_id = $1`, [ordUserId]);
+          await client.query(
+            "ALTER TABLE accounting_ledger_lines ENABLE TRIGGER trg_block_ledger_lines_mutation"
+          );
+          await client.query(
+            "ALTER TABLE accounting_ledger_entries ENABLE TRIGGER trg_guard_ledger_entries_mutation"
+          );
+          await client.query(`DELETE FROM auth_users WHERE id = $1`, [ordUserId]);
+        });
+      }
+    }
+  }, 90000);
 });

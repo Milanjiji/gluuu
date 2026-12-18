@@ -10,5 +10,5 @@
  * Do NOT hardcode colors, border-radius, or spacing in components.
  */
 
-export { COLORS, RADIUS, SPACING, TYPOGRAPHY, SHADOW, MOTION } from "./tokens";
+export { COLORS, RADIUS, SPACING, TYPOGRAPHY, FONTS, TEXT_STYLES, SHADOW, MOTION, EASING } from "./tokens";
 export { lightTheme, darkTheme, themes } from "./theme";

@@ -49,6 +49,8 @@ interface BillRecord {
   is_inter_state: boolean;
   notes: string | null;
   posted_entry_id: string | null;
+  purchase_order_id?: string | null;
+  purchase_order_number?: string | null;
 }
 
 interface BillLineRecord {
@@ -270,6 +272,15 @@ export function BillDetail({
               <span className="px-2 py-0.5 text-[11px] font-mono font-semibold rounded-[2px] bg-rose-500/10 text-rose-600">
                 Amount Due: {formatINR(balanceDue)}
               </span>
+            )}
+            {bill.purchase_order_id && (
+              <Link
+                href={`/accounting/purchase-orders/${bill.purchase_order_id}`}
+                className="px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B]/20 inline-flex items-center gap-1"
+              >
+                <span>Created from order {bill.purchase_order_number || "View"}</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
             )}
           </div>
 

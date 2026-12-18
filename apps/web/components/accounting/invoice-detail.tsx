@@ -57,6 +57,8 @@ interface InvoiceRecord {
   terms: string | null;
   estimate_id?: string | null;
   estimate_number?: string | null;
+  sales_order_id?: string | null;
+  sales_order_number?: string | null;
   recurring_profile_id?: string | null;
   recurring_profile_name?: string | null;
 }
@@ -393,6 +395,15 @@ export function InvoiceDetail({
                 className="px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B]/20 inline-flex items-center gap-1"
               >
                 <span>Created from estimate {invoice.estimate_number || "View"}</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            )}
+            {invoice.sales_order_id && (
+              <Link
+                href={`/accounting/sales-orders/${invoice.sales_order_id}`}
+                className="px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B]/20 inline-flex items-center gap-1"
+              >
+                <span>Created from order {invoice.sales_order_number || "View"}</span>
                 <ExternalLink className="w-3 h-3" />
               </Link>
             )}

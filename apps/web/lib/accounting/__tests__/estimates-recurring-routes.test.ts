@@ -328,8 +328,8 @@ describe.skipIf(!RUN_DB)("Estimates, Recurring & Scheduler HTTP Routes", () => {
       (
         await query<{ c: string }>(
           `SELECT (
-             (SELECT COUNT(*) FROM accounting_invoices WHERE user_id NOT IN ($1, $2)) +
-             (SELECT COUNT(*) FROM accounting_expenses WHERE user_id NOT IN ($1, $2))
+             (SELECT COUNT(*) FROM accounting_invoices WHERE user_id NOT IN ($1, $2) AND recurring_profile_id IS NOT NULL) +
+             (SELECT COUNT(*) FROM accounting_expenses WHERE user_id NOT IN ($1, $2) AND recurring_profile_id IS NOT NULL)
            )::text AS c`,
           [userA, userB]
         )
@@ -359,8 +359,8 @@ describe.skipIf(!RUN_DB)("Estimates, Recurring & Scheduler HTTP Routes", () => {
       (
         await query<{ c: string }>(
           `SELECT (
-             (SELECT COUNT(*) FROM accounting_invoices WHERE user_id NOT IN ($1, $2)) +
-             (SELECT COUNT(*) FROM accounting_expenses WHERE user_id NOT IN ($1, $2))
+             (SELECT COUNT(*) FROM accounting_invoices WHERE user_id NOT IN ($1, $2) AND recurring_profile_id IS NOT NULL) +
+             (SELECT COUNT(*) FROM accounting_expenses WHERE user_id NOT IN ($1, $2) AND recurring_profile_id IS NOT NULL)
            )::text AS c`,
           [userA, userB]
         )

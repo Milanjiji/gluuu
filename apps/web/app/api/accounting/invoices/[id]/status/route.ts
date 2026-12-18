@@ -19,6 +19,11 @@ import { buildInvoicePosting, repostSource } from "@/lib/accounting/postings";
 import { applyInvoiceStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
+import {
+  syncSalesOrderAutoCloseInTx,
+  syncSalesOrderAutoReopenInTx,
+  validateInvoiceAgainstSalesOrderInTx,
+} from "@/lib/accounting/orders";
 import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
 
 const statusSchema = z.object({
@@ -61,9 +66,10 @@ export async function PATCH(
         discount: string | number;
         discount_type: "flat" | "percent";
         is_inter_state: boolean;
+        sales_order_id: string | null;
       }>(
         `SELECT id, invoice_number, contact_id, status, issue_date::text AS issue_date,
-                discount, discount_type, is_inter_state
+                discount, discount_type, is_inter_state, sales_order_id
          FROM accounting_invoices
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -190,10 +196,47 @@ export async function PATCH(
         [id, userId, nextStatus, postedEntryId]
       );
 
+      const auditCtx = await buildAuditContext(request);
+
+      if (inv.sales_order_id && inv.status === "cancelled" && nextStatus !== "cancelled") {
+        const linesRes = await client.query<{
+          sales_order_item_id: string | null;
+          quantity: string | number;
+        }>(
+          `SELECT sales_order_item_id, quantity FROM accounting_invoice_items WHERE invoice_id = $1 AND deleted_at IS NULL`,
+          [id]
+        );
+        const val = await validateInvoiceAgainstSalesOrderInTx(client, {
+          userId,
+          salesOrderId: inv.sales_order_id,
+          excludeInvoiceId: id,
+          lines: linesRes.rows.map((l) => ({
+            sales_order_item_id: l.sales_order_item_id,
+            quantity: Number(l.quantity),
+          })),
+        });
+        if (!val.ok) return { status: val.status, error: val.error };
+      }
+
       if (nextStatus === "cancelled") {
         await revertLinkedEstimateOnInvoiceCancelOrDelete(client, {
           userId,
           invoiceId: id,
+        });
+        if (inv.sales_order_id) {
+          await syncSalesOrderAutoReopenInTx(client, {
+            userId,
+            salesOrderId: inv.sales_order_id,
+            triggerInvoiceId: id,
+            audit: auditCtx,
+          });
+        }
+      } else if (inv.sales_order_id) {
+        await syncSalesOrderAutoCloseInTx(client, {
+          userId,
+          salesOrderId: inv.sales_order_id,
+          triggerInvoiceId: id,
+          audit: auditCtx,
         });
       }
 
@@ -205,7 +248,7 @@ export async function PATCH(
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
-      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: 'invoice.status_change', entityType: 'invoice', entityId: id, entityLabel: inv.invoice_number, before: { status: inv.status }, after: { status: nextStatus }, summary: `Status changed from ${inv.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
+      await recordAudit(client, { userId, actor: auditCtx, action: 'invoice.status_change', entityType: 'invoice', entityId: id, entityLabel: inv.invoice_number, before: { status: inv.status }, after: { status: nextStatus }, summary: `Status changed from ${inv.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
       return { invoice: serializeInvoice(updated.rows[0]), warnings };
     });
 

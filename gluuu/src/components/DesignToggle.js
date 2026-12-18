@@ -1,57 +1,80 @@
 /**
- * DesignToggle.js
- * ---------------
- * Gluuu design system toggle / switch (React Native CLI).
- *
- * - Rectangular track with rounded-[2px] outer container
- * - 2px radius thumb (no pill shape)
- * - Active background: Gold (#F2C14E) or Dusty Purple (#6B5B7B)
+ * DesignToggle — web: button w-11(44) h-6(24) rounded-[2px] border;
+ * thumb w-5(20) h-5(20) rounded-[2px] bg-white shadow; off bg border-subtle,
+ * on bg gold or purple; thumb translate off 2px / on 22px. Disabled 50%.
+ * Animated 150ms with cubic-bezier(.16,1,.3,1). NOT a pill.
  */
+import React, { useEffect, useRef } from "react";
+import { Animated, Easing, Pressable, StyleSheet } from "react-native";
+import { COLORS, MOTION, RADIUS, SHADOW } from "../design";
+import { themes } from "../design/theme";
 
-import React, { useState } from "react";
-import { View, TouchableOpacity, StyleSheet } from "react-native";
-import { COLORS, RADIUS, SPACING } from "../design";
+const TRACK_W = 44;
+const TRACK_H = 24;
+const THUMB = 20;
+const OFF_X = 2;
+const ON_X = TRACK_W - THUMB - 2; // 22
 
 export const DesignToggle = ({
-  value = false,
+  value,
   onValueChange,
-  activeColor = COLORS.gold,
+  variant = "gold",
+  disabled = false,
   theme = "light",
-  style,
+  accessibilityLabel,
 }) => {
-  const isDark = theme === "dark";
-  const trackBg = value
-    ? activeColor
-    : isDark ? COLORS.charcoalSubtleDark : COLORS.borderSubtleLight;
+  const t = themes[theme] || themes.light;
+  const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: value ? 1 : 0,
+      duration: MOTION.color,
+      easing: Easing.bezier(0.16, 1, 0.3, 1),
+      useNativeDriver: false,
+    }).start();
+  }, [value, anim]);
+
+  const bg = value ? (variant === "purple" ? COLORS.dustyPurple : COLORS.gold) : t.borderSubtle;
+  const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [OFF_X, ON_X] });
 
   return (
-    <TouchableOpacity
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled, checked: !!value }}
+      disabled={disabled}
+      hitSlop={10}
       onPress={() => onValueChange && onValueChange(!value)}
-      style={[styles.track, { backgroundColor: trackBg }, style]}
+      style={[styles.track, { backgroundColor: bg, borderColor: value ? "transparent" : t.borderSubtle, opacity: disabled ? 0.5 : 1 }]}
     >
-      <View style={[
-        styles.thumb,
-        { backgroundColor: value ? "#FFFFFF" : COLORS.textMuted },
-        value ? { left: "auto", right: 2 } : { left: 2, right: "auto" },
-      ]} />
-    </TouchableOpacity>
+      <Animated.View
+        style={[
+          styles.thumb,
+          { transform: [{ translateX }] },
+          value ? styles.thumbOnShadow : null,
+        ]}
+      />
+    </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
   track: {
-    width: 44,
-    height: 22,
+    width: TRACK_W,
+    height: TRACK_H,
     borderRadius: RADIUS,
+    borderWidth: 1,
     justifyContent: "center",
-    paddingHorizontal: 2,
-    alignItems: "center",
   },
   thumb: {
-    width: 18,
-    height: 18,
+    width: THUMB,
+    height: THUMB,
     borderRadius: RADIUS,
+    backgroundColor: "#FFFFFF",
+    ...SHADOW.sm,
   },
+  thumbOnShadow: {},
 });
 
 DesignToggle.displayName = "DesignToggle";

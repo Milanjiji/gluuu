@@ -1,144 +1,165 @@
 /**
- * DesignDropdown.js
- * -----------------
- * Gluuu custom dropdown / select menu (React Native CLI).
- *
- * - AVOIDS native OS picker popups (which carry wide OS rounded curves)
- * - Custom dropdown container with rounded-[2px], crisp 1px border
- * - Tight p-1 padding, sharp rounded-[2px] items
- * - Hover state via active background (#6B5B7B/10)
- * - Active checkmark
+ * DesignDropdown — custom 2px menu (NEVER native select).
+ * Web: label text-xs medium; trigger px-3 py-2 text-sm border subtle
+ * bg-surface, chevron rotates 180deg; menu p-1(4) border subtle
+ * bg-surface shadow-lg, items px-2.5 py-1.5 text-xs, hover/selected
+ * bg #6B5B7B@10% + 3px left bar, check icon on selected. Helper 11px muted.
  */
-
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  Platform,
-} from "react-native";
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from "../design";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { COLORS, MOTION, RADIUS, SHADOW, SPACING, TEXT_STYLES } from "../design";
+import { themes } from "../design/theme";
 
 export const DesignDropdown = ({
   label,
+  helperText,
+  options = [],
   value,
-  items, // [{ label: string, value: string }]
-  onValueChange,
+  onChange,
+  placeholder = "Select...",
+  disabled = false,
   theme = "light",
   style,
 }) => {
-  const isDark = theme === "dark";
-  const [isOpen, setIsOpen] = useState(false);
-  const selectedItem = items.find((i) => i.value === value);
+  const t = themes[theme] || themes.light;
+  const [open, setOpen] = useState(false);
+  const [pressedKey, setPressedKey] = useState(null);
+  const chevron = useRef(new Animated.Value(0)).current;
+  const menuAnim = useRef(new Animated.Value(0)).current;
 
-  const borderColor = isOpen
-    ? COLORS.dustyPurple
-    : isDark ? COLORS.borderSubtleDark : COLORS.borderSubtleLight;
+  useEffect(() => {
+    Animated.timing(chevron, {
+      toValue: open ? 1 : 0,
+      duration: MOTION.color,
+      easing: Easing.bezier(0.16, 1, 0.3, 1),
+      useNativeDriver: true,
+    }).start();
+    if (open) {
+      menuAnim.setValue(0);
+      Animated.timing(menuAnim, {
+        toValue: 1,
+        duration: MOTION.enter,
+        easing: Easing.bezier(0.16, 1, 0.3, 1),
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [open, chevron, menuAnim]);
+
+  const selected = options.find((o) => o.value === value);
+  const rotate = chevron.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] });
+  const menuOpacity = menuAnim;
+  const menuTranslateY = menuAnim.interpolate({ inputRange: [0, 1], outputRange: [-4, 0] });
+
+  const handleSelect = (opt) => {
+    if (onChange) onChange(opt.value);
+    setOpen(false);
+  };
 
   return (
-    <View style={[styles.wrapper, style]}>
-      <TouchableOpacity
-        onPress={() => setIsOpen(!isOpen)}
-        style={[
+    <View style={[styles.container, style]}>
+      {label ? <Text style={[TEXT_STYLES.label, { color: t.textMain, marginBottom: 6 }]}>{label}</Text> : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label || placeholder}
+        accessibilityState={{ disabled, expanded: open }}
+        disabled={disabled}
+        hitSlop={4}
+        onPress={() => setOpen((v) => !v)}
+        style={({ pressed }) => [
           styles.trigger,
           {
-            borderColor,
-            backgroundColor: isDark ? COLORS.bgSurfaceDark : COLORS.bgSurfaceLight,
+            backgroundColor: t.bgSurface,
+            borderColor: open ? COLORS.dustyPurple : t.borderSubtle,
+            opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
           },
         ]}
       >
-        <Text style={[styles.triggerText, { color: isDark ? COLORS.textMainDark : COLORS.textMainLight }]}>
-          {selectedItem ? selectedItem.label : label}
+        <Text
+          numberOfLines={1}
+          style={[
+            TEXT_STYLES.input,
+            { color: selected ? t.textMain : t.textFaint, flex: 1 },
+          ]}
+        >
+          {selected ? selected.label : placeholder}
         </Text>
-      </TouchableOpacity>
-
-      {isOpen && (
-        <View style={[styles.menu, { borderColor: isDark ? COLORS.borderSubtleDark : COLORS.borderSubtleLight }]}>
-          <FlatList
-            data={items}
-            renderItem={({ item }) => {
-              const isSelected = item.value === value;
-              return (
-                <TouchableOpacity
-                  onPress={() => {
-                    onValueChange(item.value);
-                    setIsOpen(false);
-                  }}
+        <Animated.Text style={[styles.chevron, { color: t.textMuted, transform: [{ rotate }] }]}>\u25BC</Animated.Text>
+      </Pressable>
+      {open ? (
+        <Animated.View
+          style={[
+            styles.menu,
+            { backgroundColor: t.bgSurface, borderColor: t.borderSubtle, opacity: menuOpacity, transform: [{ translateY: menuTranslateY }] },
+          ]}
+        >
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            const isPressed = pressedKey === opt.value;
+            return (
+              <Pressable
+                key={String(opt.value)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                onPress={() => handleSelect(opt)}
+                onPressIn={() => setPressedKey(opt.value)}
+                onPressOut={() => setPressedKey(null)}
+                style={[
+                  styles.item,
+                  (isSelected || isPressed) && { backgroundColor: "rgba(107,91,123,0.10)" },
+                ]}
+              >
+                {isSelected ? <View style={styles.leftBar} /> : <View style={styles.barSpacer} />}
+                <Text
+                  numberOfLines={1}
                   style={[
-                    styles.item,
-                    isSelected && {
-                      backgroundColor: `${COLORS.dustyPurple}1A`,
-                      borderLeftWidth: 3,
-                      borderLeftColor: COLORS.dustyPurple,
-                    },
+                    TEXT_STYLES.buttonSm,
+                    { color: isSelected ? COLORS.dustyPurple : t.textMain, flex: 1, fontWeight: isSelected ? "600" : "400" },
                   ]}
                 >
-                  <Text style={[
-                    styles.itemText,
-                    isSelected && { color: COLORS.dustyPurple, fontWeight: "700" },
-                  ]}>
-                    {item.label}
-                    {isSelected && "  ✓"}
-                  </Text>
-                </TouchableOpacity>
-              );
-            }}
-            keyExtractor={(item) => item.value}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.menuContent}
-            ListEmptyComponent={null}
-          />
-        </View>
-      )}
+                  {opt.label}
+                  {opt.description ? <Text style={[TEXT_STYLES.helper, { color: t.textMuted }]}>  \u00B7 {opt.description}</Text> : null}
+                </Text>
+                {isSelected ? <Text style={[styles.check, { color: COLORS.dustyPurple }]}>\u2713</Text> : null}
+              </Pressable>
+            );
+          })}
+        </Animated.View>
+      ) : null}
+      {helperText ? <Text style={[TEXT_STYLES.helper, { color: t.textMuted, marginTop: 6 }]}>{helperText}</Text> : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  wrapper: {
-    marginBottom: SPACING.md,
-  },
+  container: { marginBottom: SPACING.md },
   trigger: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    borderWidth: 1,
-    borderRadius: RADIUS,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
-    minHeight: 44,
-  },
-  triggerText: {
-    fontSize: TYPOGRAPHY.md,
-    flex: 1,
-  },
-  menu: {
-    borderWidth: 1,
     borderRadius: RADIUS,
-    marginTop: SPACING.xs,
-    backgroundColor: "#FFFFFF",
-    elevation: 8,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
+    borderWidth: 1,
+    minHeight: 38,
   },
-  menuContent: {
+  chevron: { fontSize: 10, marginLeft: SPACING.sm },
+  menu: {
+    marginTop: 4,
     padding: SPACING.xs,
+    borderRadius: RADIUS,
+    borderWidth: 1,
+    ...SHADOW.lg,
   },
   item: {
     flexDirection: "row",
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.sm,
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: RADIUS,
-    borderLeftWidth: 0,
+    minHeight: 32,
   },
-  itemText: {
-    fontSize: TYPOGRAPHY.sm,
-    flex: 1,
-  },
+  leftBar: { width: 3, alignSelf: "stretch", backgroundColor: COLORS.dustyPurple, borderRadius: RADIUS, marginRight: 8 },
+  barSpacer: { width: 3, marginRight: 8 },
+  check: { fontSize: 12, fontWeight: "700", marginLeft: SPACING.sm },
 });
 
 DesignDropdown.displayName = "DesignDropdown";

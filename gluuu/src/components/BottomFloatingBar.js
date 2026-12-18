@@ -1,141 +1,88 @@
 /**
- * BottomFloatingBar.js
- * --------------------
- * Gluuu bottom floating navigation bar (React Native CLI).
- * Mobile-only component — does not exist in the web design system,
- * added specifically for the RN app per product requirement.
- *
- * - Bottom tab navigation with 3-5 destinations
- * - Optional Floating Action Button (FAB) centered above the bar
- * - Active tab: Gold (#F2C14E) fill / Dusty Purple accent
- * - Inactive tab: muted text
- * - Strict 2px border radius on all buttons
+ * BottomFloatingBar — RN bottom tab bar (no web equivalent).
+ * h-14(56) border-t subtle bg-surface; tab: icon 20 + label 11;
+ * active: gold@8% bg, purple semibold label. FAB 44 gold (circular
+ * per product spec — sole radius exception) charcoal "+". Safe-area aware.
  */
-
 import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet, Dimensions } from "react-native";
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from "../design";
-
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { COLORS, SPACING, TEXT_STYLES } from "../design";
+import { themes } from "../design/theme";
 
 const TABS = [
-  { id: "dashboard", label: "Dashboard", icon: "\u{1F3E0}" },
-  { id: "whatsapp", label: "WhatsApp", icon: "\u{1F4AC}" },
-  { id: "accounting", label: "Accounting", icon: "\u{1F9EE}" },
+  { id: "home", label: "Home", glyph: "\u25CE" },
+  { id: "search", label: "Search", glyph: "\u2315" },
+  { id: "create", label: "Create" },
+  { id: "wallet", label: "Wallet", glyph: "\u25A2" },
+  { id: "profile", label: "Profile", glyph: "\u25C9" },
 ];
 
-export const BottomFloatingBar = ({ activeTab, onTabPress, showFAB = false, onFABPress }) => {
-  const isSmallScreen = SCREEN_WIDTH < 768;
-
-  if (!isSmallScreen) return null;
-
+export const BottomFloatingBar = ({ activeTab = "home", onTabPress, onCreatePress, theme = "light" }) => {
+  const t = themes[theme] || themes.light;
   return (
-    <View style={styles.container}>
-      {showFAB && (
-        <TouchableOpacity
-          onPress={onFABPress}
-          style={styles.fab}
-        >
-          <Text style={styles.fabText}>+</Text>
-        </TouchableOpacity>
-      )}
-
-      <View style={styles.bar}>
-        {TABS.map((tab) => {
-          const active = tab.id === activeTab;
+    <View style={[styles.container, { backgroundColor: t.bgSurface, borderTopColor: t.borderSubtle }]}>
+      {TABS.map((tab) => {
+        if (tab.id === "create") {
           return (
-            <TouchableOpacity
+            <Pressable
               key={tab.id}
-              onPress={() => onTabPress && onTabPress(tab.id)}
-              style={[
-                styles.tab,
-                active && styles.tabActive,
-              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Create"
+              hitSlop={6}
+              onPress={onCreatePress}
+              style={({ pressed }) => [styles.fab, { backgroundColor: pressed ? COLORS.goldHover : COLORS.gold, transform: [{ scale: pressed ? 0.96 : 1 }] }]}
             >
-              <View style={styles.tabContent}>
-                <Text style={styles.tabIcon}>{tab.icon}</Text>
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                  {tab.label}
-                </Text>
-              </View>
-            </TouchableOpacity>
+              <Text style={styles.fabText}>+</Text>
+            </Pressable>
           );
-        })}
-      </View>
+        }
+        const isActive = activeTab === tab.id;
+        return (
+          <Pressable
+            key={tab.id}
+            accessibilityRole="tab"
+            accessibilityLabel={tab.label}
+            accessibilityState={{ selected: isActive }}
+            hitSlop={4}
+            onPress={() => onTabPress && onTabPress(tab.id)}
+            style={({ pressed }) => [
+              styles.tab,
+              { backgroundColor: isActive ? "rgba(242,193,78,0.08)" : pressed ? "rgba(107,91,123,0.08)" : "transparent" },
+            ]}
+          >
+            <Text style={[styles.tabIcon, { color: isActive ? COLORS.dustyPurple : t.textFaint }]}>{tab.glyph}</Text>
+            <Text style={[TEXT_STYLES.helper, { color: isActive ? COLORS.dustyPurple : t.textMuted, fontWeight: isActive ? "600" : "400" }]}>{tab.label}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    position: "relative",
-    flexDirection: "column",
-    alignItems: "center",
-    paddingBottom: SPACING.xxl,
-  },
-  fab: {
-    position: "absolute",
-    top: -14,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.gold,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-  },
-  fabText: {
-    color: COLORS.charcoal,
-    fontSize: TYPOGRAPHY.lg,
-    fontWeight: "800",
-  },
-  bar: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    alignItems: "center",
-    width: "100%",
-    maxWidth: 500,
     height: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: SPACING.xs,
     borderTopWidth: 1,
-    borderTopColor: COLORS.borderSubtleLight,
-    backgroundColor: COLORS.bgSurfaceLight,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 8,
+    paddingBottom: Platform.OS === "ios" ? 4 : 0,
   },
   tab: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    gap: 2,
     paddingVertical: SPACING.xs,
-    borderRadius: RADIUS,
+    borderRadius: 2,
   },
-  tabActive: {
-    backgroundColor: `${COLORS.gold}15`,
+  tabIcon: { fontSize: 19, lineHeight: 22 },
+  fab: {
+    width: 44, height: 44, borderRadius: 22,
+    alignItems: "center", justifyContent: "center",
+    marginHorizontal: SPACING.xs,
   },
-  tabContent: {
-    alignItems: "center",
-  },
-  tabIcon: {
-    fontSize: TYPOGRAPHY.lg,
-    marginBottom: 2,
-  },
-  tabLabel: {
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "600",
-    color: COLORS.textMuted,
-  },
-  tabLabelActive: {
-    color: COLORS.dustyPurple,
-  },
+  fabText: { color: COLORS.charcoal, fontSize: 24, lineHeight: 28, fontWeight: "300" },
 });
 
 BottomFloatingBar.displayName = "BottomFloatingBar";

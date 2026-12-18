@@ -25,6 +25,7 @@ import {
 import { applyInvoiceStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { revertLinkedEstimateOnInvoiceCancelOrDelete } from "@/lib/accounting/invoices";
+import { syncSalesOrderAutoReopenInTx } from "@/lib/accounting/orders";
 import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
 const invoiceLineSchema = z.object({
@@ -78,10 +79,12 @@ export async function GET(
     query(
       `SELECT i.*, c.name AS contact_name, c.gstin AS contact_gstin,
               e.estimate_number AS estimate_number,
+              so.order_number AS sales_order_number,
               rp.name AS recurring_profile_name
        FROM accounting_invoices i
        LEFT JOIN accounting_contacts c ON c.id = i.contact_id
        LEFT JOIN accounting_estimates e ON e.id = i.estimate_id AND e.deleted_at IS NULL
+       LEFT JOIN accounting_sales_orders so ON so.id = i.sales_order_id AND so.deleted_at IS NULL
        LEFT JOIN accounting_recurring_profiles rp ON rp.id = i.recurring_profile_id AND rp.deleted_at IS NULL
        WHERE i.id = $1 AND i.user_id = $2 AND i.deleted_at IS NULL
        LIMIT 1`,
@@ -464,6 +467,7 @@ export async function DELETE(
       const invRes = await client.query<{
         id: string;
         issue_date: string;
+        sales_order_id: string | null;
       }>(
         `SELECT *, issue_date::text AS issue_date
          FROM accounting_invoices
@@ -514,6 +518,16 @@ export async function DELETE(
         invoiceId: id,
       });
 
+      const auditCtx = await buildAuditContext(_request);
+      if (inv.sales_order_id) {
+        await syncSalesOrderAutoReopenInTx(client, {
+          userId,
+          salesOrderId: inv.sales_order_id,
+          triggerInvoiceId: id,
+          audit: auditCtx,
+        });
+      }
+
       const affectedItems = new Set<string>();
       await applyInvoiceStock(client, {
         userId,
@@ -521,7 +535,7 @@ export async function DELETE(
         affectedItemsOut: affectedItems,
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "invoice.delete", entityType: "invoice", entityId: id, entityLabel: id, before: { ...inv }, summary: `Invoice ${id} deleted` });
+      await recordAudit(client, { userId, actor: auditCtx, action: "invoice.delete", entityType: "invoice", entityId: id, entityLabel: id, before: { ...inv }, summary: `Invoice ${id} deleted` });
       return { ok: true as const };
     });
 

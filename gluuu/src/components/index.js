@@ -20,4 +20,4 @@ export { DesignSidebar } from "./DesignSidebar";
 export { BottomFloatingBar } from "./BottomFloatingBar";
 export { DesignHeader } from "./DesignHeader";
 export { DesignModal } from "./DesignModal";
-export { DesignToast } from "./DesignToast";
+export { DesignToast, useToasts } from "./DesignToast";

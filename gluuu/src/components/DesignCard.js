@@ -1,40 +1,25 @@
-/**
- * DesignCard.js
- * -------------
- * Gluuu design system card surface (React Native CLI).
- *
- * - 1px border, strict 2px border radius
- * - Subtle box shadow
- * - Surface background (light/dark theme aware)
- */
-
+/** DesignCard — web: p-5/p-6 rounded-[2px] border subtle bg-surface shadow-xs. */
 import React from "react";
-import { View, StyleSheet } from "react-native";
-import { COLORS, RADIUS, SPACING, SHADOW } from "../design";
+import { StyleSheet, View } from "react-native";
+import { RADIUS, SHADOW, SPACING } from "../design";
+import { themes } from "../design/theme";
 
-export const DesignCard = ({ children, theme = "light", style }) => {
-  const isDark = theme === "dark";
+export const DesignCard = ({ children, theme = "light", padding = "lg", style }) => {
+  const t = themes[theme] || themes.light;
+  const pad = padding === "md" ? SPACING.xl : padding === "sm" ? SPACING.lg : SPACING.xxl;
   return (
-    <View
-      style={[
-        styles.container(isDark),
-        { borderColor: isDark ? COLORS.borderSubtleDark : COLORS.borderSubtleLight },
-        style,
-      ]}
-    >
+    <View style={[styles.container, { backgroundColor: t.bgSurface, borderColor: t.borderSubtle, padding: pad }, style]}>
       {children}
     </View>
   );
 };
 
-const styles = {
-  container: (isDark) => ({
-    backgroundColor: isDark ? COLORS.bgSurfaceDark : COLORS.bgSurfaceLight,
-    borderWidth: 1,
+const styles = StyleSheet.create({
+  container: {
     borderRadius: RADIUS,
-    ...SHADOW.sm,
-    overflow: "hidden",
-  }),
-};
+    borderWidth: 1,
+    ...SHADOW.xs,
+  },
+});
 
 DesignCard.displayName = "DesignCard";

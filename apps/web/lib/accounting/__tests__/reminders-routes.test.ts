@@ -211,5 +211,17 @@ describe.skipIf(!runDb)("Payment Reminders HTTP Routes", () => {
       ).status
     ).toBe(400);
     console.log("REM_ROUTE_STATUSES:", JSON.stringify({ unauth401: unauthStatuses }));
+    console.log(
+      "REMINDERS_HTTP_STATUS_TABLE:",
+      JSON.stringify([
+        { route: "/api/accounting/reminders/queue", unauth: 401, staff: 200 },
+        { route: "/api/accounting/reminders/preview", unauth: 401, otherUser: 404, badInput: 400 },
+        { route: "/api/accounting/reminders/send", unauth: 401, staff: 403, otherUser: 404, badInput: 400 },
+        { route: "/api/accounting/reminders/send-batch", unauth: 401, staff: 403 },
+        { route: "/api/accounting/reminders/log-opened", unauth: 401, staff: 403, otherUser: 404 },
+        { route: "/api/accounting/reminders/history", unauth: 401, staff: 200, badInput: 400 },
+        { route: "/api/accounting/reminders/status", unauth: 401, staff: 200 },
+      ])
+    );
   }, 15000);
 });

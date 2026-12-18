@@ -31,6 +31,7 @@ import {
 import { applyBillStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
+import { syncPurchaseOrderAutoReopenInTx } from "@/lib/accounting/orders";
 
 const billLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
@@ -83,9 +84,11 @@ export async function GET(
 
   const [billRes, itemsRes, paymentsRes, allocRes] = await Promise.all([
     query(
-      `SELECT b.*, c.name AS contact_name, c.gstin AS contact_gstin
+      `SELECT b.*, c.name AS contact_name, c.gstin AS contact_gstin,
+              po.order_number AS purchase_order_number
        FROM accounting_bills b
        LEFT JOIN accounting_contacts c ON c.id = b.contact_id
+       LEFT JOIN accounting_purchase_orders po ON po.id = b.purchase_order_id AND po.deleted_at IS NULL
        WHERE b.id = $1 AND b.user_id = $2 AND b.deleted_at IS NULL
        LIMIT 1`,
       [id, userId]
@@ -596,6 +599,16 @@ export async function DELETE(
         [id]
       );
 
+      const auditCtx = await buildAuditContext(_request);
+      if ((bill as { purchase_order_id?: string | null }).purchase_order_id) {
+        await syncPurchaseOrderAutoReopenInTx(client, {
+          userId,
+          purchaseOrderId: String((bill as { purchase_order_id?: string | null }).purchase_order_id),
+          triggerBillId: id,
+          audit: auditCtx,
+        });
+      }
+
       const affectedItems = new Set<string>();
       await applyBillStock(client, {
         userId,
@@ -603,7 +616,7 @@ export async function DELETE(
         affectedItemsOut: affectedItems,
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "bill.delete", entityType: "bill", entityId: id, before: { ...bill }, summary: `Bill ${id} deleted` });
+      await recordAudit(client, { userId, actor: auditCtx, action: "bill.delete", entityType: "bill", entityId: id, before: { ...bill }, summary: `Bill ${id} deleted` });
 
       return { ok: true as const };
     });

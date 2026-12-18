@@ -19,7 +19,9 @@ function parseParams(url: URL): AuditListParams | { error: string } {
   let limitNum: number | undefined;
   if (limitRaw !== null) {
     limitNum = Number(limitRaw);
-    if (!Number.isFinite(limitNum) || limitNum < 1) return { error: "Invalid limit" };
+    if (!Number.isFinite(limitNum) || limitNum < 1 || limitNum > 100) {
+      return { error: "Limit must be between 1 and 100" };
+    }
   }
   return {
     from, to, actorUserId, entityId,

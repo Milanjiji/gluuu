@@ -43,6 +43,7 @@ accounting module so a new developer (or agent) can continue safely.
 | 021 | `021_reminders.sql` | Reminder logs + settings columns |
 | 022 | `022_reminder_queue_index.sql` | Reminder queue index |
 | 023 | `023_audit_log.sql` | Immutable accounting audit trail (see §4) |
+| 024 | `024_orders.sql` | Sales orders, purchase orders, and invoice/bill links (see §7) |
 
 ## 3. Money & posting rules (do not break)
 
@@ -122,6 +123,35 @@ Known limits:
   to hook.
 - The audit UI is owner-only by design (403 for accountant/staff); there
   is no per-accountant read model.
+- **"One user = one business" limitation:** Today `auth_users.id` is used
+  directly as `user_id` on every accounting table (`user_id` = tenant scope
+  AND actor). Supporting multiple staff/accountant logins per business will
+  require a `businesses` + `business_memberships(business_id, user_id, role)`
+  model where documents scope by `business_id` while `actor_user_id` on
+  `accounting_audit_log` continues to record the individual user who performed
+  the action.
+
+## 7. Sales Orders & Purchase Orders (migration 024)
+
+- **No ledger, stock, or lock-date effect on orders:** Creating, editing,
+  confirming, closing, cancelling, duplicating, or deleting an order writes
+  only to `accounting_sales_orders` / `accounting_purchase_orders` (+ their
+  item tables) and `accounting_audit_log`.
+- **Shared conversion path:** `convertSalesOrderInTx` calls `createInvoiceInTx`
+  and `convertPurchaseOrderInTx` calls `createBillInTx` inside the same
+  transaction (`FOR UPDATE` on the order row), inheriting numbering, math,
+  posting, stock, valuation, and lock-date enforcement (`409` on locked dates).
+- **Derived fulfilment:** `invoiced_quantity` / `billed_quantity` and
+  `remaining_quantity` are derived from live non-deleted, non-cancelled
+  linked invoice/bill lines (drafts count). Partial conversions spread the
+  remaining order discount using `computePartialConversionDiscountPaise` so
+  all parts sum to the order totals in integer paise.
+- **Auto-close / auto-reopen:** Completing all remaining quantities closes
+  the order (`sales_order.auto_close` / `purchase_order.auto_close`); deleting
+  or cancelling a linked invoice/bill reopens a closed order (`*.auto_reopen`).
+- **Audit actions:** `sales_order.create`, `.update`, `.status_change`,
+  `.delete`, `.convert`, `.duplicate`, `.auto_close`, `.auto_reopen`, and
+  the corresponding 8 `purchase_order.*` actions.
 
 ## 5. Tests & commands
 

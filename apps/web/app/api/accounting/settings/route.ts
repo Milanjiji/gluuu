@@ -84,6 +84,11 @@ const settingsSchema = z.object({
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "reminder_quiet_end must be HH:MM")
     .optional(),
+  sales_order_prefix: z.string().trim().min(1).max(20).optional(),
+  sales_order_next_number: z.number().int().min(1).optional(),
+  purchase_order_prefix: z.string().trim().min(1).max(20).optional(),
+  purchase_order_next_number: z.number().int().min(1).optional(),
+  order_default_terms: optionalTrimmedString,
 });
 
 export async function GET() {
@@ -209,6 +214,7 @@ export async function PUT(request: Request) {
   const openingDateProvided = d.opening_balance_date !== undefined;
   const businessStateProvided = d.business_state !== undefined;
   const estimateDefaultTermsProvided = d.estimate_default_terms !== undefined;
+  const orderDefaultTermsProvided = d.order_default_terms !== undefined;
 
   if (d.estimate_next_number !== undefined || d.estimate_prefix !== undefined) {
     const curEstRes = await query<{
@@ -293,9 +299,11 @@ export async function PUT(request: Request) {
            estimate_prefix, estimate_next_number, estimate_validity_days, estimate_default_terms,
            timezone,
            reminder_template, reminder_line_template, reminder_min_days_overdue,
-           reminder_cooldown_days, reminder_daily_cap, reminder_quiet_start, reminder_quiet_end
+           reminder_cooldown_days, reminder_daily_cap, reminder_quiet_start, reminder_quiet_end,
+           sales_order_prefix, sales_order_next_number, purchase_order_prefix,
+           purchase_order_next_number, order_default_terms
          )
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'), COALESCE($25, $32), COALESCE($26, $33), COALESCE($27, 1), COALESCE($28, 3), COALESCE($29, 20), COALESCE($30::time, '21:00'::time), COALESCE($31::time, '08:00'::time))
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'), COALESCE($25, $32), COALESCE($26, $33), COALESCE($27, 1), COALESCE($28, 3), COALESCE($29, 20), COALESCE($30::time, '21:00'::time), COALESCE($31::time, '08:00'::time), COALESCE($34, 'SO-'), COALESCE($35, 1), COALESCE($36, 'PO-'), COALESCE($37, 1), $38)
          ON CONFLICT (user_id) DO UPDATE SET
            business_name = COALESCE($2, accounting_settings.business_name),
            business_address = COALESCE($3, accounting_settings.business_address),
@@ -323,6 +331,11 @@ export async function PUT(request: Request) {
            reminder_daily_cap = COALESCE($29, accounting_settings.reminder_daily_cap),
            reminder_quiet_start = COALESCE($30::time, accounting_settings.reminder_quiet_start),
            reminder_quiet_end = COALESCE($31::time, accounting_settings.reminder_quiet_end),
+           sales_order_prefix = COALESCE($34, accounting_settings.sales_order_prefix),
+           sales_order_next_number = COALESCE($35, accounting_settings.sales_order_next_number),
+           purchase_order_prefix = COALESCE($36, accounting_settings.purchase_order_prefix),
+           purchase_order_next_number = COALESCE($37, accounting_settings.purchase_order_next_number),
+           order_default_terms = CASE WHEN $39::boolean THEN $38 ELSE accounting_settings.order_default_terms END,
            deleted_at = NULL,
            updated_at = NOW()
          RETURNING *`,
@@ -360,6 +373,12 @@ export async function PUT(request: Request) {
           d.reminder_quiet_end ?? null,
           DEFAULT_REMINDER_TEMPLATE,
           DEFAULT_REMINDER_LINE_TEMPLATE,
+          d.sales_order_prefix ?? null,
+          d.sales_order_next_number ?? null,
+          d.purchase_order_prefix ?? null,
+          d.purchase_order_next_number ?? null,
+          d.order_default_terms ?? null,
+          orderDefaultTermsProvided,
         ]
       );
 

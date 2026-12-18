@@ -1,252 +1,118 @@
 /**
- * DesignHeader.js
- * ---------------
- * Gluuu top header (React Native CLI).
- * Mirrors the web header.tsx layout adapted for mobile.
- *
- * - Logo + brand identity (GLUUU + "2PX RADIUS" badge)
- * - Theme toggle button
- * - Notification bell with gold dot
- * - User profile / sign-in area
- * - Strict 2px border radius on all buttons
+ * DesignHeader — mirrors web components/header.tsx exactly:
+ * h-16(64) border-b subtle bg-surface; logo 32x32 purple white bold-14 G
+ * ring charcoal/10; title text-sm(14) semibold tracking-tight; micro-badge
+ * gold px-1.5 py-0.5 text-[10px] mono uppercase; subtitle text-[11px] muted;
+ * icon buttons p-2(32) border subtle muted->purple; bell dot gold circle;
+ * avatar 28x28 charcoal GOLD bold-12 initials ring subtle (web: text-[#F2C14E]);
+ * profile name text-xs(12) medium truncate; sign-in gold px-3 py-1.5 text-xs.
  */
-
 import React from "react";
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
-import { COLORS, RADIUS, SPACING, TYPOGRAPHY } from "../design";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { COLORS, RADIUS, SPACING, TEXT_STYLES } from "../design";
+import { themes } from "../design/theme";
+
+const initialsOf = (name) =>
+  (name || "U")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0] && p[0].toUpperCase())
+    .join("") || "U";
 
 export const DesignHeader = ({
-  theme = "light",
-  onThemeToggle,
-  onNotificationPress,
-  onProfilePress,
-  onSignOut,
+  title = "GLUUU",
+  subtitle = "Web Application Platform",
   userName,
-  isSignedIn = false,
+  showUser = true,
+  isDark = false,
+  onThemeToggle,
+  onBellPress,
+  onSignIn,
+  onProfilePress,
+  theme = "light",
 }) => {
-  const isDark = theme === "dark";
-  const initials = userName
-    ? userName.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase() || "").join("") || "U"
-    : "U";
-
+  const t = themes[theme] || themes.light;
+  const initials = initialsOf(userName);
+  const iconStyle = ({ pressed }) => [
+    styles.iconButton,
+    { borderColor: pressed ? COLORS.dustyPurple : t.borderSubtle, backgroundColor: t.bgSurface, opacity: pressed ? 0.9 : 1 },
+  ];
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? COLORS.bgSurfaceDark : COLORS.bgSurfaceLight }]}>
-      <View style={styles.bar}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBox}>
-            <Text style={styles.logoText}>G</Text>
-          </View>
-          <View style={styles.brandText}>
-            <Text style={styles.brandTitle}>GLUUU</Text>
-            <View style={styles.badgeRow}>
-              <Text style={styles.badgeText}>2PX RADIUS</Text>
-            </View>
-          </View>
+    <View style={[styles.container, { backgroundColor: t.bgSurface, borderBottomColor: t.borderSubtle }]}>
+      <View style={styles.left}>
+        <View style={styles.logo}>
+          <Text style={styles.logoText}>G</Text>
         </View>
-
-        <View style={styles.spacer} />
-
-        <View style={styles.actions}>
-          <TouchableOpacity
-            onPress={onThemeToggle}
-            style={[styles.actionButton, { borderColor: isDark ? COLORS.borderSubtleDark : COLORS.borderSubtleLight }]}
-          >
-            <Text style={styles.actionIcon}>{isDark ? "\u{1F319}" : "\u{1F31A}"}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity onPress={onNotificationPress} style={styles.actionButton}>
-            <View style={styles.notificationWrapper}>
-              <Text style={styles.actionIcon}>&#128277;</Text>
-              <View style={styles.notificationDot} />
+        <View>
+          <View style={styles.titleRow}>
+            <Text style={[TEXT_STYLES.brandTitle, { color: t.textMain }]}>{title}</Text>
+            <View style={styles.microBadge}>
+              <Text style={[TEXT_STYLES.microBadge, { color: COLORS.charcoal }]}>2PX RADIUS</Text>
             </View>
-          </TouchableOpacity>
-
-          {isSignedIn ? (
-            <View style={styles.profileWrapper}>
-              <TouchableOpacity onPress={onProfilePress} style={styles.profileButton}>
-                <View style={styles.avatar}>{initials}</View>
-                <Text style={styles.profileName}>{userName || "Account"}</Text>
-                <Text style={styles.settingsIcon}>&#128100;</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={onSignOut} style={styles.signoutButton}>
-                <Text style={styles.signoutText}>Log out</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity style={styles.signinButton}>
-              <Text style={styles.signinText}>Sign in</Text>
-            </TouchableOpacity>
-          )}
+          </View>
+          <Text style={[TEXT_STYLES.brandSub, { color: t.textMuted }]}>{subtitle}</Text>
         </View>
+      </View>
+      <View style={styles.right}>
+        <Pressable accessibilityRole="button" accessibilityLabel={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"} hitSlop={6} onPress={onThemeToggle} style={iconStyle}>
+          <Text style={[styles.iconGlyph, { color: isDark ? COLORS.gold : COLORS.dustyPurple }]}>{isDark ? "\u2600" : "\u263D"}</Text>
+        </Pressable>
+        <View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Notifications" hitSlop={6} onPress={onBellPress} style={iconStyle}>
+            <Text style={[styles.iconGlyph, { color: t.textMuted }]}>\uD83D\uDD14</Text>
+          </Pressable>
+          <View pointerEvents="none" style={[styles.bellDot, { backgroundColor: COLORS.gold, borderColor: t.bgSurface }]} />
+        </View>
+        {showUser && userName ? (
+          <View style={[styles.profileWrap, { borderLeftColor: t.borderSubtle }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Account settings" hitSlop={6} onPress={onProfilePress} style={({ pressed }) => [styles.profile, { opacity: pressed ? 0.7 : 1 }]}>
+              <View style={[styles.avatar, { backgroundColor: COLORS.charcoal, borderColor: t.borderSubtle }]}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </View>
+              <Text numberOfLines={1} style={[TEXT_STYLES.buttonSm, { color: t.textMain, maxWidth: 110 }]}>{userName}</Text>
+              <Text style={[styles.gear, { color: t.textMuted }]}>\u2699</Text>
+            </Pressable>
+          </View>
+        ) : showUser ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Sign in" hitSlop={6} onPress={onSignIn} style={({ pressed }) => [styles.signIn, { backgroundColor: pressed ? COLORS.goldHover : COLORS.gold }]}>
+            <Text style={[TEXT_STYLES.buttonSm, { color: COLORS.charcoal }]}>Sign in</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
 };
+
 const styles = StyleSheet.create({
   container: {
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderSubtleLight,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-  },
-  bar: {
+    height: 64,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    height: 56,
+    borderBottomWidth: 1,
   },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.sm,
-  },
-  logoBox: {
-    width: 32,
-    height: 32,
+  left: { flexDirection: "row", alignItems: "center", gap: SPACING.md, flexShrink: 1 },
+  logo: {
+    width: 32, height: 32,
+    borderRadius: RADIUS,
     backgroundColor: COLORS.dustyPurple,
-    borderRadius: RADIUS,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(40,40,46,0.1)",
+    alignItems: "center", justifyContent: "center",
   },
-  logoText: {
-    color: "#FFFFFF",
-    fontSize: TYPOGRAPHY.sm,
-    fontWeight: "800",
-  },
-  brandText: {
-    gap: 2,
-  },
-  brandTitle: {
-    fontSize: TYPOGRAPHY.md,
-    fontWeight: "700",
-    color: COLORS.textMain,
-  },
-  badgeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  badgeText: {
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "700",
-    fontFamily: "monospace",
-    textTransform: "uppercase",
-    color: COLORS.charcoal,
-    backgroundColor: COLORS.gold,
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: 1,
-    borderRadius: RADIUS,
-  },
-  spacer: {
-    width: 40,
-  },
-  actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.xs,
-  },
-  actionButton: {
-    width: 36,
-    height: 36,
-    borderWidth: 1,
-    borderRadius: RADIUS,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.bgSurfaceLight,
-  },
-  actionIcon: {
-    fontSize: TYPOGRAPHY.md,
-  },
-  notificationWrapper: {
-    position: "relative",
-    width: 36,
-    height: 36,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  notificationDot: {
-    position: "absolute",
-    top: 4,
-    right: 4,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.gold,
-    borderWidth: 2,
-    borderColor: COLORS.bgSurfaceLight,
-  },
-  profileWrapper: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.xs,
-    borderLeftWidth: 1,
-    borderLeftColor: COLORS.borderSubtleLight,
-    paddingLeft: SPACING.sm,
-  },
-  profileButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: SPACING.xs,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtleLight,
-    borderRadius: RADIUS,
-    backgroundColor: COLORS.bgSurfaceLight,
-  },
-  avatar: {
-    width: 28,
-    height: 28,
-    borderRadius: RADIUS,
-    backgroundColor: COLORS.charcoal,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtleLight,
-  },
-  profileName: {
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "600",
-    color: COLORS.textMain,
-    maxWidth: 140,
-  },
-  settingsIcon: {
-    fontSize: TYPOGRAPHY.xs,
-    color: COLORS.textMuted,
-  },
-  signoutButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtleLight,
-    borderRadius: RADIUS,
-    backgroundColor: COLORS.bgSurfaceLight,
-  },
-  signoutText: {
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "600",
-    color: COLORS.textMuted,
-  },
-  signinButton: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    backgroundColor: COLORS.gold,
-    borderRadius: RADIUS,
-  },
-  signinText: {
-    color: COLORS.charcoal,
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "600",
-  },
+  logoText: { color: "#FFFFFF", fontSize: 14, lineHeight: 20, fontWeight: "700" },
+  titleRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+  microBadge: { backgroundColor: COLORS.gold, borderRadius: RADIUS, paddingHorizontal: 6, paddingVertical: 2 },
+  right: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+  iconButton: { width: 32, height: 32, borderRadius: RADIUS, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  iconGlyph: { fontSize: 15, lineHeight: 20 },
+  bellDot: { position: "absolute", top: 5, right: 5, width: 8, height: 8, borderRadius: 4, borderWidth: 2 },
+  profileWrap: { paddingLeft: SPACING.sm, borderLeftWidth: 1, marginLeft: SPACING.xs },
+  profile: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+  avatar: { width: 28, height: 28, borderRadius: RADIUS, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  avatarText: { color: COLORS.gold, fontSize: 12, lineHeight: 16, fontWeight: "700" },
+  gear: { fontSize: 12, lineHeight: 16 },
+  signIn: { borderRadius: RADIUS, paddingHorizontal: SPACING.md, paddingVertical: 6 },
 });
 
 DesignHeader.displayName = "DesignHeader";

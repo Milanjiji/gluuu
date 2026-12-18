@@ -12,6 +12,10 @@ import {
   uuidSchema } from "@/lib/accounting/helpers";
 import { createInvoiceInTx } from "@/lib/accounting/invoices";
 import {
+  syncSalesOrderAutoCloseInTx,
+  validateInvoiceAgainstSalesOrderInTx,
+} from "@/lib/accounting/orders";
+import {
   LedgerImbalanceError,
   LedgerValidationError,
   PeriodLockedError,
@@ -21,6 +25,7 @@ import { buildAuditContext } from "@/lib/accounting/audit";
 
 const invoiceLineSchema = z.object({
   item_id: z.string().uuid().nullable().optional(),
+  sales_order_item_id: z.string().uuid().nullable().optional(),
   description: z.string().trim().min(1, "Item description is required").max(500),
   quantity: z.number().finite().positive("Quantity must be greater than 0"),
   unit_price: z.number().finite().min(0, "Unit price cannot be negative"),
@@ -46,6 +51,7 @@ const createInvoiceSchema = z.object({
   place_of_supply: optionalTrimmedString,
   notes: optionalTrimmedString,
   terms: optionalTrimmedString,
+  sales_order_id: z.string().uuid().nullable().optional(),
   items: z
     .array(invoiceLineSchema)
     .min(1, "Invoice must have at least one line item"),
@@ -154,9 +160,31 @@ export async function POST(request: Request) {
 
   try {
     const auditCtx = await buildAuditContext(request);
-    const txResult = await withTransaction((client) =>
-      createInvoiceInTx(client, { userId, data: d, audit: auditCtx })
-    );
+    const txResult = await withTransaction(async (client) => {
+      if (d.sales_order_id) {
+        const val = await validateInvoiceAgainstSalesOrderInTx(client, {
+          userId,
+          salesOrderId: d.sales_order_id,
+          lines: d.items,
+        });
+        if (!val.ok) return { error: val.error, status: val.status };
+      }
+      const res = await createInvoiceInTx(client, {
+        userId,
+        data: d,
+        salesOrderId: d.sales_order_id ?? null,
+        audit: auditCtx,
+      });
+      if (!("error" in res) && d.sales_order_id) {
+        await syncSalesOrderAutoCloseInTx(client, {
+          userId,
+          salesOrderId: d.sales_order_id,
+          triggerInvoiceId: res.invoice.id,
+          audit: auditCtx,
+        });
+      }
+      return res;
+    });
 
     if ("error" in txResult) {
       return NextResponse.json(

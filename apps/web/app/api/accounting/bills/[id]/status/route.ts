@@ -24,6 +24,11 @@ import {
 import { applyBillStock } from "@/lib/accounting/stock";
 import { recostItems, ValuationLockError } from "@/lib/accounting/valuation";
 import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
+import {
+  syncPurchaseOrderAutoCloseInTx,
+  syncPurchaseOrderAutoReopenInTx,
+  validateBillAgainstPurchaseOrderInTx,
+} from "@/lib/accounting/orders";
 
 const statusSchema = z.object({
   status: z.enum(["draft", "open", "cancelled"]),
@@ -62,9 +67,10 @@ export async function PATCH(
         discount: string | number;
         discount_type: "flat" | "percent";
         is_inter_state: boolean;
+        purchase_order_id: string | null;
       }>(
         `SELECT id, bill_number, contact_id, status, bill_date::text AS bill_date,
-                discount, discount_type, is_inter_state
+                discount, discount_type, is_inter_state, purchase_order_id
          FROM accounting_bills
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -200,6 +206,46 @@ export async function PATCH(
         [id, userId, nextStatus, postedEntryId]
       );
 
+      const auditCtx = await buildAuditContext(request);
+
+      if (bill.purchase_order_id && bill.status === "cancelled" && nextStatus !== "cancelled") {
+        const linesRes = await client.query<{
+          purchase_order_item_id: string | null;
+          quantity: string | number;
+        }>(
+          `SELECT purchase_order_item_id, quantity FROM accounting_bill_items WHERE bill_id = $1 AND deleted_at IS NULL`,
+          [id]
+        );
+        const val = await validateBillAgainstPurchaseOrderInTx(client, {
+          userId,
+          purchaseOrderId: bill.purchase_order_id,
+          excludeBillId: id,
+          lines: linesRes.rows.map((l) => ({
+            purchase_order_item_id: l.purchase_order_item_id,
+            quantity: Number(l.quantity),
+          })),
+        });
+        if (!val.ok) return { status: val.status, error: val.error };
+      }
+
+      if (bill.purchase_order_id) {
+        if (nextStatus === "cancelled") {
+          await syncPurchaseOrderAutoReopenInTx(client, {
+            userId,
+            purchaseOrderId: bill.purchase_order_id,
+            triggerBillId: id,
+            audit: auditCtx,
+          });
+        } else {
+          await syncPurchaseOrderAutoCloseInTx(client, {
+            userId,
+            purchaseOrderId: bill.purchase_order_id,
+            triggerBillId: id,
+            audit: auditCtx,
+          });
+        }
+      }
+
       const affectedItems = new Set<string>();
       await applyBillStock(client, {
         userId,
@@ -208,7 +254,7 @@ export async function PATCH(
       });
       await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
 
-      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "bill.status_change", entityType: "bill", entityId: id, entityLabel: bill.bill_number, before: { status: bill.status }, after: { status: nextStatus }, summary: `Status changed from ${bill.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
+      await recordAudit(client, { userId, actor: auditCtx, action: "bill.status_change", entityType: "bill", entityId: id, entityLabel: bill.bill_number, before: { status: bill.status }, after: { status: nextStatus }, summary: `Status changed from ${bill.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
       return { bill: serializeBill(updated.rows[0]) };
     });
 

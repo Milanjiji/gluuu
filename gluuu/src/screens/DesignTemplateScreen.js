@@ -21,16 +21,19 @@ import {
   ScrollView,
   View,
   Text,
-  TouchableOpacity,
+  Pressable,
   StyleSheet,
   Dimensions,
 } from "react-native";
 import {
   COLORS,
+  FONTS,
   RADIUS,
   SPACING,
+  TEXT_STYLES,
   TYPOGRAPHY,
 } from "../design";
+import { themes } from "../design/theme";
 import {
   DesignButton,
   DesignCard,
@@ -43,6 +46,7 @@ import {
   DesignHeader,
   DesignModal,
   DesignToast,
+  useToasts,
 } from "../components";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -53,7 +57,7 @@ export const DesignTemplateScreen = () => {
   const [activeBottomTab, setActiveBottomTab] = useState("dashboard");
   const [sidebarActive, setSidebarActive] = useState("dashboard");
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isToastVisible, setIsToastVisible] = useState(false);
+  const { toasts, show: showToast, dismiss: dismissToast } = useToasts();
 
   const theme = isDark ? "dark" : "light";
 
@@ -82,21 +86,23 @@ export const DesignTemplateScreen = () => {
     { label: "http://", value: "http://" },
   ];
 
-  const triggerToast = () => {
-    setIsToastVisible(true);
-    setTimeout(() => setIsToastVisible(false), 2500);
-  };
+  const triggerToast = () =>
+    showToast({
+      title: "Migration applied",
+      body: "2px borders enforced across all surfaces.",
+      variant: "success",
+    });
 
   return (
     <View style={[styles.root, { backgroundColor: isDark ? COLORS.bgPageDark : COLORS.bgPageLight }]}>
       <DesignHeader
         theme={theme}
+        isDark={isDark}
         onThemeToggle={toggleTheme}
-        onNotificationPress={triggerToast}
+        onBellPress={triggerToast}
         onProfilePress={() => {}}
-        onSignOut={() => {}}
+        onSignIn={() => {}}
         userName="Gluuu User"
-        isSignedIn={true}
       />
 
       <View style={styles.contentWrapper}>
@@ -104,7 +110,7 @@ export const DesignTemplateScreen = () => {
           <View style={styles.tabletLayout}>
             <DesignSidebar
               activeItem={sidebarActive}
-              onItemPress={setSidebarActive}
+              onNavigate={setSidebarActive} theme={theme}
               collapsed={false}
             />
             <View style={styles.tabletMain}>
@@ -131,15 +137,13 @@ export const DesignTemplateScreen = () => {
                 protocolItems={protocolItems}
                 isModalOpen={isModalOpen}
                 setIsModalOpen={setIsModalOpen}
-                isToastVisible={isToastVisible}
-                setIsToastVisible={setIsToastVisible}
                 triggerToast={triggerToast}
               />
               <BottomFloatingBar
                 activeTab={activeBottomTab}
                 onTabPress={setActiveBottomTab}
-                showFAB={true}
-                onFABPress={triggerToast}
+                onCreatePress={triggerToast}
+                theme={theme}
               />
             </View>
           </View>
@@ -168,15 +172,13 @@ export const DesignTemplateScreen = () => {
               protocolItems={protocolItems}
               isModalOpen={isModalOpen}
               setIsModalOpen={setIsModalOpen}
-              isToastVisible={isToastVisible}
-              setIsToastVisible={setIsToastVisible}
               triggerToast={triggerToast}
             />
             <BottomFloatingBar
               activeTab={activeBottomTab}
               onTabPress={setActiveBottomTab}
-              showFAB={true}
-              onFABPress={triggerToast}
+              onCreatePress={triggerToast}
+              theme={theme}
             />
           </View>
         )}
@@ -187,19 +189,16 @@ export const DesignTemplateScreen = () => {
         onClose={() => setIsModalOpen(false)}
         title="Confirm System Migration"
         message="This will re-index all schemas under the Dusty Purple (#6B5B7B) theme and enforce 2px border radius across all generated tables and inputs."
-        cancelTitle="Cancel"
-        confirmTitle="Proceed & Apply"
+        cancelLabel="Cancel"
+        confirmLabel="Proceed & Apply"
+        theme={theme}
         onConfirm={() => {
           setIsModalOpen(false);
           triggerToast();
         }}
       />
 
-      <DesignToast
-        visible={isToastVisible}
-        message="Migration applied with 2px borders!"
-        onDismiss={() => setIsToastVisible(false)}
-      />
+      <DesignToast toasts={toasts} onDismiss={dismissToast} />
     </View>
   );
 };
@@ -233,15 +232,14 @@ const DesignTemplateInline = ({
   protocolItems,
   isModalOpen,
   setIsModalOpen,
-  isToastVisible,
-  setIsToastVisible,
   triggerToast,
 }) => {
-  const bgSurface = isDark ? COLORS.bgSurfaceDark : COLORS.bgSurfaceLight;
-  const textMain = isDark ? COLORS.textMainDark : COLORS.textMainLight;
-  const textMuted = isDark ? COLORS.textMutedDark : COLORS.textMutedLight;
-  const borderSubtle = isDark ? COLORS.borderSubtleDark : COLORS.borderSubtleLight;
-  const bgElevated = isDark ? COLORS.bgElevatedDark : COLORS.bgElevatedLight;
+  const t = themes[theme] || themes.light;
+  const bgSurface = t.bgSurface;
+  const textMain = t.textMain;
+  const textMuted = t.textMuted;
+  const borderSubtle = t.borderSubtle;
+  const bgElevated = t.bgElevated;
 
   return (
     <ScrollView
@@ -250,167 +248,169 @@ const DesignTemplateInline = ({
       style={styles.scrollView}
     >
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Color Palette</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Color Palette</Text>
         <View style={styles.paletteRow}>
           <View style={[styles.swatch, { backgroundColor: COLORS.dustyPurple }]}>
-            <Text style={styles.swatchLabel}>Dusty Purple</Text>
-            <Text style={styles.swatchValue}>#6B5B7B</Text>
+            <Text style={[styles.swatchLabel, { color: "#FFFFFF" }]}>Dusty Purple</Text>
+            <Text style={[styles.swatchValue, { color: "#FFFFFF" }]}>#6B5B7B</Text>
           </View>
           <View style={[styles.swatch, { backgroundColor: COLORS.charcoal }]}>
-            <Text style={styles.swatchLabel}>Charcoal</Text>
-            <Text style={styles.swatchValue}>#28282E</Text>
+            <Text style={[styles.swatchLabel, { color: "#FFFFFF" }]}>Charcoal</Text>
+            <Text style={[styles.swatchValue, { color: COLORS.gold }]}>#28282E</Text>
           </View>
           <View style={[styles.swatch, { backgroundColor: COLORS.gold }]}>
-            <Text style={styles.swatchLabel}>Gold</Text>
-            <Text style={styles.swatchValue}>#F2C14E</Text>
+            <Text style={[styles.swatchLabel, { color: COLORS.charcoal }]}>Gold</Text>
+            <Text style={[styles.swatchValue, { color: COLORS.charcoal }]}>#F2C14E</Text>
           </View>
         </View>
         <View style={styles.paletteRow}>
-          <View style={[styles.swatch, { backgroundColor: COLORS.dustyPurpleSubtle }]}>
-            <Text style={styles.swatchLabel}>Dusty Subtle</Text>
-            <Text style={styles.swatchValue}>#F4F0F7</Text>
+          <View style={[styles.swatch, { backgroundColor: t.dustyPurpleSubtle }]}>
+            <Text style={[styles.swatchLabel, { color: textMain }]}>Dusty Subtle</Text>
+            <Text style={[styles.swatchValue, { color: textMuted }]}>#F4F0F7</Text>
           </View>
-          <View style={[styles.swatch, { backgroundColor: COLORS.charcoalSubtle }]}>
-            <Text style={styles.swatchLabel}>Charcoal Subtle</Text>
-            <Text style={styles.swatchValue}>#F0EFF2</Text>
+          <View style={[styles.swatch, { backgroundColor: t.charcoalSubtle }]}>
+            <Text style={[styles.swatchLabel, { color: textMain }]}>Charcoal Subtle</Text>
+            <Text style={[styles.swatchValue, { color: textMuted }]}>#F0EFF2</Text>
           </View>
-          <View style={[styles.swatch, { backgroundColor: COLORS.goldSubtle }]}>
-            <Text style={styles.swatchLabel}>Gold Subtle</Text>
-            <Text style={styles.swatchValue}>#FEF9EC</Text>
+          <View style={[styles.swatch, { backgroundColor: t.goldSubtle }]}>
+            <Text style={[styles.swatchLabel, { color: textMain }]}>Gold Subtle</Text>
+            <Text style={[styles.swatchValue, { color: textMuted }]}>#FEF9EC</Text>
           </View>
         </View>
-        <Text style={styles.hint}>Strict 2px border radius on every surface.</Text>
+        <Text style={[styles.hint, { color: textMuted }]}>Strict 2px border radius on every surface.</Text>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Buttons</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Buttons</Text>
         <View style={styles.buttonRow}>
-          <DesignButton variant="primary" title="Primary (Gold)" onPress={() => {}} />
-          <DesignButton variant="brand" title="Brand (Purple)" onPress={() => {}} />
-          <DesignButton variant="secondary" title="Secondary" onPress={() => {}} />
-          <DesignButton variant="outline" title="Outline" onPress={() => {}} />
+          <DesignButton variant="primary" title="Primary (Gold)" onPress={() => {}} theme={theme} />
+          <DesignButton variant="brand" title="Brand (Purple)" onPress={() => {}} theme={theme} />
+          <DesignButton variant="secondary" title="Secondary" onPress={() => {}} theme={theme} />
+          <DesignButton variant="outline" title="Outline" onPress={() => {}} theme={theme} />
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Cards & Badges</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Cards & Badges</Text>
         <View style={styles.cardRow}>
-          <DesignCard style={styles.cardItem}>
+          <DesignCard theme={theme} style={styles.cardItem}>
             <Text style={styles.cardText}>Default Card</Text>
           </DesignCard>
-          <DesignCard style={[styles.cardItem, { borderColor: COLORS.dustyPurple }]}>
+          <DesignCard theme={theme} style={[styles.cardItem, { borderColor: COLORS.dustyPurple }]}>
             <Text style={[styles.cardText, { color: COLORS.dustyPurple }]}>Brand Card</Text>
           </DesignCard>
         </View>
         <View style={styles.badgeRow}>
-          <DesignBadge>Default</DesignBadge>
-          <DesignBadge variant="gold">Gold</DesignBadge>
-          <DesignBadge variant="dusty">Dusty</DesignBadge>
-          <DesignBadge variant="subtle">Subtle</DesignBadge>
+          <DesignBadge theme={theme}>Default</DesignBadge>
+          <DesignBadge theme={theme} variant="gold">Gold</DesignBadge>
+          <DesignBadge theme={theme} variant="dusty">Dusty</DesignBadge>
+          <DesignBadge theme={theme} variant="subtle">Subtle</DesignBadge>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Inputs</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Inputs</Text>
         <DesignInput label="Email" helperText="We'll never share your email." value={textVal} onChangeText={setTextVal} theme={theme} />
-        <DesignInput label="Password" helperText="Minimum 8 characters." value={password} onChangeText={setPassword} secureTextEntry={showPassword} theme={theme} />
-        <DesignInput label="Disabled Input" value="Readonly System Parameter (Locked)" disabled theme={theme} />
+        <DesignInput label="Password" helperText="Minimum 8 characters." value={password} onChangeText={setPassword} secureTextEntry theme={theme} />
+        <DesignInput label="Disabled Input" value="Readonly System Parameter (Locked)" editable={false} theme={theme} />
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Toggles</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Toggles</Text>
         <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>Gold Active</Text>
-          <DesignToggle value={toggleGold} onValueChange={setToggleGold} activeColor={COLORS.gold} theme={theme} />
+          <Text style={[styles.toggleLabel, { color: textMain }]}>Gold Active</Text>
+          <DesignToggle value={toggleGold} onValueChange={setToggleGold} variant="gold" theme={theme} accessibilityLabel="Gold toggle" />
         </View>
         <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel}>Purple Active</Text>
-          <DesignToggle value={togglePurple} onValueChange={setTogglePurple} activeColor={COLORS.dustyPurple} theme={theme} />
+          <Text style={[styles.toggleLabel, { color: textMain }]}>Purple Active</Text>
+          <DesignToggle value={togglePurple} onValueChange={setTogglePurple} variant="purple" theme={theme} accessibilityLabel="Purple toggle" />
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Custom Dropdown</Text>
-        <DesignDropdown label="Select protocol" value={protocolItems[0].value} items={protocolItems} onValueChange={() => {}} theme={theme} />
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Custom Dropdown</Text>
+        <DesignDropdown label="Select protocol" value={protocolItems[0].value} options={protocolItems} onChange={() => {}} theme={theme} />
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Role Selection (Custom Menu)</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Role Selection (Custom Menu)</Text>
         <View style={styles.roleList}>
           {rolesList.map((role) => {
             const isSelected = selectedRole === role.id;
             return (
-              <TouchableOpacity key={role.id} onPress={() => setSelectedRole(role.id)} style={[styles.roleItem, isSelected && styles.roleItemActive]}>
+              <Pressable key={role.id} accessibilityRole="button" accessibilityState={{ selected: isSelected }} onPress={() => setSelectedRole(role.id)} style={({ pressed }) => [styles.roleItem, { borderColor: borderSubtle, backgroundColor: bgSurface }, isSelected && styles.roleItemActive, pressed && { opacity: 0.85 }]}>
                 <View style={styles.roleContent}>
-                  <Text style={[styles.roleLabel, isSelected && styles.roleLabelActive]}>{role.label}</Text>
-                  <Text style={styles.roleDept}>{role.dept}</Text>
+                  <Text style={[styles.roleLabel, { color: textMain }, isSelected && styles.roleLabelActive]}>{role.label}</Text>
+                  <Text style={[styles.roleDept, { color: textMuted }]}>{role.dept}</Text>
                 </View>
-                {isSelected && <Text style={styles.roleCheck}>&#10004;</Text>}
-              </TouchableOpacity>
+                {isSelected && <Text style={styles.roleCheck}>\u2713</Text>}
+              </Pressable>
             );
           })}
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Segmented Control</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Segmented Control</Text>
         <View style={styles.segmented}>
           {["grid", "list", "table"].map((view) => (
-            <TouchableOpacity key={view} onPress={() => {}} style={[styles.segmentedItem, selectedPlan === view && styles.segmentedItemActive]}>
-              <Text style={[styles.segmentedLabel, selectedPlan === view && styles.segmentedLabelActive]}>{view}</Text>
-            </TouchableOpacity>
+            <Pressable key={view} accessibilityRole="tab" accessibilityState={{ selected: selectedPlan === view }} onPress={() => setSelectedPlan(view)} style={({ pressed }) => [styles.segmentedItem, selectedPlan === view && styles.segmentedItemActive, pressed && { opacity: 0.85 }]}>
+              <Text style={[styles.segmentedLabel, { color: textMuted }, selectedPlan === view && styles.segmentedLabelActive]}>{view}</Text>
+            </Pressable>
           ))}
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Radio Selection Cards (Von Restorff)</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Radio Selection Cards (Von Restorff)</Text>
         <View style={styles.planRow}>
-          <View style={[styles.planCard, selectedPlan === "standard" && styles.planCardActive]}>
-            <Text style={styles.planName}>Starter Cloud</Text>
-            <Text style={styles.planPrice}>$19<span style={styles.planPriceSmall}>/mo</span></Text>
-            <Text style={styles.planDesc}>Core computing, single node database.</Text>
-          </View>
-          <View style={[styles.planCard, selectedPlan === "pro" && styles.planCardActive]}>
-            <View style={styles.planBadge}>Recommended</View>
-            <Text style={styles.planName}>Professional</Text>
-            <Text style={styles.planPrice}>$49<span style={styles.planPriceSmall}>/mo</span></Text>
-            <Text style={styles.planDesc}>Advanced features, priority support.</Text>
-          </View>
-          <View style={[styles.planCard, selectedPlan === "enterprise" && styles.planCardActive]}>
-            <Text style={styles.planName}>Enterprise</Text>
-            <Text style={styles.planPrice}>$99<span style={styles.planPriceSmall}>/mo</span></Text>
-            <Text style={styles.planDesc}>Custom solutions, dedicated infra.</Text>
-          </View>
+          <Pressable accessibilityRole="radio" accessibilityState={{ checked: selectedPlan === "standard" }} onPress={() => setSelectedPlan("standard")} style={({ pressed }) => [styles.planCard, { borderColor: borderSubtle, backgroundColor: bgSurface }, selectedPlan === "standard" && styles.planCardActive, pressed && { opacity: 0.9 }]}>
+            <Text style={[styles.planName, { color: textMain }]}>Starter Cloud</Text>
+            <Text style={[styles.planPrice, { color: textMain }]}>$19<Text style={[styles.planPriceSmall, { color: textMuted }]}>/mo</Text></Text>
+            <Text style={[styles.planDesc, { color: textMuted }]}>Core computing, single node database.</Text>
+          </Pressable>
+          <Pressable accessibilityRole="radio" accessibilityState={{ checked: selectedPlan === "pro" }} onPress={() => setSelectedPlan("pro")} style={({ pressed }) => [styles.planCard, { borderColor: borderSubtle, backgroundColor: bgSurface }, selectedPlan === "pro" && styles.planCardActive, pressed && { opacity: 0.9 }]}>
+            <View style={styles.planBadge}>
+              <Text style={styles.planBadgeText}>Recommended</Text>
+            </View>
+            <Text style={[styles.planName, { color: textMain }]}>Professional</Text>
+            <Text style={[styles.planPrice, { color: textMain }]}>$49<Text style={[styles.planPriceSmall, { color: textMuted }]}>/mo</Text></Text>
+            <Text style={[styles.planDesc, { color: textMuted }]}>Advanced features, priority support.</Text>
+          </Pressable>
+          <Pressable accessibilityRole="radio" accessibilityState={{ checked: selectedPlan === "enterprise" }} onPress={() => setSelectedPlan("enterprise")} style={({ pressed }) => [styles.planCard, { borderColor: borderSubtle, backgroundColor: bgSurface }, selectedPlan === "enterprise" && styles.planCardActive, pressed && { opacity: 0.9 }]}>
+            <Text style={[styles.planName, { color: textMain }]}>Enterprise</Text>
+            <Text style={[styles.planPrice, { color: textMain }]}>$99<Text style={[styles.planPriceSmall, { color: textMuted }]}>/mo</Text></Text>
+            <Text style={[styles.planDesc, { color: textMuted }]}>Custom solutions, dedicated infra.</Text>
+          </Pressable>
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Range Slider</Text>
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Range Slider</Text>
         <View style={styles.sliderRow}>
-          <Text style={styles.sliderLabel}>Memory Allocation</Text>
+          <Text style={[styles.sliderLabel, { color: textMain }]}>Memory Allocation</Text>
           <Text style={styles.sliderValue}>{sliderVal}%</Text>
         </View>
-        <View style={styles.sliderTrack}>
+        <View style={[styles.sliderTrack, { backgroundColor: bgElevated }]}>
           <View style={[styles.sliderFill, { width: `${sliderVal}%` }]} />
         </View>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Modal Dialog</Text>
-        <DesignButton variant="brand" title="Open Migration Modal" onPress={() => setIsModalOpen(true)} />
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Modal Dialog</Text>
+        <DesignButton variant="brand" title="Open Migration Modal" onPress={() => setIsModalOpen(true)} theme={theme} />
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Toast Notification</Text>
-        <DesignButton variant="primary" title="Show Toast" onPress={triggerToast} />
+        <Text style={[styles.sectionTitle, { color: textMain }]}>Toast Notification</Text>
+        <DesignButton variant="primary" title="Show Toast" onPress={triggerToast} theme={theme} />
       </View>
 
-      <View style={styles.footer}>
-        <Text style={styles.footerText}>Gluuu React Native Template</Text>
-        <Text style={styles.footerText}>Border Radius: 2px</Text>
-        <Text style={styles.footerText}>Dusty Purple • Charcoal • Gold</Text>
-        <Text style={styles.footerHint}>All rules saved in design tokens for future AI agents.</Text>
+      <View style={[styles.footer, { borderTopColor: borderSubtle }]}>
+        <Text style={[styles.footerText, { color: textMain }]}>Gluuu React Native Template</Text>
+        <Text style={[styles.footerText, { color: textMain }]}>Border Radius: 2px</Text>
+        <Text style={[styles.footerText, { color: textMain }]}>Dusty Purple • Charcoal • Gold</Text>
+        <Text style={[styles.footerHint, { color: textMuted }]}>All rules saved in design tokens for future AI agents.</Text>
       </View>
     </ScrollView>
   );
@@ -425,54 +425,50 @@ const styles = StyleSheet.create({
   mobileMain: { flex: 1 },
   section: { paddingHorizontal: SPACING.md, paddingVertical: SPACING.md },
   sectionTitle: {
-    fontSize: TYPOGRAPHY.xs,
-    fontWeight: "800",
-    fontFamily: "monospace",
-    textTransform: "uppercase",
-    letterSpacing: 1,
-    color: COLORS.textMuted,
+    ...TEXT_STYLES.sectionTitle,
     marginBottom: SPACING.sm,
   },
-  hint: { fontSize: TYPOGRAPHY.xs, color: COLORS.textMuted, fontStyle: "italic", marginTop: SPACING.xs },
+  hint: { ...TEXT_STYLES.helper, fontStyle: "italic", marginTop: SPACING.xs },
   paletteRow: { flexDirection: "row", gap: SPACING.sm, marginBottom: SPACING.sm },
-  swatch: { width: 80, height: 80, borderRadius: RADIUS, borderWidth: 1, borderColor: COLORS.borderSubtle, alignItems: "center", justifyContent: "center" },
-  swatchLabel: { fontSize: TYPOGRAPHY.xs, fontWeight: "700", color: COLORS.textMain, marginTop: SPACING.xs },
-  swatchValue: { fontSize: TYPOGRAPHY.xs, fontFamily: "monospace", color: COLORS.textMuted },
+  swatch: { width: 80, height: 80, borderRadius: RADIUS, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  swatchLabel: { ...TEXT_STYLES.buttonSm, fontWeight: "700", marginTop: SPACING.xs },
+  swatchValue: { ...TEXT_STYLES.monoMicro },
   buttonRow: { flexDirection: "row", gap: SPACING.sm, flexWrap: "wrap" },
   cardRow: { flexDirection: "row", gap: SPACING.sm },
   cardItem: { width: 140, height: 100, alignItems: "center", justifyContent: "center" },
-  cardText: { fontSize: TYPOGRAPHY.md, color: COLORS.textMain },
+  cardText: { ...TEXT_STYLES.input },
   badgeRow: { flexDirection: "row", gap: SPACING.sm, flexWrap: "wrap" },
   toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: SPACING.md, marginVertical: SPACING.xs },
-  toggleLabel: { fontSize: TYPOGRAPHY.md, color: COLORS.textMain },
+  toggleLabel: { ...TEXT_STYLES.input },
   roleList: { paddingHorizontal: SPACING.md },
-  roleItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: SPACING.sm, borderWidth: 1, borderColor: COLORS.borderSubtle, borderRadius: RADIUS, marginBottom: SPACING.xs, backgroundColor: COLORS.bgSurfaceLight },
+  roleItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: SPACING.sm, borderWidth: 1, borderRadius: RADIUS, marginBottom: SPACING.xs },
   roleItemActive: { borderColor: COLORS.dustyPurple, backgroundColor: `${COLORS.dustyPurple}0A` },
   roleContent: { flex: 1 },
-  roleLabel: { fontSize: TYPOGRAPHY.md, color: COLORS.textMain },
-  roleDept: { fontSize: TYPOGRAPHY.xs, color: COLORS.textMuted, fontFamily: "monospace" },
+  roleLabel: { ...TEXT_STYLES.input },
+  roleDept: { ...TEXT_STYLES.monoMicro },
   roleCheck: { color: COLORS.dustyPurple, fontWeight: "800" },
-  segmented: { flexDirection: "row", backgroundColor: COLORS.bgElevated, borderWidth: 1, borderColor: COLORS.borderSubtle, borderRadius: RADIUS, padding: 2, marginHorizontal: SPACING.md },
+  segmented: { flexDirection: "row", borderWidth: 1, borderRadius: RADIUS, padding: 2, marginHorizontal: SPACING.md },
   segmentedItem: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: SPACING.xs, borderRadius: RADIUS },
   segmentedItemActive: { backgroundColor: COLORS.dustyPurple },
-  segmentedLabel: { fontSize: TYPOGRAPHY.xs, fontWeight: "600", color: COLORS.textMuted, textAlign: "center" },
+  segmentedLabel: { ...TEXT_STYLES.buttonSm, textAlign: "center" },
   segmentedLabelActive: { color: "#FFFFFF" },
   planRow: { flexDirection: "row", gap: SPACING.sm, paddingHorizontal: SPACING.md },
-  planCard: { flex: 1, padding: SPACING.md, borderWidth: 1, borderColor: COLORS.borderSubtle, borderRadius: RADIUS, backgroundColor: COLORS.bgSurfaceLight },
+  planCard: { flex: 1, padding: SPACING.md, borderWidth: 1, borderRadius: RADIUS },
   planCardActive: { borderColor: COLORS.gold, backgroundColor: `${COLORS.gold}0A`, borderWidth: 2 },
   planBadge: { position: "absolute", top: -SPACING.xs, right: SPACING.sm, backgroundColor: COLORS.gold, paddingHorizontal: SPACING.sm, paddingVertical: 1, borderRadius: RADIUS },
-  planName: { fontSize: TYPOGRAPHY.xs, fontWeight: "700", color: COLORS.textMain, marginBottom: SPACING.xs },
-  planPrice: { fontSize: TYPOGRAPHY.xl, fontWeight: "800", fontFamily: "monospace", color: COLORS.textMain },
-  planPriceSmall: { fontSize: TYPOGRAPHY.xs, color: COLORS.textMuted },
-  planDesc: { fontSize: TYPOGRAPHY.xs, color: COLORS.textMuted, marginTop: SPACING.xs, lineHeight: 18 },
+  planBadgeText: { fontSize: TYPOGRAPHY.xs, fontWeight: "700", color: COLORS.charcoal },
+  planName: { ...TEXT_STYLES.buttonSm, fontWeight: "700", marginBottom: SPACING.xs },
+  planPrice: { ...TEXT_STYLES.price },
+  planPriceSmall: { ...TEXT_STYLES.priceSuffix },
+  planDesc: { ...TEXT_STYLES.helper, marginTop: SPACING.xs },
   sliderRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: SPACING.md, marginBottom: SPACING.xs },
-  sliderLabel: { fontSize: TYPOGRAPHY.md, fontWeight: "600", color: COLORS.textMain },
-  sliderValue: { fontSize: TYPOGRAPHY.md, fontWeight: "800", fontFamily: "monospace", color: COLORS.dustyPurple },
-  sliderTrack: { height: 4, backgroundColor: COLORS.bgElevated, borderRadius: RADIUS, overflow: "hidden", marginHorizontal: SPACING.md },
+  sliderLabel: { ...TEXT_STYLES.buttonSemibold },
+  sliderValue: { ...TEXT_STYLES.input, fontWeight: "800", fontFamily: FONTS.mono },
+  sliderTrack: { height: 4, borderRadius: RADIUS, overflow: "hidden", marginHorizontal: SPACING.md },
   sliderFill: { height: 4, backgroundColor: COLORS.dustyPurple, borderRadius: RADIUS },
-  footer: { padding: SPACING.lg, borderTopWidth: 1, borderTopColor: COLORS.borderSubtle, alignItems: "center", gap: SPACING.xs },
-  footerText: { fontSize: TYPOGRAPHY.xs, fontWeight: "600", color: COLORS.textMain, fontFamily: "monospace" },
-  footerHint: { fontSize: TYPOGRAPHY.xs, color: COLORS.textMuted, textAlign: "center" },
+  footer: { padding: SPACING.lg, borderTopWidth: 1, alignItems: "center", gap: SPACING.xs },
+  footerText: { ...TEXT_STYLES.monoXs, fontWeight: "600" },
+  footerHint: { ...TEXT_STYLES.helper, textAlign: "center" },
 });
 
 DesignTemplateInline.displayName = "DesignTemplateInline";

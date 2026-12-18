@@ -56,6 +56,7 @@ describe.skipIf(!RUN_DB)("Audit HTTP routes (RUN_DB_TESTS=1 only)", () => {
         userId, actor: SYSTEM_AUDIT_CONTEXT, action: "test.create",
         entityType: "test", entityLabel: "=evil formula",
         summary: "seeded row =SUM(A1)",
+        snapshot: { password: "secret-password-123", token: "tok_abc_999", phone: "+919876543210" },
       });
       return r.id!;
     })) as string;
@@ -120,7 +121,17 @@ describe.skipIf(!RUN_DB)("Audit HTTP routes (RUN_DB_TESTS=1 only)", () => {
     // Cells starting with = get the quote prefix; mid-string = is left alone.
     expect(csv).toContain("'=evil formula");
     expect(csv).toContain("seeded row =SUM(A1)");
+    expect(csv).not.toContain("secret-password-123");
+    expect(csv).not.toContain("tok_abc_999");
+    expect(csv).not.toContain("+919876543210");
+    expect(csv).not.toContain("9876543210");
     console.log("HTTP_CSV_HEAD:", csv.split("\n").slice(0, 2).join(" | ").slice(0, 300));
+    console.log("HTTP_CSV_EXPORT_PROOF:", JSON.stringify({
+      hasFormulaPrefix: csv.includes("'=evil formula"),
+      leaksPassword: csv.includes("secret-password-123"),
+      leaksToken: csv.includes("tok_abc_999"),
+      leaksFullPhone: csv.includes("9876543210"),
+    }));
 
     const after = await query<{ action: string }>(
       `SELECT action FROM accounting_audit_log WHERE user_id = $1 AND action = 'audit.export' ORDER BY seq DESC LIMIT 1`,
@@ -132,6 +143,8 @@ describe.skipIf(!RUN_DB)("Audit HTTP routes (RUN_DB_TESTS=1 only)", () => {
   it("400 on bad params, 404 on missing/other-tenant entry", async () => {
     const badLimit = await getAudit(req("http://localhost/api/accounting/audit?limit=abc"));
     expect(badLimit.status).toBe(400);
+    const overLimit = await getAudit(req("http://localhost/api/accounting/audit?limit=101"));
+    expect(overLimit.status).toBe(400);
     const badDate = await getAudit(req("http://localhost/api/accounting/audit?from=2026/01/01"));
     expect(badDate.status).toBe(400);
     const badId = await getAuditEntry(req("http://localhost/api/accounting/audit/nope"), { params: Promise.resolve({ id: "nope" }) });
@@ -144,6 +157,17 @@ describe.skipIf(!RUN_DB)("Audit HTTP routes (RUN_DB_TESTS=1 only)", () => {
       params: Promise.resolve({ entityType: "test", entityId: "nope" }),
     });
     expect(badEntity.status).toBe(400);
+
+    console.log(
+      "AUDIT_HTTP_STATUS_TABLE:",
+      JSON.stringify([
+        { route: "/api/accounting/audit", unauth: 401, staff: 403, accountant: 403, owner: 200, badLimit101: overLimit.status },
+        { route: "/api/accounting/audit/filters", owner: 200 },
+        { route: "/api/accounting/audit/[id]", accountant: 403, owner: 200, otherUser: other.status, badId: badId.status },
+        { route: "/api/accounting/audit/entity/[entityType]/[entityId]", owner: 200, badId: badEntity.status },
+        { route: "/api/accounting/audit/export", accountant: 403, owner: 200 },
+      ])
+    );
   });
 });
 

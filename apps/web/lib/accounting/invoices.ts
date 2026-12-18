@@ -21,6 +21,7 @@ export interface CreateInvoiceTxInput {
   terms?: string | null;
   items: Array<{
     item_id?: string | null;
+    sales_order_item_id?: string | null;
     description: string;
     quantity: number;
     unit_price: number;
@@ -43,6 +44,7 @@ export async function createInvoiceInTx(
     userId: string;
     data: CreateInvoiceTxInput;
     estimateId?: string | null;
+    salesOrderId?: string | null;
     recurringProfileId?: string | null;
     customerGstinSnapshotOverride?: string | null;
     afterWriteHook?: (client: PoolClient, invoiceId: string) => Promise<void>;
@@ -53,6 +55,7 @@ export async function createInvoiceInTx(
     userId,
     data: d,
     estimateId = null,
+    salesOrderId = null,
     recurringProfileId = null,
     customerGstinSnapshotOverride,
     afterWriteHook,
@@ -155,12 +158,12 @@ export async function createInvoiceInTx(
        user_id, contact_id, invoice_number, status, issue_date, due_date,
        subtotal, discount, discount_type, tax_total, total, amount_paid,
        is_inter_state, place_of_supply, customer_gstin_snapshot, notes, terms,
-       estimate_id, recurring_profile_id
+       estimate_id, recurring_profile_id, sales_order_id
      )
      VALUES (
        $1, $2, $3, $4, $5::date, $6::date,
        $7, $8, $9, $10, $11, 0,
-       $12, $13, $14, $15, $16, $17, $18
+       $12, $13, $14, $15, $16, $17, $18, $19
      )
      RETURNING *`,
     [
@@ -182,22 +185,26 @@ export async function createInvoiceInTx(
       d.terms ?? null,
       estimateId,
       recurringProfileId,
+      salesOrderId,
     ]
   );
 
   const invoice = invRes.rows[0];
   const insertedItems: Record<string, unknown>[] = [];
 
-  for (const line of computed.items) {
+  for (let i = 0; i < computed.items.length; i += 1) {
+    const line = computed.items[i];
+    const salesOrderItemId = d.items[i]?.sales_order_item_id ?? null;
     const hsn =
       line.hsn_code ?? (line.item_id ? itemHsnMap.get(line.item_id) ?? null : null);
     const lineRes = await client.query(
       `INSERT INTO accounting_invoice_items (
          invoice_id, item_id, description, quantity, unit_price,
          gst_rate, line_total, tax_amount,
-         taxable_value, cgst_amount, sgst_amount, igst_amount, hsn_code
+         taxable_value, cgst_amount, sgst_amount, igst_amount, hsn_code,
+         sales_order_item_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING *`,
       [
         invoice.id,
@@ -213,6 +220,7 @@ export async function createInvoiceInTx(
         line.sgst_amount,
         line.igst_amount,
         hsn,
+        salesOrderItemId,
       ]
     );
     insertedItems.push(serializeInvoiceItem(lineRes.rows[0]));
@@ -257,7 +265,7 @@ export async function createInvoiceInTx(
     action: "invoice.create", entityType: "invoice", entityId: invoice.id, entityLabel: invoiceNumber,
     summary: `Invoice ${invoiceNumber} created for ${contact.name}`,
     after: { ...invoice, lines: insertedItems },
-    related: { ledger_entry_ids: ledgerEntryIds, contact_id: d.contact_id, ...(recurringProfileId ? { recurring_profile_id: recurringProfileId } : {}), ...(estimateId ? { estimate_id: estimateId } : {}) },
+    related: { ledger_entry_ids: ledgerEntryIds, contact_id: d.contact_id, ...(recurringProfileId ? { recurring_profile_id: recurringProfileId } : {}), ...(estimateId ? { estimate_id: estimateId } : {}), ...(salesOrderId ? { sales_order_id: salesOrderId } : {}) },
   });
 
   if (afterWriteHook) {
