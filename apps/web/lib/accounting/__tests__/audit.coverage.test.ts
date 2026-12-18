@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  * new mutating route appears without audit wiring.
  */
 const APP_ROOT = path.resolve(__dirname, "../../../app");
-const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal"];
+const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal", "api/team"];
 
 const EXEMPT: Record<string, string> = {
   // GET-only report exports audited best-effort in-route (never mutate data):
@@ -24,6 +24,8 @@ const EXEMPT: Record<string, string> = {
   // Read-only previews / suggestions (no writes):
   "api/accounting/bank/accounts/[accountId]/imports/preview/route.ts": "CSV preview only; import confirm is audited",
   "api/accounting/bank/accounts/[accountId]/suggestions/route.ts": "suggestion read model; writes go through audited matches routes",
+  // Team business switcher: sets httpOnly cookie only after membership check (no DB write):
+  "api/team/switch/route.ts": "switches active_business cookie only; no DB mutation",
   // WhatsApp proxy routes owned by apps/server (no local DB writes here):
   "api/whatsapp/accounts/route.ts": "proxy to apps/server WhatsApp service",
   "api/whatsapp/accounts/[id]/route.ts": "proxy to apps/server WhatsApp service",

@@ -9,11 +9,11 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ accountId: string; importId: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { accountId, importId } = await context.params;

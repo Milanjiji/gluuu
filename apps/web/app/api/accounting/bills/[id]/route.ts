@@ -68,15 +68,14 @@ const updateBillSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -135,11 +134,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -443,7 +442,7 @@ export async function PATCH(
           vendorName: contact.name,
           computed,
           lineMeta,
-          createdBy: userId,
+          createdBy: actorId,
         });
         const newEntryId = await repostSource(client, {
           userId,
@@ -471,7 +470,7 @@ export async function PATCH(
         billId: id,
         affectedItemsOut: affectedItems,
       });
-      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: actorId });
 
       const [updatedBill, updatedItems] = await Promise.all([
         client.query(
@@ -527,15 +526,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -599,7 +597,7 @@ export async function DELETE(
         [id]
       );
 
-      const auditCtx = await buildAuditContext(_request);
+      const auditCtx = await buildAuditContext(request);
       if ((bill as { purchase_order_id?: string | null }).purchase_order_id) {
         await syncPurchaseOrderAutoReopenInTx(client, {
           userId,
@@ -615,7 +613,7 @@ export async function DELETE(
         billId: id,
         affectedItemsOut: affectedItems,
       });
-      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: actorId });
       await recordAudit(client, { userId, actor: auditCtx, action: "bill.delete", entityType: "bill", entityId: id, before: { ...bill }, summary: `Bill ${id} deleted` });
 
       return { ok: true as const };
@@ -631,7 +629,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
-      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'bill', entityLabel: id, reason: 'Blocked save in locked period (bill)' });
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'bill', entityLabel: id, reason: 'Blocked save in locked period (bill)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

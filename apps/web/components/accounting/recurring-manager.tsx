@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { AlertTriangle, Plus, Repeat, Search } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
@@ -36,8 +36,7 @@ const STATUS_OPTIONS = [
 
 export function RecurringManager() {
   const router = useRouter();
-  const { data: session } = useSession();
-  const role = session?.user?.role || "owner";
+  const { role } = useActiveBusinessRole();
   const canWrite = role === "owner" || role === "accountant";
   const toast = useToast();
 

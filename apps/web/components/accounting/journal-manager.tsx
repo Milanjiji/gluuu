@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import {
   ArrowLeftRight,
   BookOpen,
@@ -81,8 +81,7 @@ const TYPE_GROUP_LABEL: Record<string, string> = {
 export function JournalManager() {
   const router = useRouter();
   const toast = useToast();
-  const { data: session } = useSession();
-  const role = session?.user?.role || "owner";
+  const { role } = useActiveBusinessRole();
   const canEdit = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 

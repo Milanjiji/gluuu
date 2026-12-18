@@ -366,7 +366,7 @@ export async function createPaymentInTx(
     creditNoteNumber,
     vendorCreditNumber,
     reference: d.reference ?? null,
-    createdBy: userId,
+    createdBy: audit ? audit.actorUserId : userId,
   });
 
   const entryId = await postEntry(client, {

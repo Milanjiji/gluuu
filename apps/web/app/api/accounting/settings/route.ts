@@ -91,12 +91,12 @@ const settingsSchema = z.object({
   order_default_terms: optionalTrimmedString,
 });
 
-export async function GET() {
-  const authResult = await requireAuthUser();
+export async function GET(request?: Request) {
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   await query(
@@ -118,11 +118,11 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const body = await request.json().catch(() => null);
@@ -421,7 +421,7 @@ export async function PUT(request: Request) {
             userId,
             entryId: orig.id,
             entryDate: nextOpeningDate,
-            createdBy: userId,
+            createdBy: actorId,
           });
 
           await postEntry(client, {
@@ -431,7 +431,7 @@ export async function PUT(request: Request) {
             sourceType: "opening_balance",
             voucherType: "journal",
             sourceId: orig.source_id,
-            createdBy: userId,
+            createdBy: actorId,
             lines: linesRes.rows.map((l) => ({
               accountId: l.account_id,
               debitPaise: Number(l.debit_paise),

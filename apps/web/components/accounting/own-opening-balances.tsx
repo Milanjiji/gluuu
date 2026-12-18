@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { ArrowLeft, Loader2, Save, Wallet } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect, type SelectOption } from "@/components/accounting/accounting-ui";
@@ -26,8 +26,7 @@ const SIDE_OPTIONS: SelectOption<"debit" | "credit">[] = [
 export function OwnOpeningBalances() {
   const router = useRouter();
   const toast = useToast();
-  const { data: session } = useSession();
-  const role = session?.user?.role || "owner";
+  const { role } = useActiveBusinessRole();
   const canEdit = role === "owner" || role === "accountant";
 
   const [rows, setRows] = useState<AccountOpeningRow[]>([]);

@@ -61,15 +61,14 @@ function isAfterTomorrow(dateStr: string): boolean {
   return dateStr > tomorrow;
 }
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -91,11 +90,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -511,7 +510,7 @@ export async function PATCH(
         creditNoteNumber,
         vendorCreditNumber,
         reference: effectiveReference ?? null,
-        createdBy: userId,
+        createdBy: actorId,
       });
 
       await repostSource(client, {
@@ -595,15 +594,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -654,7 +652,7 @@ export async function DELETE(
       if (row.vendor_credit_id) {
         await recalculateVendorCreditStatePaise(client, userId, row.vendor_credit_id);
       }
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "payment.delete", entityType: "payment", entityId: id, before: { ...row }, summary: `Payment ${id} deleted` });
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "payment.delete", entityType: "payment", entityId: id, before: { ...row }, summary: `Payment ${id} deleted` });
       return { found: true as const, hadReconciled };
     });
 
@@ -666,7 +664,7 @@ export async function DELETE(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
-      await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'payment', entityLabel: id, reason: 'Blocked save in locked period (payment)' });
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'payment', entityLabel: id, reason: 'Blocked save in locked period (payment)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

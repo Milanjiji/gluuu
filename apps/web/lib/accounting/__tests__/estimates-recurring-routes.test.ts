@@ -17,8 +17,22 @@ vi.mock("@/auth", () => ({
   normalizeUserRole: (r: unknown) =>
     r === "accountant" || r === "staff" ? r : "owner",
 }));
+vi.mock("@/lib/accounting/business-context", () => ({
+  ACTIVE_BUSINESS_COOKIE: "active_business",
+  resolveBusinessContext: async () =>
+    mockState.userId
+      ? {
+          actorId: mockState.userId,
+          businessId: mockState.userId,
+          role: mockState.role,
+          actorLabel: "Test User",
+          businessOwnerLabel: "Test User",
+          shouldClearCookie: false,
+        }
+      : null,
+}));
 
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withTransaction } from "@/lib/db";
 import { ensureDefaultAccounts } from "@/lib/accounting/chart";
 import {
   GET as getEstimatesRoute,
@@ -96,8 +110,11 @@ describe.skipIf(!RUN_DB)("Estimates, Recurring & Scheduler HTTP Routes", () => {
     } else {
       process.env.CRON_SECRET = origCronSecret;
     }
-    if (userA) await query(`DELETE FROM auth_users WHERE id = $1`, [userA]);
-    if (userB) await query(`DELETE FROM auth_users WHERE id = $1`, [userB]);
+    await withTransaction(async (client) => {
+      await client.query(`SET LOCAL app.tenant_purge = 'on'`);
+      if (userA) await client.query(`DELETE FROM auth_users WHERE id = $1`, [userA]);
+      if (userB) await client.query(`DELETE FROM auth_users WHERE id = $1`, [userB]);
+    });
     await getPool().end();
   });
 

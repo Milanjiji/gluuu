@@ -4,16 +4,16 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { getReminderStatus } from "@/lib/accounting/reminders";
 import { handleReminderRouteError } from "@/lib/accounting/reminders-http";
 
-export async function GET() {
-  const authResult = await requireAuthUser();
+export async function GET(request?: Request) {
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   try {
-    const status = await getReminderStatus(userId);
+    const status = await getReminderStatus(userId, { actorId });
     return NextResponse.json({ success: true, ...status });
   } catch (err: unknown) {
     return handleReminderRouteError(err);

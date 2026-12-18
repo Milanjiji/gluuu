@@ -39,11 +39,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -114,7 +114,7 @@ export async function POST(
         userId,
         entryId: id,
         entryDate: newDate,
-        createdBy: userId,
+        createdBy: actorId,
       });
 
       const newEntryId = await postEntry(client, {
@@ -123,7 +123,7 @@ export async function POST(
         narration: d.narration,
         sourceType: "manual",
         voucherType: "journal",
-        createdBy: userId,
+        createdBy: actorId,
         lines: parsedLines,
       });
 

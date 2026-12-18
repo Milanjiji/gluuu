@@ -1,21 +1,28 @@
 import { NextResponse } from "next/server";
-import { auth, normalizeUserRole } from "@/auth";
+import type { UserRole } from "@/auth";
+import { resolveBusinessContext } from "@/lib/accounting/business-context";
 
-export type Role = "owner" | "accountant" | "staff";
+export type Role = UserRole;
 
-export async function getSessionRole(): Promise<Role> {
-  try {
-    const session = await auth();
-    return normalizeUserRole(session?.user?.role);
-  } catch {
-    return "owner";
-  }
+export async function getSessionRole(request?: Request | null): Promise<Role> {
+  const ctx = await resolveBusinessContext(request);
+  return ctx?.role ?? "staff";
 }
 
 export async function requireRole(
-  allowed: Role[]
+  allowed: Role[],
+  contextOrRole?: Role | { role: Role } | Request | null
 ): Promise<{ ok: true; role: Role } | { ok: false }> {
-  const role = await getSessionRole();
+  let role: Role;
+  if (typeof contextOrRole === "string") {
+    role = contextOrRole;
+  } else if (contextOrRole && typeof contextOrRole === "object" && "role" in contextOrRole) {
+    role = contextOrRole.role;
+  } else {
+    const ctx = await resolveBusinessContext(contextOrRole ?? null);
+    if (!ctx) return { ok: false };
+    role = ctx.role;
+  }
   if (allowed.includes(role)) {
     return { ok: true, role };
   }

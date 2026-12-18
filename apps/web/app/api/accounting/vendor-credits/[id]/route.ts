@@ -65,15 +65,14 @@ const updateVendorCreditSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -86,10 +85,7 @@ export async function GET(
       `SELECT vc.*,
               c.name AS contact_name,
               c.gstin AS contact_gstin,
-              c.address_line1 AS contact_address,
-              c.city AS contact_city,
-              c.state AS contact_state,
-              c.pincode AS contact_pincode,
+              c.billing_address AS contact_address,
               b.bill_number,
               b.internal_number AS bill_internal_number
        FROM accounting_vendor_credits vc
@@ -174,11 +170,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -549,7 +545,7 @@ export async function PATCH(
       const { warnings } = await syncVendorCreditPostingsAndStock(client, {
         userId,
         vendorCreditId: id,
-        createdBy: userId,
+        createdBy: actorId,
         extraAffectedItemIds: oldItemIds,
       });
 
@@ -614,15 +610,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -673,10 +668,10 @@ export async function DELETE(
       await syncVendorCreditPostingsAndStock(client, {
         userId,
         vendorCreditId: id,
-        createdBy: userId,
+        createdBy: actorId,
       });
 
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "vendor_credit.delete", entityType: "vendor_credit", entityId: id, entityLabel: String(vcFull.vendor_credit_number ?? id), before: { ...vcFull }, summary: `Vendor credit ${String(vcFull.vendor_credit_number ?? id)} deleted` });
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.delete", entityType: "vendor_credit", entityId: id, entityLabel: String(vcFull.vendor_credit_number ?? id), before: { ...vcFull }, summary: `Vendor credit ${String(vcFull.vendor_credit_number ?? id)} deleted` });
       return { ok: true };
     });
 
@@ -690,7 +685,7 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err) {
     if (err instanceof PeriodLockedError || err instanceof ValuationLockError) {
-      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'vendor_credit', entityLabel: id, reason: 'Blocked save in locked period (vendor credit)' });
+      if (err instanceof PeriodLockedError) await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'vendor_credit', entityLabel: id, reason: 'Blocked save in locked period (vendor credit)' });
       return NextResponse.json(
         { success: false, error: err.message },
         { status: 409 }

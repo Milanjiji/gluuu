@@ -117,7 +117,7 @@ export async function createTransferInTx(
     toAccountName: toAcc.name,
     amountPaise,
     notes: d.notes ?? null,
-    createdBy: userId,
+    createdBy: audit ? audit.actorUserId : userId,
   });
 
   const entryId = await postEntry(client, {

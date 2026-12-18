@@ -17,6 +17,20 @@ vi.mock("@/auth", () => ({
   normalizeUserRole: (r: unknown) =>
     r === "accountant" || r === "staff" ? r : "owner",
 }));
+vi.mock("@/lib/accounting/business-context", () => ({
+  ACTIVE_BUSINESS_COOKIE: "active_business",
+  resolveBusinessContext: async () =>
+    mockState.userId
+      ? {
+          actorId: mockState.userId,
+          businessId: mockState.userId,
+          role: mockState.role,
+          actorLabel: "Test User",
+          businessOwnerLabel: "Test User",
+          shouldClearCookie: false,
+        }
+      : null,
+}));
 
 import { getPool, query, withTransaction } from "@/lib/db";
 import {
@@ -370,6 +384,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
         `DELETE FROM accounting_invoices
          WHERE user_id IN (SELECT id FROM auth_users WHERE email LIKE 'f5-reg-%@example.com')`
       );
+      await client.query(`SET LOCAL app.tenant_purge = 'on'`);
       await client.query(
         `DELETE FROM auth_users WHERE email LIKE 'f5-reg-%@example.com'`
       );
@@ -4006,6 +4021,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
             `DELETE FROM accounting_stock_movements WHERE user_id = ANY($1::uuid[])`,
             [ids]
           );
+          await client.query(`SET LOCAL app.tenant_purge = 'on'`);
           await client.query(
             `DELETE FROM auth_users WHERE id = ANY($1::uuid[])`,
             [ids]
@@ -4745,6 +4761,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
             `DELETE FROM accounting_stock_movements WHERE user_id = $1`,
             [recUserId]
           );
+          await client.query(`SET LOCAL app.tenant_purge = 'on'`);
           await client.query(`DELETE FROM auth_users WHERE id = $1`, [recUserId]);
         });
       }
@@ -5647,6 +5664,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
           await client.query(
             "ALTER TABLE accounting_ledger_entries ENABLE TRIGGER trg_guard_ledger_entries_mutation"
           );
+          await client.query(`SET LOCAL app.tenant_purge = 'on'`);
           await client.query(`DELETE FROM auth_users WHERE id = $1`, [bankUserId]);
         });
       }
@@ -6164,6 +6182,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
           await client.query(
             "ALTER TABLE accounting_ledger_entries ENABLE TRIGGER trg_guard_ledger_entries_mutation"
           );
+          await client.query(`SET LOCAL app.tenant_purge = 'on'`);
           await client.query(`DELETE FROM auth_users WHERE id = $1`, [remUserId]);
         });
       }
@@ -6599,6 +6618,7 @@ describe.skipIf(!RUN_DB)("F5 Full Business Cycle Regression Suite", () => {
           await client.query(
             "ALTER TABLE accounting_ledger_entries ENABLE TRIGGER trg_guard_ledger_entries_mutation"
           );
+          await client.query(`SET LOCAL app.tenant_purge = 'on'`);
           await client.query(`DELETE FROM auth_users WHERE id = $1`, [ordUserId]);
         });
       }

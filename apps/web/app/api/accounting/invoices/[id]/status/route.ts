@@ -34,11 +34,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -166,7 +166,7 @@ export async function PATCH(
           contactId: inv.contact_id,
           customerName: contactRes.rows[0]?.name || "Customer",
           computed,
-          createdBy: userId,
+          createdBy: actorId,
         });
 
         postedEntryId = await repostSource(client, {
@@ -246,7 +246,7 @@ export async function PATCH(
         invoiceId: id,
         affectedItemsOut: affectedItems,
       });
-      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: actorId });
 
       await recordAudit(client, { userId, actor: auditCtx, action: 'invoice.status_change', entityType: 'invoice', entityId: id, entityLabel: inv.invoice_number, before: { status: inv.status }, after: { status: nextStatus }, summary: `Status changed from ${inv.status} to ${nextStatus}`, related: { ledger_entry_ids: postedEntryId ? [postedEntryId] : [] } });
       return { invoice: serializeInvoice(updated.rows[0]), warnings };

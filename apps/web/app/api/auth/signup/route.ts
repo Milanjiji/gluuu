@@ -4,7 +4,7 @@ import { z } from "zod";
 import { COMMON_WEAK_PASSWORDS, getBaseUrl, validateWebEnv } from "@/lib/auth/constants";
 import { getClientIp, incrementRateLimit } from "@/lib/auth/rate-limit";
 import { createAuthToken } from "@/lib/auth/tokens";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { sendExistingAccountNoticeEmail, sendVerificationEmail } from "@/lib/mail";
 
 const signupSchema = z.object({
@@ -71,15 +71,25 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const inserted = await query<{ id: string }>(
-      `INSERT INTO auth_users (email, name, password_hash)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (email) DO NOTHING
-       RETURNING id`,
-      [email, name, passwordHash]
-    );
-
-    const userId = inserted.rows[0]?.id;
+    const userId = await withTransaction(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO auth_users (email, name, password_hash)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (email) DO NOTHING
+         RETURNING id`,
+        [email, name, passwordHash]
+      );
+      const id = inserted.rows[0]?.id;
+      if (id) {
+        await client.query(
+          `INSERT INTO accounting_business_members (business_id, member_user_id, role, added_by)
+           VALUES ($1, $1, 'owner', $1)
+           ON CONFLICT (business_id, member_user_id) DO NOTHING`,
+          [id]
+        );
+      }
+      return id;
+    });
     if (userId) {
       const rawToken = await createAuthToken(userId, "verify_email", 24 * 3600);
       const verifyUrl = `${baseUrl}/auth/verify?token=${encodeURIComponent(rawToken)}`;

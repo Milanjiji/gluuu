@@ -28,12 +28,12 @@ const saveOpeningBalancesSchema = z.object({
     .min(1),
 });
 
-export async function GET() {
-  const authResult = await requireAuthUser();
+export async function GET(request?: Request) {
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const [accountsRes, liveOpeningRes] = await Promise.all([
@@ -98,11 +98,11 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const body = await request.json().catch(() => null);
@@ -154,7 +154,7 @@ export async function PUT(request: Request) {
           accountName: acc.name,
           side: item.side,
           amountPaise,
-          createdBy: userId,
+          createdBy: actorId,
         });
 
         await repostSource(client, {

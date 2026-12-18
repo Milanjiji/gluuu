@@ -60,11 +60,11 @@ const createCreditNoteSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const url = new URL(request.url);
@@ -167,11 +167,11 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const body = await request.json().catch(() => null);
@@ -402,7 +402,7 @@ export async function POST(request: Request) {
       const postedEntryId = await syncCreditNotePostingsAndStock(client, {
         userId,
         creditNoteId: cn.id,
-        createdBy: userId,
+        createdBy: actorId,
       });
       cn.posted_entry_id = postedEntryId;
 

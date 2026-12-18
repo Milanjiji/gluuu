@@ -11,15 +11,14 @@ import {
   serializeEstimate,
   serializeEstimateItem } from "@/lib/accounting/estimates";
 
-export async function POST(
-  _request: Request,
+export async function POST(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -198,7 +197,7 @@ export async function POST(
       insertedItems.push(serializeEstimateItem(lineRes.rows[0]));
     }
 
-    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "estimate.duplicate", entityType: "estimate", entityId: newEst.id, entityLabel: estimateNumber, summary: `Estimate duplicated from ${id}`, after: { ...newEst, lines: insertedItems }, related: { source_estimate_id: id, contact_id: src.contact_id } });
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "estimate.duplicate", entityType: "estimate", entityId: newEst.id, entityLabel: estimateNumber, summary: `Estimate duplicated from ${id}`, after: { ...newEst, lines: insertedItems }, related: { source_estimate_id: id, contact_id: src.contact_id } });
     return {
       estimate: serializeEstimate({ ...newEst, contact_name: contact.name }, todayIso),
       items: insertedItems,

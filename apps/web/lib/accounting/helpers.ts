@@ -1,7 +1,10 @@
 import type { NextResponse } from "next/server";
 import { NextResponse as NextRes } from "next/server";
 import { z } from "zod";
-import { auth } from "@/auth";
+import {
+  resolveBusinessContext,
+  type BusinessContext,
+} from "@/lib/accounting/business-context";
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { ensureDefaultAccounts } from "@/lib/accounting/chart";
 
@@ -72,11 +75,13 @@ export function formatPlainDate(value: unknown): string | null {
   return null;
 }
 
-export async function requireAuthUser(): Promise<
-  { userId: string } | { response: NextResponse }
-> {
-  const session = await auth();
-  if (!session?.user?.id) {
+export type AuthBusinessResult = BusinessContext;
+
+export async function requireAuthUser(
+  request?: Request | null
+): Promise<AuthBusinessResult | { response: NextResponse }> {
+  const ctx = await resolveBusinessContext(request);
+  if (!ctx) {
     return {
       response: NextRes.json(
         { success: false, error: "Unauthorized" },
@@ -84,8 +89,8 @@ export async function requireAuthUser(): Promise<
       ),
     };
   }
-  await ensureDefaultAccounts(session.user.id);
-  return { userId: session.user.id };
+  await ensureDefaultAccounts(ctx.businessId);
+  return ctx;
 }
 
 export function parsePagination(url: URL): {

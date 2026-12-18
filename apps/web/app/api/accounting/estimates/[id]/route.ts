@@ -53,15 +53,14 @@ const updateEstimateSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -103,11 +102,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -372,15 +371,14 @@ export async function PATCH(
   });
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -420,7 +418,7 @@ export async function DELETE(
       [id]
     );
 
-    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "estimate.delete", entityType: "estimate", entityId: id, entityLabel: String(estFull.estimate_number ?? id), before: { ...estFull }, summary: `Estimate ${String(estFull.estimate_number ?? id)} deleted` });
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "estimate.delete", entityType: "estimate", entityId: id, entityLabel: String(estFull.estimate_number ?? id), before: { ...estFull }, summary: `Estimate ${String(estFull.estimate_number ?? id)} deleted` });
     return { ok: true as const };
   });
 

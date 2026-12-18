@@ -30,11 +30,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -55,7 +55,7 @@ export async function POST(
         entryId: id,
         entryDate: parsed.data.entry_date,
         narration: parsed.data.narration ?? undefined,
-        createdBy: userId,
+        createdBy: actorId,
       });
       await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "ledger.reverse", entityType: "ledger_entry", entityId: rid, entityLabel: `Reversal of ${id}`, summary: `Ledger entry ${id} reversed`, related: { ledger_entry_ids: [rid, id] } });
       return rid;

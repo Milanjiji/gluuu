@@ -61,15 +61,14 @@ const updateInvoiceSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -157,11 +156,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -366,7 +365,7 @@ export async function PATCH(
           contactId: effectiveContactId,
           customerName: contact.name,
           computed,
-          createdBy: userId,
+          createdBy: actorId,
         });
         const newEntryId = await repostSource(client, {
           userId,
@@ -395,7 +394,7 @@ export async function PATCH(
         invoiceId: id,
         affectedItemsOut: affectedItems,
       });
-      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: actorId });
 
       const [updatedInv, updatedItems] = await Promise.all([
         client.query(
@@ -448,15 +447,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -518,7 +516,7 @@ export async function DELETE(
         invoiceId: id,
       });
 
-      const auditCtx = await buildAuditContext(_request);
+      const auditCtx = await buildAuditContext(request);
       if (inv.sales_order_id) {
         await syncSalesOrderAutoReopenInTx(client, {
           userId,
@@ -534,7 +532,7 @@ export async function DELETE(
         invoiceId: id,
         affectedItemsOut: affectedItems,
       });
-      await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+      await recostItems(client, { userId, itemIds: affectedItems, createdBy: actorId });
       await recordAudit(client, { userId, actor: auditCtx, action: "invoice.delete", entityType: "invoice", entityId: id, entityLabel: id, before: { ...inv }, summary: `Invoice ${id} deleted` });
       return { ok: true as const };
     });

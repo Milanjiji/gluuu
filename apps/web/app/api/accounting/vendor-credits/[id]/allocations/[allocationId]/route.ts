@@ -13,15 +13,14 @@ import {
 import { withTransaction } from "@/lib/db";
 import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string; allocationId: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id, allocationId } = await context.params;
@@ -72,7 +71,7 @@ export async function DELETE(
       ),
     ]);
 
-    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "vendor_credit.unallocate", entityType: "vendor_credit", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Vendor credit allocation removed", related: { bill_id: alloc.bill_id } });
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "vendor_credit.unallocate", entityType: "vendor_credit", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Vendor credit allocation removed", related: { bill_id: alloc.bill_id } });
     return {
       vendor_credit: serializeVendorCredit(updatedVc.rows[0]),
       bill: serializeBill(updatedBill.rows[0]),

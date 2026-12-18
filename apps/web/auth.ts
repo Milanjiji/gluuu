@@ -223,6 +223,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           }
 
           await client.query(
+            `INSERT INTO accounting_business_members (business_id, member_user_id, role, added_by)
+             VALUES ($1, $1, 'owner', $1)
+             ON CONFLICT (business_id, member_user_id) DO NOTHING`,
+            [targetUserId]
+          );
+
+          await client.query(
             `INSERT INTO auth_oauth_accounts (user_id, provider, provider_account_id)
              VALUES ($1, 'google', $2)
              ON CONFLICT (provider, provider_account_id) DO NOTHING`,
@@ -258,15 +265,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (user?.id) {
         token.userId = user.id;
         token.issuedAt = Date.now();
-        try {
-          const roleRes = await query<{ role: string | null }>(
-            `SELECT role FROM auth_users WHERE id = $1 LIMIT 1`,
-            [user.id]
-          );
-          token.role = normalizeUserRole(roleRes.rows[0]?.role);
-        } catch {
-          token.role = "owner";
-        }
+        // auth_users.role is no longer used for authorization; membership role is resolved per-request.
+        token.role = "owner";
         return token;
       }
 
@@ -276,26 +276,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           password_changed_at: string | null;
           name: string | null;
           image: string | null;
-          role?: string | null;
         }>(
-          `SELECT deleted_at, password_changed_at, name, image, role
+          `SELECT deleted_at, password_changed_at, name, image
            FROM auth_users
            WHERE id = $1
            LIMIT 1`,
           [String(token.userId)]
-        ).catch(() =>
-          query<{
-            deleted_at: string | null;
-            password_changed_at: string | null;
-            name: string | null;
-            image: string | null;
-          }>(
-            `SELECT deleted_at, password_changed_at, name, image
-             FROM auth_users
-             WHERE id = $1
-             LIMIT 1`,
-            [String(token.userId)]
-          )
         );
 
         const row = res.rows[0];
@@ -313,7 +299,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         token.name = row.name ?? token.name;
         token.picture = row.image ?? token.picture;
-        token.role = normalizeUserRole((row as { role?: string | null }).role);
+        token.role = "owner";
       }
 
       return token;

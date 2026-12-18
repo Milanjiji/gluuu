@@ -52,15 +52,14 @@ function serializeTransfer(row: Record<string, unknown>) {
   };
 }
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -89,11 +88,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -201,7 +200,7 @@ export async function PATCH(
         toAccountName: toAcc.name,
         amountPaise,
         notes,
-        createdBy: userId,
+        createdBy: actorId,
       });
 
       const hadReconciled = await checkSourceHasReconciledLines(client, {
@@ -259,15 +258,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -298,7 +296,7 @@ export async function DELETE(
         newPosting: null,
         reversalDate: row.transfer_date.slice(0, 10),
       });
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "transfer.delete", entityType: "transfer", entityId: id, before: { id, transfer_date: row.transfer_date }, summary: `Transfer ${id} deleted` });
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "transfer.delete", entityType: "transfer", entityId: id, before: { id, transfer_date: row.transfer_date }, summary: `Transfer ${id} deleted` });
       return { found: true as const, hadReconciled };
     });
 
@@ -310,7 +308,7 @@ export async function DELETE(
     });
   } catch (err: unknown) {
     if (err instanceof PeriodLockedError) {
-      await recordBlockedAttempt(userId, await buildAuditContext(_request), { entityType: 'transfer', entityLabel: id, reason: 'Blocked save in locked period (transfer)' });
+      await recordBlockedAttempt(userId, await buildAuditContext(request), { entityType: 'transfer', entityLabel: id, reason: 'Blocked save in locked period (transfer)' });
       return NextResponse.json({ success: false, error: err.message }, { status: 409 });
     }
     if (err instanceof LedgerValidationError) {

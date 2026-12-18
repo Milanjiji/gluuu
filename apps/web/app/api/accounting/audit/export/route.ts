@@ -38,11 +38,11 @@ function jsonCell(value: unknown): string {
 }
 
 export async function GET(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
   // Owner-only, also enforced by the audit write below (360d retention intent).
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const params = parseParams(new URL(request.url));

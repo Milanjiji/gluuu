@@ -14,6 +14,20 @@ vi.mock("@/auth", () => ({
     mockState.userId ? { user: { id: mockState.userId, role: mockState.role } } : null,
   normalizeUserRole: (r: unknown) => (r === "accountant" || r === "staff" ? r : "owner"),
 }));
+vi.mock("@/lib/accounting/business-context", () => ({
+  ACTIVE_BUSINESS_COOKIE: "active_business",
+  resolveBusinessContext: async () =>
+    mockState.userId
+      ? {
+          actorId: mockState.userId,
+          businessId: mockState.userId,
+          role: mockState.role,
+          actorLabel: "Test User",
+          businessOwnerLabel: "Test User",
+          shouldClearCookie: false,
+        }
+      : null,
+}));
 
 import { closePool, query, withTransaction } from "@/lib/db";
 import { ensureDefaultAccounts } from "@/lib/accounting/chart";

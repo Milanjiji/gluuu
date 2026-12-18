@@ -17,8 +17,22 @@ vi.mock("@/auth", () => ({
   normalizeUserRole: (r: unknown) =>
     r === "accountant" || r === "staff" ? r : "owner",
 }));
+vi.mock("@/lib/accounting/business-context", () => ({
+  ACTIVE_BUSINESS_COOKIE: "active_business",
+  resolveBusinessContext: async () =>
+    mockState.userId
+      ? {
+          actorId: mockState.userId,
+          businessId: mockState.userId,
+          role: mockState.role,
+          actorLabel: "Test User",
+          businessOwnerLabel: "Test User",
+          shouldClearCookie: false,
+        }
+      : null,
+}));
 
-import { getPool, query } from "@/lib/db";
+import { getPool, query, withTransaction } from "@/lib/db";
 import { ensureDefaultAccounts, getAccountBySystemKey, SYSTEM_KEYS } from "@/lib/accounting/chart";
 import { GET as getBankAccountsRoute } from "@/app/api/accounting/bank/accounts/route";
 import { PUT as putBankSettingsRoute } from "@/app/api/accounting/bank/accounts/[accountId]/settings/route";
@@ -67,8 +81,11 @@ describe.skipIf(!RUN_DB)("Bank Reconciliation HTTP Routes", () => {
   });
 
   afterAll(async () => {
-    if (userA) await query(`DELETE FROM auth_users WHERE id = $1`, [userA]);
-    if (userB) await query(`DELETE FROM auth_users WHERE id = $1`, [userB]);
+    await withTransaction(async (client) => {
+      await client.query(`SET LOCAL app.tenant_purge = 'on'`);
+      if (userA) await client.query(`DELETE FROM auth_users WHERE id = $1`, [userA]);
+      if (userB) await client.query(`DELETE FROM auth_users WHERE id = $1`, [userB]);
+    });
     await getPool().end();
   });
 

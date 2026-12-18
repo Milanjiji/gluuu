@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -49,8 +49,7 @@ interface RunRow {
 
 export function RecurringDetail({ profileId }: { profileId: string }) {
   const router = useRouter();
-  const { data: session } = useSession();
-  const role = session?.user?.role || "owner";
+  const { role } = useActiveBusinessRole();
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
   const toast = useToast();

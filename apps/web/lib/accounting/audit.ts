@@ -5,7 +5,10 @@
  * strings in paise (as stored) — never floats.
  */
 import type { PoolClient } from "pg";
-import { auth } from "@/auth";
+import {
+  resolveBusinessContext,
+  type BusinessContext,
+} from "@/lib/accounting/business-context";
 import { query, withTransaction } from "@/lib/db";
 import { redactForAudit } from "@/lib/accounting/audit-redact";
 import {
@@ -25,14 +28,18 @@ export const SYSTEM_AUDIT_CONTEXT: AuditContext = {
 export function recurringAuditContext(recurringProfileId?: string | null): AuditContext {
   return { ...SYSTEM_AUDIT_CONTEXT, source: "recurring", requestId: recurringProfileId ?? null };
 }
-export async function buildAuditContext(request?: Request | null, source: AuditSource = "web"): Promise<AuditContext> {
+export async function buildAuditContext(
+  request?: Request | null,
+  source: AuditSource = "web",
+  businessContext?: BusinessContext | null
+): Promise<AuditContext> {
   let actorUserId: string | null = null, actorRole: string | null = null, actorLabel: string | null = null;
   try {
-    const session = await auth();
-    if (session?.user?.id) {
-      actorUserId = session.user.id;
-      actorRole = (session.user as { role?: string }).role ?? null;
-      actorLabel = session.user.name || session.user.email || null;
+    const ctx = businessContext ?? (source === "auth" ? null : await resolveBusinessContext(request));
+    if (ctx) {
+      actorUserId = ctx.actorId;
+      actorRole = ctx.role;
+      actorLabel = ctx.actorLabel;
     }
   } catch { /* system */ }
   let ip: string | null = null, userAgent: string | null = null, requestId: string | null = null;
@@ -138,7 +145,22 @@ export async function getAuditEntry(userId: string, id: string) { const r = awai
 export async function listEntityHistory(userId: string, entityType: string, entityId: string, opts: { cursor?: string | null; limit?: number } = {}) { return listAudit(userId, { entityType, entityId, cursor: opts.cursor ?? null, limit: opts.limit }); }
 export async function getAuditFilters(userId: string) {
   const [a, e, ac] = await Promise.all([
-    query(`SELECT DISTINCT actor_user_id, actor_label, actor_role FROM accounting_audit_log WHERE user_id=$1 AND actor_user_id IS NOT NULL ORDER BY actor_label`, [userId]),
+    query(
+      `SELECT actor_user_id, MAX(actor_label) AS actor_label, MAX(actor_role) AS actor_role
+       FROM (
+         SELECT actor_user_id, actor_label, actor_role
+         FROM accounting_audit_log
+         WHERE user_id = $1 AND actor_user_id IS NOT NULL
+         UNION ALL
+         SELECT m.member_user_id AS actor_user_id, COALESCE(u.name, u.email) AS actor_label, m.role AS actor_role
+         FROM accounting_business_members m
+         JOIN auth_users u ON u.id = m.member_user_id AND u.deleted_at IS NULL
+         WHERE m.business_id = $1
+       ) combined
+       GROUP BY actor_user_id
+       ORDER BY MAX(actor_label) NULLS LAST`,
+      [userId]
+    ),
     query(`SELECT DISTINCT entity_type FROM accounting_audit_log WHERE user_id=$1 ORDER BY entity_type`, [userId]),
     query(`SELECT DISTINCT action FROM accounting_audit_log WHERE user_id=$1 ORDER BY action`, [userId]),
   ]);

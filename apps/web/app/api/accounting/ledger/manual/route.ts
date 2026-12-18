@@ -37,11 +37,11 @@ const manualEntrySchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const body = await request.json().catch(() => null);
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
         entryDate,
         narration: d.narration,
         sourceType: "manual",
-        createdBy: userId,
+        createdBy: actorId,
         lines: parsedLines,
       });
       await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "ledger.manual_create", entityType: "ledger_entry", entityId: id2, entityLabel: d.narration.slice(0,80), summary: `Manual journal posted: ${d.narration.slice(0,80)}`, after: { entry_date: entryDate, narration: d.narration, lines: parsedLines.map(l=>({account_id:l.accountId,debit_paise:String(l.debitPaise),credit_paise:String(l.creditPaise)})) }, related: { ledger_entry_ids: [id2] } });

@@ -35,11 +35,11 @@ function parseParams(url: URL): AuditListParams | { error: string } {
 }
 
 export async function GET(request: Request) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
   // Owner-only: audit history exposes every actor, IP and user agent.
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const params = parseParams(new URL(request.url));

@@ -13,15 +13,14 @@ import {
 import { withTransaction } from "@/lib/db";
 import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string; allocationId: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id, allocationId } = await context.params;
@@ -67,7 +66,7 @@ export async function DELETE(
       ),
     ]);
 
-    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "credit_note.unallocate", entityType: "credit_note", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Credit allocation removed", related: { invoice_id: alloc.invoice_id } });
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "credit_note.unallocate", entityType: "credit_note", entityId: id, entityLabel: allocationId, before: { ...alloc }, summary: "Credit allocation removed", related: { invoice_id: alloc.invoice_id } });
     return {
       credit_note: serializeCreditNote(updatedCn.rows[0]),
       invoice: serializeInvoice(updatedInv.rows[0]),

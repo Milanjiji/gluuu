@@ -37,15 +37,14 @@ const updateItemSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -67,11 +66,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -163,7 +162,7 @@ export async function PATCH(
           itemName: String(row.name),
           quantity: openingQty,
           openingUnitCostPaise: toPaise(row.opening_unit_cost ?? "0"),
-          createdBy: userId,
+          createdBy: actorId,
         });
         const refreshed = await client.query(
           `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
@@ -197,15 +196,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -239,7 +237,7 @@ export async function DELETE(
       [id, userId]
     );
     if (!r.rows[0]) return null;
-    await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "item.delete", entityType: "item", entityId: id, entityLabel: String(r.rows[0].name ?? id), before: { ...r.rows[0] }, summary: `Item ${String(r.rows[0].name ?? id)} deleted` });
+    await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "item.delete", entityType: "item", entityId: id, entityLabel: String(r.rows[0].name ?? id), before: { ...r.rows[0] }, summary: `Item ${String(r.rows[0].name ?? id)} deleted` });
     return r.rows[0];
   });
   if (!deletedRow) return notFound("Item");

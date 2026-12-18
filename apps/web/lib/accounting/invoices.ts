@@ -233,7 +233,7 @@ export async function createInvoiceInTx(
       contactId: d.contact_id,
       customerName: contact.name,
       computed,
-      createdBy: userId,
+      createdBy: audit ? audit.actorUserId : userId,
     });
     if (posting) {
       const entryId = await postEntry(client, {
@@ -256,7 +256,7 @@ export async function createInvoiceInTx(
     invoiceId: invoice.id,
     affectedItemsOut: affectedItems,
   });
-  await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+  await recostItems(client, { userId, itemIds: affectedItems, createdBy: audit ? audit.actorUserId : userId });
 
   const ledgerEntryIds: string[] = [];
   if ((invoice as { posted_entry_id?: string }).posted_entry_id) ledgerEntryIds.push((invoice as { posted_entry_id?: string }).posted_entry_id as string);

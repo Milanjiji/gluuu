@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import {
   Users,
   Package,
@@ -62,6 +63,10 @@ const SUB_NAV_ITEMS: SubNavItem[] = [
 
 export function AccountingSubNav() {
   const pathname = usePathname();
+  const { role } = useActiveBusinessRole();
+  const visibleItems = SUB_NAV_ITEMS.filter(
+    (item) => item.href !== "/accounting/audit" || role === "owner"
+  );
 
   return (
     <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 sm:px-6 lg:px-8">
@@ -69,7 +74,7 @@ export function AccountingSubNav() {
         className="flex items-center gap-1 overflow-x-auto py-2"
         aria-label="Accounting sections"
       >
-        {SUB_NAV_ITEMS.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           if (item.disabled) {
             return (

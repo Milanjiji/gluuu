@@ -164,7 +164,7 @@ export async function createExpenseInTx(
     bankAccountId: d.bank_account_id ?? null,
     vendorId: d.vendor_id ?? null,
     vendorName,
-    createdBy: userId,
+    createdBy: audit ? audit.actorUserId : userId,
   });
 
   const entryId = await postEntry(client, {

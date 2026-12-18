@@ -48,11 +48,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -110,7 +110,7 @@ export async function POST(
         unitCostPaise,
       });
 
-      await recostItem(client, { userId, itemId: id, createdBy: userId });
+      await recostItem(client, { userId, itemId: id, createdBy: actorId });
 
       const movRes = await client.query<{
         value_paise: string;
@@ -135,7 +135,7 @@ export async function POST(
           sourceType: "stock_adjustment",
           sourceId: adj.movementId,
           narration: `${isGain ? "Stock adjustment gain" : "Stock adjustment loss"}: ${itemName}${noteSuffix}`,
-          createdBy: userId,
+          createdBy: actorId,
           lines: isGain
             ? [
                 { systemKey: SYSTEM_KEYS.INVENTORY, debitPaise: movValuePaise },

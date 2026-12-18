@@ -10,15 +10,14 @@ import {
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { todayInTimezone } from "@/lib/accounting/recurrence";
 
-export async function POST(
-  _request: Request,
+export async function POST(request: Request,
   context: { params: Promise<{ invoiceId: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { invoiceId } = await context.params;

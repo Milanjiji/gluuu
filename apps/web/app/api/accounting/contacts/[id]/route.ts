@@ -56,15 +56,14 @@ const updateContactSchema = z
     message: "At least one field is required to update",
   });
 
-export async function GET(
-  _request: Request,
+export async function GET(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant", "staff"]);
+  const roleCheck = await requireRole(["owner", "accountant", "staff"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -86,11 +85,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner", "accountant"]);
+  const roleCheck = await requireRole(["owner", "accountant"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -112,7 +111,7 @@ export async function PATCH(
     if (!chk.ok) return badRequest(`WhatsApp number: ${chk.error}`);
   }
   if (d.is_active === false) {
-    const ownerCheck = await requireRole(["owner"]);
+    const ownerCheck = await requireRole(["owner"], authResult);
     if (!ownerCheck.ok) return forbiddenResponse();
   }
 
@@ -202,7 +201,7 @@ export async function PATCH(
           contactName: effectiveName,
           side: effectiveSide,
           amountPaise: effectiveOpeningPaise,
-          createdBy: userId,
+          createdBy: actorId,
         });
         await repostSource(client, {
           userId,
@@ -246,15 +245,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _request: Request,
+export async function DELETE(request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { id } = await context.params;
@@ -332,7 +330,7 @@ export async function DELETE(
         [id, userId]
       );
 
-      await recordAudit(client, { userId, actor: await buildAuditContext(_request), action: "contact.delete", entityType: "contact", entityId: id, entityLabel: String(existingRes.rows[0].name ?? id), before: { ...existingRes.rows[0] }, summary: `Contact ${String(existingRes.rows[0].name ?? id)} deleted` });
+      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "contact.delete", entityType: "contact", entityId: id, entityLabel: String(existingRes.rows[0].name ?? id), before: { ...existingRes.rows[0] }, summary: `Contact ${String(existingRes.rows[0].name ?? id)} deleted` });
       return { ok: true as const };
     });
 

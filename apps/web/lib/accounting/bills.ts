@@ -325,7 +325,7 @@ export async function createBillInTx(
       vendorName: contact.name,
       computed,
       lineMeta,
-      createdBy: userId,
+      createdBy: audit ? audit.actorUserId : userId,
     });
     if (posting) {
       const entryId = await postEntry(client, {
@@ -348,7 +348,7 @@ export async function createBillInTx(
     billId: bill.id,
     affectedItemsOut: affectedItems,
   });
-  await recostItems(client, { userId, itemIds: affectedItems, createdBy: userId });
+  await recostItems(client, { userId, itemIds: affectedItems, createdBy: audit ? audit.actorUserId : userId });
 
   await recordAudit(client, {
     userId,

@@ -42,12 +42,15 @@ export function SettingsPanel() {
     };
   }, []);
 
+  const expectedEmail = (me?.email || "").trim().toLowerCase();
+  const emailMatches = Boolean(expectedEmail) && confirmation.trim().toLowerCase() === expectedEmail;
+
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (deleting) return;
     setErrorMsg(null);
-    if (confirmation !== "DELETE") {
-      setErrorMsg("Type DELETE in all caps to confirm.");
+    if (!emailMatches) {
+      setErrorMsg("Type your email address to confirm.");
       return;
     }
 
@@ -119,7 +122,8 @@ export function SettingsPanel() {
             <h2 className="text-sm font-semibold text-[var(--text-main)]">Delete my account</h2>
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
               Permanently unlinks all your WhatsApp sessions and deletes your user profile, chats,
-              messages, and contacts. This action cannot be undone.
+              messages, and contacts. If you own a business, all its accounting data will be purged
+              and any team members will lose access. This action cannot be undone.
             </p>
           </div>
         </div>
@@ -161,13 +165,13 @@ export function SettingsPanel() {
             </div>
           ) : (
             <p className="text-[11px] text-[var(--text-muted)]">
-              Signed in with Google. Type <span className="font-mono font-semibold">DELETE</span> below to confirm.
+              Signed in with Google. Type your email address below to confirm.
             </p>
           )}
 
           <div className="space-y-1.5">
             <label htmlFor="delete-confirm" className="block text-xs font-medium text-[var(--text-main)]">
-              Type <span className="font-mono">DELETE</span> to confirm
+              Type <span className="font-mono">{me?.email || "your email"}</span> to confirm
             </label>
             <input
               id="delete-confirm"
@@ -175,14 +179,14 @@ export function SettingsPanel() {
               required
               value={confirmation}
               onChange={(e) => setConfirmation(e.target.value)}
-              placeholder="DELETE"
+              placeholder={me?.email || "you@example.com"}
               className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500"
             />
           </div>
 
           <button
             type="submit"
-            disabled={deleting || confirmation !== "DELETE"}
+            disabled={deleting || !emailMatches}
             className="px-4 py-2 rounded-[2px] bg-red-600 hover:bg-red-700 text-white font-medium text-xs inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
           >
             {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}

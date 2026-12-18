@@ -254,6 +254,7 @@ export async function getTodayReminderCounts(
 export async function getReminderStatus(
   userId: string,
   options: {
+    actorId?: string;
     now?: Date;
     listAccounts?: (userId: string) => Promise<WhatsAppAccountSummary[]>;
   } = {}
@@ -267,7 +268,9 @@ export async function getReminderStatus(
     settings.quietStart,
     settings.quietEnd
   );
-  const accounts = await (options.listAccounts ?? listUserWhatsAppAccounts)(userId);
+  const accounts = await (options.listAccounts ?? listUserWhatsAppAccounts)(
+    options.actorId ?? userId
+  );
   const connectedAccount = accounts.find((a) => a.status === "open") || null;
 
   return {
@@ -681,6 +684,7 @@ export async function getReminderPreview(
   userId: string,
   contactId: string,
   options: {
+    actorId?: string;
     asOf?: string;
     role?: Role;
     now?: Date;
@@ -690,6 +694,7 @@ export async function getReminderPreview(
   const settings = await getReminderSettings(userId);
   const now = options.now ?? new Date();
   const status = await getReminderStatus(userId, {
+    actorId: options.actorId,
     now,
     listAccounts: options.listAccounts,
   });
@@ -888,11 +893,11 @@ export async function sendReminder(
     );
   }
 
-  // 9. Send through existing WhatsApp path (never log full phone)
+  // 9. Send through existing WhatsApp path using the SENDING PERSON's account (never log full phone)
   const masked = maskPhone(phoneCheck.digits);
   const sender = params.sender ?? sendViaWhatsAppServer;
   const sendRes = await sender({
-    userId,
+    userId: params.sentBy,
     accountId: params.whatsappAccountId,
     toJid: phoneCheck.jid,
     maskedTo: masked,

@@ -9,11 +9,11 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ accountId: string; id: string }> }
 ) {
-  const authResult = await requireAuthUser();
+  const authResult = await requireAuthUser(request);
   if ("response" in authResult) return authResult.response;
-  const { userId } = authResult;
+  const { businessId: userId, actorId } = authResult;
 
-  const roleCheck = await requireRole(["owner"]);
+  const roleCheck = await requireRole(["owner"], authResult);
   if (!roleCheck.ok) return forbiddenResponse();
 
   const { accountId, id } = await context.params;
@@ -22,7 +22,7 @@ export async function POST(
   }
 
   try {
-    await undoReconciliation(userId, accountId, id, { undoneBy: userId, audit: await buildAuditContext(request) });
+    await undoReconciliation(userId, accountId, id, { undoneBy: actorId, audit: await buildAuditContext(request) });
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     return handleBankRouteError(err);

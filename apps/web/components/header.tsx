@@ -5,6 +5,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings } from "lucide-react";
+import { AccountingSelect } from "@/components/accounting/accounting-ui";
+import {
+  invalidateActiveBusinessCache,
+  useActiveBusinessRole,
+} from "@/components/accounting/use-active-business-role";
 
 function subscribe(callback: () => void) {
   if (typeof document === "undefined") return () => {};
@@ -25,6 +30,21 @@ export default function Header() {
   const pathname = usePathname();
   const { data: session } = useSession();
   const isDark = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  const { activeBusiness, businesses } = useActiveBusinessRole();
+
+  const handleSwitchBusiness = async (businessId: string) => {
+    if (!businessId || businessId === activeBusiness?.id) return;
+    const res = await fetch("/api/team/switch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ businessId }),
+    });
+    if (res.ok) {
+      invalidateActiveBusinessCache();
+      window.location.reload();
+    }
+  };
 
   const userName = session?.user?.name || session?.user?.email || "Account";
   const userImage = session?.user?.image;
@@ -94,8 +114,21 @@ export default function Header() {
           })}
         </nav>
 
-        {/* Action Tools: Theme Toggle, Notifications, Profile */}
+        {/* Action Tools: Business Switcher, Theme Toggle, Notifications, Profile */}
         <div className="flex items-center gap-2">
+          {session?.user && businesses.length > 1 && activeBusiness ? (
+            <div className="min-w-[170px] max-w-[230px]">
+              <AccountingSelect
+                ariaLabel="Active business"
+                value={activeBusiness.id}
+                onChange={handleSwitchBusiness}
+                options={businesses.map((b) => ({
+                  value: b.businessId,
+                  label: `${b.isOwnBusiness ? "My business" : b.ownerLabel} (${b.role})`,
+                }))}
+              />
+            </div>
+          ) : null}
           {/* Theme Toggle Button */}
           <button
             onClick={toggleTheme}

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { AlertTriangle, Loader2, RotateCcw, Save, Shield } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
@@ -87,9 +87,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function AccountingSettingsManager() {
   const router = useRouter();
   const toast = useToast();
-  const { data: session } = useSession();
-
-  const role = session?.user?.role || "owner";
+  const { role } = useActiveBusinessRole();
   const [forbiddenLocked, setForbiddenLocked] = useState(false);
 
   const [loading, setLoading] = useState(true);

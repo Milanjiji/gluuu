@@ -15,7 +15,7 @@ export function buildInvoicePosting(params: {
   contactId: string;
   customerName: string;
   computed: ComputedInvoicePaise;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   const { computed } = params;
   if (computed.total_paise <= 0) {
@@ -81,7 +81,7 @@ export function buildBillPosting(params: {
   vendorName: string;
   computed: ComputedInvoicePaise;
   lineMeta: BillPostingLineMeta[];
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   const { computed, lineMeta } = params;
   if (computed.total_paise <= 0) {
@@ -183,7 +183,7 @@ export function buildCreditNotePosting(params: {
   contactId: string;
   customerName: string;
   computed: ComputedInvoicePaise;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   if (params.computed.total_paise <= 0) return null;
 
@@ -251,7 +251,7 @@ export function buildVendorCreditPosting(params: {
   vendorName: string;
   computed: ComputedInvoicePaise;
   lineMeta: VendorCreditPostingLineMeta[];
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   const { computed, lineMeta } = params;
   if (computed.total_paise <= 0) {
@@ -416,7 +416,7 @@ export function buildPaymentPosting(params: {
   creditNoteNumber?: string | null;
   vendorCreditNumber?: string | null;
   reference?: string | null;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> {
   const cashAccountKey: SystemAccountKey =
     params.method === "cash"
@@ -883,7 +883,7 @@ export function buildExpensePosting(params: {
   bankAccountId?: string | null;
   vendorId?: string | null;
   vendorName?: string | null;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> {
   const cashAccountKey: SystemAccountKey =
     params.paymentMethod === "cash"
@@ -945,7 +945,7 @@ export function buildTransferPosting(params: {
   toAccountName: string;
   amountPaise: number;
   notes?: string | null;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> {
   const suffix = params.notes ? ` (${params.notes})` : "";
   return {
@@ -966,7 +966,7 @@ export function buildContactOpeningPosting(params: {
   contactName: string;
   side: "receivable" | "payable";
   amountPaise: number;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   if (params.amountPaise <= 0) return null;
   const lines: PostLineInput[] =
@@ -1009,7 +1009,7 @@ export function buildAccountOpeningPosting(params: {
   accountName: string;
   side: "debit" | "credit";
   amountPaise: number;
-  createdBy: string;
+  createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   if (params.amountPaise <= 0) return null;
   const lines: PostLineInput[] =
