@@ -7,12 +7,13 @@ import { sanitizeCallbackUrl } from "@/lib/auth/redirect";
 async function LoginContent({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string; verified?: string; error?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; verified?: string; error?: string; mode?: string }>;
 }) {
   const params = await searchParams;
   const callbackUrl = sanitizeCallbackUrl(params.callbackUrl, "/dashboard");
   const googleEnabled = isGoogleAuthConfigured();
   const initialVerified = params.verified === "1";
+  const initialMode = params.mode === "signup" ? "signup" : "login";
   const initialError = params.error ? "Unable to sign in. Please try again." : undefined;
 
   return (
@@ -20,6 +21,7 @@ async function LoginContent({
       googleEnabled={googleEnabled}
       callbackUrl={callbackUrl}
       initialVerified={initialVerified}
+      initialMode={initialMode}
       initialError={initialError}
     />
   );
@@ -28,7 +30,7 @@ async function LoginContent({
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string; verified?: string; error?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; verified?: string; error?: string; mode?: string }>;
 }) {
   return (
     <AuthCard

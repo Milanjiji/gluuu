@@ -10,6 +10,7 @@ const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password"];
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PATHS.includes(pathname)) return true;
   if (pathname.startsWith("/auth/")) return true;
+  if (pathname.startsWith("/invite/")) return true;
   return false;
 }
 

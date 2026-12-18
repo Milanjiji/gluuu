@@ -10,6 +10,7 @@ interface LoginFormProps {
   googleEnabled: boolean;
   callbackUrl: string;
   initialVerified?: boolean;
+  initialMode?: "login" | "signup";
   initialError?: string;
 }
 
@@ -17,10 +18,11 @@ export function LoginForm({
   googleEnabled,
   callbackUrl,
   initialVerified = false,
+  initialMode = "login",
   initialError,
 }: LoginFormProps) {
   const router = useRouter();
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

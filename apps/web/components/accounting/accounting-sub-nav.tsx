@@ -27,6 +27,7 @@ import {
   Layers,
   Settings,
   ScrollText,
+  UserPlus,
 } from "lucide-react";
 
 interface SubNavItem {
@@ -58,6 +59,7 @@ const SUB_NAV_ITEMS: SubNavItem[] = [
   { href: "/accounting/journal", label: "Journal", icon: BookOpen },
   { href: "/accounting/accounts", label: "Chart of accounts", icon: Layers },
   { href: "/accounting/audit", label: "Audit trail", icon: ScrollText },
+  { href: "/accounting/team", label: "Team", icon: UserPlus },
   { href: "/accounting/settings", label: "Settings", icon: Settings },
 ];
 

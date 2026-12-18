@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { getAppName } from "./auth/constants";
+import { escapeHtml } from "./accounting/team-invites-math";
 
 interface SendMailParams {
   to: string;
@@ -113,4 +114,80 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string): Prom
     ctaUrl: resetUrl,
     expiryText: "This link expires in 1 hour.",
   });
+}
+
+export interface SendTeamInviteEmailParams {
+  to: string;
+  ownerName: string;
+  businessName: string;
+  role: "accountant" | "staff";
+  acceptUrl: string;
+  expiresAt: Date;
+}
+
+export async function sendTeamInviteEmail(params: SendTeamInviteEmailParams): Promise<void> {
+  const appName = getAppName();
+  const roleDesc =
+    params.role === "accountant"
+      ? "As an Accountant, you can view, create, and edit accounting records."
+      : "As Staff, you have read-only access to view accounting records.";
+  const expiryStr = params.expiresAt.toISOString().slice(0, 10);
+
+  const safeOwner = escapeHtml(params.ownerName);
+  const safeBiz = escapeHtml(params.businessName);
+  const safeApp = escapeHtml(appName);
+  const safeUrl = escapeHtml(params.acceptUrl);
+  const safeRoleDesc = escapeHtml(roleDesc);
+  const safeExpiry = escapeHtml(expiryStr);
+
+  const subject = `${params.ownerName} invited you to ${params.businessName} on ${appName}`;
+  const text = [
+    `${params.ownerName} invited you to join ${params.businessName} on ${appName}.`,
+    roleDesc,
+    "",
+    `Accept invitation: ${params.acceptUrl}`,
+    `This invitation expires on ${expiryStr}.`,
+    "If you weren't expecting this, ignore this email.",
+  ].join("\n");
+
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("RESEND_API_KEY environment variable is required in production");
+    }
+    console.log(`\n[${appName} Mail (dev fallback)]\nTo: ${params.to}\nSubject: ${subject}\n${text}\n`);
+    return;
+  }
+
+  const from = process.env.MAIL_FROM?.trim() || "Gluuu <no-reply@gluuu.local>";
+  const html = `
+    <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #28282E;">
+      <p style="font-size: 14px; font-weight: 700; color: #6B5B7B; margin: 0 0 16px;">${safeApp}</p>
+      <h2 style="font-size: 18px; margin: 0 0 12px;">You're invited to ${safeBiz}</h2>
+      <p style="font-size: 14px; line-height: 1.6; margin: 0 0 12px;">
+        <strong>${safeOwner}</strong> invited you to join <strong>${safeBiz}</strong> on ${safeApp}.
+      </p>
+      <p style="font-size: 14px; line-height: 1.6; margin: 0 0 20px;">${safeRoleDesc}</p>
+      <p style="margin: 0 0 20px;">
+        <a href="${safeUrl}" style="display: inline-block; background: #F2C14E; color: #28282E; text-decoration: none; font-weight: 600; font-size: 14px; padding: 10px 18px; border-radius: 2px;">Accept invitation</a>
+      </p>
+      <p style="font-size: 12px; color: #555; word-break: break-all; margin: 0 0 12px;">
+        Or copy this link: ${safeUrl}
+      </p>
+      <p style="font-size: 12px; color: #666; margin: 0 0 8px;">Expires on ${safeExpiry}.</p>
+      <p style="font-size: 12px; color: #666; margin: 0;">If you weren't expecting this, ignore this email.</p>
+    </div>
+  `.trim();
+
+  const resend = new Resend(apiKey);
+  const result = await resend.emails.send({
+    from,
+    to: params.to,
+    subject,
+    html,
+    text,
+  });
+  if (result.error) {
+    throw new Error(`Failed to send email: ${result.error.message}`);
+  }
 }

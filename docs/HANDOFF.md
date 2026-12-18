@@ -208,3 +208,26 @@ Migration `apps/web/migrations/025_team_members.sql` introduces multi-user busin
 - **Personal WhatsApp rule**: The WhatsApp Manager page and `/api/whatsapp/*` routes remain personal to the signed-in person (`actorId`). Payment reminder queues, history, and settings are business-scoped (`businessId`), while sending uses the sending person's (`actorId`) linked WhatsApp accounts (or `wa.me` fallback) and stores `sent_by = actorId`.
 - **Account deletion**: Deleting an owner's account purges their business (`app.tenant_purge = 'on'`), cascades all memberships of that business, and removes any memberships they held elsewhere; settings require typing their email to confirm and warn that team members will lose access. Deleting a member-only account removes only their memberships and personal rows; all non-tenant actor FKs (`created_by`, `sent_by`, `completed_by`, `undone_by`) become `NULL` (`ON DELETE SET NULL`), leaving business documents, ledger lines, and audit `actor_label` snapshots intact.
 - **Next step (Team access B)**: Invitations (email invite tokens, accept/revoke) and team management UI screens.
+
+## 8. Team access B — invitations and team screens (migration 026)
+
+Migration `apps/web/migrations/026_team_invites.sql` adds `accounting_business_invites` (RLS enabled, no policies):
+
+- **Invitation security rules**:
+  - Tokens are 32-byte `crypto.randomBytes(32)` (`base64url`); only the `sha256` hex hash (`token_hash`) is stored. Raw tokens are never stored, logged, or placed in audit rows, and are returned only once in the `createInvite` / `resendInvite` HTTP response to the owner (for optional "Copy link").
+  - Single-use (`FOR UPDATE` row lock on accept; concurrent accepts allow at most one winner), 7-day TTL (`INVITE_TTL_DAYS = 7`), derived expiry check (`expires_at <= now()`).
+  - Accepting requires a signed-in person whose **verified** email matches the invited email (case-insensitive). Unverified users get `403 "Verify your email address first."`; mismatched emails get the generic `"This invite link is not valid or has expired."` (`404`) without consuming the invite.
+  - All invalid/expired/revoked/accepted/wrong-email lookups return the same generic message and increment IP + token-prefix failed-lookup rate limits (`10` per `15` minutes -> `429`).
+  - Limits (`lib/accounting/team-config.ts`): `MAX_MEMBERS = 10` (excluding owner), `MAX_PENDING_INVITES = 20`, `INVITES_PER_HOUR_PER_BUSINESS = 20`, `INVITES_PER_DAY_PER_EMAIL = 3`, `MAX_SENDS_PER_INVITE = 5`.
+- **Team screen & banner**:
+  - `/accounting/team` (accessible to all roles; invite/role-change/remove/revoke actions shown and permitted for `owner` only; `"Leave this business"` for non-owners).
+  - `/invite/[token]` (publicly reachable via `proxy.ts`; prompts sign-in / sign-up with `callbackUrl` preserved, shows masked invited email and role explanation, and switches `active_business` on accept).
+  - Slim persistent banner across accounting pages when working in another owner's business (`"You are working in <owner's business> as <Role>"` with `"Switch to my business"`).
+- **What members can and cannot do**:
+  - `owner`: full access including delete, settings, lock date, audit trail, team invites/roles/removals.
+  - `accountant`: view, create, edit, convert, send reminders (using their own WhatsApp account or `wa.me`); cannot delete, change settings/lock date, undo reconciliations, view audit trail, or manage team.
+  - `staff`: read-only access across accounting screens; cannot write, send, delete, or manage team.
+- **Remaining known limits**:
+  - One owner per business; no ownership transfer.
+  - WhatsApp Manager and `/api/whatsapp/*` remain personal to each signed-in user.
+  - No enterprise SSO (Google + credentials only) and no per-module custom permissions.

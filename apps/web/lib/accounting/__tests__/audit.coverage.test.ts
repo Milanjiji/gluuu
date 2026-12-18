@@ -24,8 +24,9 @@ const EXEMPT: Record<string, string> = {
   // Read-only previews / suggestions (no writes):
   "api/accounting/bank/accounts/[accountId]/imports/preview/route.ts": "CSV preview only; import confirm is audited",
   "api/accounting/bank/accounts/[accountId]/suggestions/route.ts": "suggestion read model; writes go through audited matches routes",
-  // Team business switcher: sets httpOnly cookie only after membership check (no DB write):
+  // Team business switcher & read-only invite preview: no DB mutation
   "api/team/switch/route.ts": "switches active_business cookie only; no DB mutation",
+  "api/team/invites/preview/route.ts": "read-only invite preview; rate-limit counter only",
   // WhatsApp proxy routes owned by apps/server (no local DB writes here):
   "api/whatsapp/accounts/route.ts": "proxy to apps/server WhatsApp service",
   "api/whatsapp/accounts/[id]/route.ts": "proxy to apps/server WhatsApp service",
