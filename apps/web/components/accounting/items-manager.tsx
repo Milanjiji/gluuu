@@ -41,6 +41,7 @@ interface AccountingItem {
   opening_unit_cost?: number;
   average_cost?: number | null;
   is_active?: boolean;
+  show_in_store?: boolean;
 }
 
 interface StockMovementRow {
@@ -163,6 +164,7 @@ export function ItemsManager() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<ItemTypeFilter>("all");
+  const [inStoreOnly, setInStoreOnly] = useState(false);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -287,6 +289,7 @@ export function ItemsManager() {
     try {
       const qs = new URLSearchParams({ limit: "100" });
       if (typeFilter !== "all") qs.set("type", typeFilter);
+      if (inStoreOnly) qs.set("in_store", "true");
       if (debouncedSearch) qs.set("search", debouncedSearch);
 
       const res = await fetch(`/api/accounting/items?${qs.toString()}`);
@@ -312,12 +315,13 @@ export function ItemsManager() {
     } finally {
       setLoading(false);
     }
-  }, [typeFilter, debouncedSearch, router, toast]);
+  }, [typeFilter, inStoreOnly, debouncedSearch, router, toast]);
 
   useEffect(() => {
     const controller = new AbortController();
     const qs = new URLSearchParams({ limit: "100" });
     if (typeFilter !== "all") qs.set("type", typeFilter);
+    if (inStoreOnly) qs.set("in_store", "true");
     if (debouncedSearch) qs.set("search", debouncedSearch);
 
     fetch(`/api/accounting/items?${qs.toString()}`, {
@@ -351,7 +355,7 @@ export function ItemsManager() {
       });
 
     return () => controller.abort();
-  }, [typeFilter, debouncedSearch, router, toast]);
+  }, [typeFilter, inStoreOnly, debouncedSearch, router, toast]);
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -587,6 +591,18 @@ export function ItemsManager() {
             })}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setInStoreOnly((prev) => !prev)}
+            className={`px-2.5 py-1.5 text-xs rounded-[2px] border transition-all duration-150 cursor-pointer ${
+              inStoreOnly
+                ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
+                : "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
+            }`}
+          >
+            In store
+          </button>
+
           {canWrite && (
             <button
               type="button"
@@ -662,6 +678,11 @@ export function ItemsManager() {
                   >
                     <td className="py-3 px-4 font-medium text-[var(--text-main)]">
                       <span>{item.name}</span>
+                      {item.show_in_store && item.is_active !== false && (
+                        <span className="ml-2 px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#6B5B7B]/15 border border-[#6B5B7B]/30 text-[#6B5B7B] dark:text-[#b4a0c9]">
+                          In store
+                        </span>
+                      )}
                       {item.is_active === false && (
                         <span className="ml-2 px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
                           Inactive
@@ -754,11 +775,21 @@ export function ItemsManager() {
                     <p className="text-sm font-semibold text-[var(--text-main)]">
                       {item.name}
                     </p>
-                    <div className="mt-1 flex items-center gap-2">
+                    <div className="mt-1 flex items-center gap-2 flex-wrap">
                       <ItemTypeBadge type={item.type} />
                       <span className="text-[11px] font-mono text-[var(--text-muted)]">
                         {item.gst_rate}% GST
                       </span>
+                      {item.show_in_store && item.is_active !== false && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#6B5B7B]/15 border border-[#6B5B7B]/30 text-[#6B5B7B] dark:text-[#b4a0c9]">
+                          In store
+                        </span>
+                      )}
+                      {item.is_active === false && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                          Inactive
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">

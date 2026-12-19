@@ -7,6 +7,8 @@ import {
   Home,
   MessageSquare,
   Calculator,
+  Store,
+  ShoppingBag,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
@@ -46,6 +48,8 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: Home },
   { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
   { href: "/accounting", label: "Accounting", icon: Calculator, badge: "Soon" },
+  { href: "/store", label: "Store", icon: Store },
+  { href: "/store/orders", label: "Store Orders", icon: ShoppingBag },
 ];
 
 export default function AppSidebar() {
@@ -56,6 +60,27 @@ export default function AppSidebar() {
     getCollapsedServerSnapshot
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [newOrdersCount, setNewOrdersCount] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    const fetchCount = () => {
+      fetch("/api/store/orders?status=new&pageSize=1", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { newCount?: number } | null) => {
+          if (active && typeof d?.newCount === "number") {
+            setNewOrdersCount(d.newCount);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const timer = window.setInterval(fetchCount, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [pathname]);
 
   const toggleCollapsed = () => {
     const next = !isCollapsed;
@@ -74,14 +99,26 @@ export default function AppSidebar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
 
-  const isRouteActive = (href: string) =>
-    pathname === href || pathname.startsWith(`${href}/`);
+  const isRouteActive = (href: string) => {
+    if (href === "/store") {
+      return (
+        pathname === "/store" ||
+        pathname.startsWith("/store/design") ||
+        pathname.startsWith("/store/products")
+      );
+    }
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
 
   const renderNavLinks = (collapsed: boolean, onNavigate?: () => void) => (
     <nav className="flex-1 p-2 space-y-1 overflow-y-auto" aria-label="App sections">
       {NAV_ITEMS.map((item) => {
         const active = isRouteActive(item.href);
         const Icon = item.icon;
+        const dynamicBadge =
+          item.href === "/store/orders" && newOrdersCount > 0
+            ? String(newOrdersCount)
+            : item.badge;
         return (
           <Link
             key={item.href}
@@ -100,15 +137,15 @@ export default function AppSidebar() {
               <Icon className="w-4 h-4 shrink-0" />
               {!collapsed && <span className="truncate">{item.label}</span>}
             </span>
-            {!collapsed && item.badge && (
+            {!collapsed && dynamicBadge && (
               <span
                 className={`px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider rounded-[2px] shrink-0 ${
-                  active
+                  active || item.href === "/store/orders"
                     ? "bg-[#F2C14E] text-[#28282E]"
                     : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
                 }`}
               >
-                {item.badge}
+                {dynamicBadge}
               </span>
             )}
           </Link>

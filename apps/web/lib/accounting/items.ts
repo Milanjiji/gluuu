@@ -1,0 +1,433 @@
+import type { PoolClient } from "pg";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { query, withTransaction } from "@/lib/db";
+import { serializeItem } from "@/lib/accounting/helpers";
+import { fromPaise, toPaise } from "@/lib/accounting/money";
+import { syncOpeningStock } from "@/lib/accounting/valuation";
+import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
+import { isAllowedSupabaseImageUrl } from "@/lib/store/store-math";
+
+export class ItemError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface CreateItemInput {
+  name: string;
+  description?: string | null;
+  type?: "product" | "service";
+  unit?: string;
+  sale_price?: number | string;
+  purchase_price?: number | string | null;
+  opening_unit_cost?: number | string;
+  gst_rate?: number | string;
+  hsn_code?: string | null;
+  track_stock?: boolean;
+  stock_qty?: number | string;
+  is_active?: boolean;
+  image_url?: string | null;
+  shop_description?: string | null;
+  show_in_store?: boolean;
+  store_sort?: number;
+}
+
+export interface UpdateItemInput {
+  name?: string;
+  description?: string | null;
+  type?: "product" | "service";
+  unit?: string;
+  sale_price?: number | string;
+  purchase_price?: number | string | null;
+  opening_unit_cost?: number | string;
+  gst_rate?: number | string;
+  hsn_code?: string | null;
+  track_stock?: boolean;
+  stock_qty?: number | string;
+  is_active?: boolean;
+  image_url?: string | null;
+  shop_description?: string | null;
+  show_in_store?: boolean;
+  store_sort?: number;
+}
+
+function safeRevalidateStore(slug: string | null | undefined) {
+  if (!slug) return;
+  try {
+    revalidateTag(`store:${slug}`, "max");
+    revalidatePath(`/${slug}`);
+  } catch {
+    // Outside Next.js cache context (e.g. Vitest)
+  }
+}
+
+async function getStoreSlugInTx(client: PoolClient, businessId: string): Promise<string | null> {
+  const res = await client.query<{ slug: string }>(
+    `SELECT slug FROM store_settings WHERE user_id = $1 LIMIT 1`,
+    [businessId]
+  );
+  return res.rows[0]?.slug ?? null;
+}
+
+export async function createAccountingItemInTx(
+  client: PoolClient,
+  params: {
+    userId: string;
+    actorId: string;
+    audit: AuditContext | null;
+    data: CreateItemInput;
+    afterWriteHook?: (client: PoolClient, itemId: string) => Promise<void>;
+  }
+): Promise<{
+  item: ReturnType<typeof serializeItem>;
+  duplicateNameWarning: string | null;
+  storeSlug: string | null;
+}> {
+  const { userId, actorId, audit, data: d } = params;
+
+  let salePriceStr = "0.00";
+  let purchasePriceStr: string | null = null;
+  let openingUnitCostPaise = 0;
+  let openingUnitCostStr = "0.00";
+  let gstRateStr = "18.00";
+  try {
+    salePriceStr = fromPaise(toPaise(d.sale_price ?? 0));
+    if (d.purchase_price !== undefined && d.purchase_price !== null) {
+      purchasePriceStr = fromPaise(toPaise(d.purchase_price));
+    }
+    openingUnitCostPaise = toPaise(d.opening_unit_cost ?? 0);
+    if (openingUnitCostPaise < 0) {
+      throw new ItemError("Opening cost per unit cannot be negative", 400);
+    }
+    openingUnitCostStr = fromPaise(openingUnitCostPaise);
+    const gstPaise = toPaise(d.gst_rate ?? 18);
+    if (gstPaise < 0 || gstPaise > 10000) {
+      throw new ItemError("GST rate must be between 0 and 100", 400);
+    }
+    gstRateStr = fromPaise(gstPaise);
+  } catch (err: unknown) {
+    if (err instanceof ItemError) throw err;
+    throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);
+  }
+
+  const imageUrl = d.image_url?.trim() || null;
+  if (imageUrl && !isAllowedSupabaseImageUrl(imageUrl)) {
+    throw new ItemError("Product image must be uploaded through the store image uploader.", 400);
+  }
+
+  const isActive = d.is_active ?? true;
+  const showInStore = d.show_in_store ?? false;
+  if (showInStore && !isActive) {
+    throw new ItemError("Only active items can be shown in the store.", 400);
+  }
+
+  // Non-blocking duplicate active item name warning
+  const dupRes = await client.query<{ id: string }>(
+    `SELECT id FROM accounting_items
+     WHERE user_id = $1 AND deleted_at IS NULL AND is_active = true AND lower(name) = lower($2)
+     LIMIT 1`,
+    [userId, d.name.trim()]
+  );
+  const duplicateNameWarning = dupRes.rows[0]
+    ? `An active item named "${d.name.trim()}" already exists.`
+    : null;
+
+  const trackStock = d.track_stock ?? false;
+  const res = await client.query(
+    `INSERT INTO accounting_items (
+       user_id, name, description, type, unit, sale_price,
+       purchase_price, opening_unit_cost, gst_rate, hsn_code,
+       track_stock, stock_qty, is_active,
+       image_url, shop_description, show_in_store, store_sort
+     )
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, 0, $12, $13, $14, $15, $16)
+     RETURNING *`,
+    [
+      userId,
+      d.name.trim(),
+      d.description ?? null,
+      d.type ?? "product",
+      d.unit ?? "pcs",
+      salePriceStr,
+      purchasePriceStr,
+      openingUnitCostStr,
+      gstRateStr,
+      d.hsn_code ?? null,
+      trackStock,
+      isActive,
+      imageUrl,
+      d.shop_description?.trim() || null,
+      showInStore,
+      d.store_sort ?? 0,
+    ]
+  );
+  const created = res.rows[0];
+  let finalRow = created;
+
+  if (trackStock && d.stock_qty !== undefined && Number(d.stock_qty) !== 0) {
+    await syncOpeningStock(client, {
+      userId,
+      itemId: String(created.id),
+      itemName: d.name.trim(),
+      quantity: d.stock_qty,
+      openingUnitCostPaise,
+      createdBy: actorId,
+    });
+    const updatedRes = await client.query(
+      `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
+      [created.id, userId]
+    );
+    finalRow = updatedRes.rows[0];
+  }
+
+  await recordAudit(client, {
+    userId,
+    actor: audit,
+    action: "item.create",
+    entityType: "item",
+    entityId: created.id,
+    entityLabel: d.name.trim(),
+    after: { ...finalRow },
+    summary: `Item ${d.name.trim()} created`,
+  });
+
+  if (params.afterWriteHook) {
+    await params.afterWriteHook(client, String(created.id));
+  }
+
+  const storeSlug = await getStoreSlugInTx(client, userId);
+  return {
+    item: serializeItem(finalRow),
+    duplicateNameWarning,
+    storeSlug,
+  };
+}
+
+export async function createAccountingItem(params: {
+  userId: string;
+  actorId: string;
+  audit: AuditContext | null;
+  data: CreateItemInput;
+  afterWriteHook?: (client: PoolClient, itemId: string) => Promise<void>;
+}) {
+  const result = await withTransaction((client) => createAccountingItemInTx(client, params));
+  safeRevalidateStore(result.storeSlug);
+  return {
+    item: result.item,
+    duplicateNameWarning: result.duplicateNameWarning,
+  };
+}
+
+export async function updateAccountingItemInTx(
+  client: PoolClient,
+  params: {
+    userId: string;
+    actorId: string;
+    itemId: string;
+    audit: AuditContext | null;
+    data: UpdateItemInput;
+  }
+): Promise<{
+  item: ReturnType<typeof serializeItem> | null;
+  storeSlug: string | null;
+}> {
+  const { userId, actorId, itemId, audit, data: d } = params;
+
+  const beforeRes = await client.query(
+    `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL FOR UPDATE`,
+    [itemId, userId]
+  );
+  const beforeRow = beforeRes.rows[0] ?? null;
+  if (!beforeRow) {
+    return { item: null, storeSlug: null };
+  }
+
+  if (d.image_url !== undefined && d.image_url !== null && d.image_url.trim() !== "") {
+    if (!isAllowedSupabaseImageUrl(d.image_url)) {
+      throw new ItemError("Product image must be uploaded through the store image uploader.", 400);
+    }
+  }
+
+  const nextActive = d.is_active !== undefined ? d.is_active : Boolean(beforeRow.is_active);
+  let nextShowInStore =
+    d.show_in_store !== undefined ? d.show_in_store : Boolean(beforeRow.show_in_store);
+  if (d.show_in_store === true && !nextActive) {
+    throw new ItemError("Only active items can be shown in the store.", 400);
+  }
+  if (d.is_active === false) {
+    nextShowInStore = false;
+  }
+
+  const sets: string[] = [];
+  const queryParams: unknown[] = [itemId, userId];
+  const pushField = (col: string, val: unknown, cast = "") => {
+    queryParams.push(val);
+    sets.push(`${col} = $${queryParams.length}${cast}`);
+  };
+
+  try {
+    if (d.name !== undefined) pushField("name", d.name.trim());
+    if (d.description !== undefined) pushField("description", d.description);
+    if (d.type !== undefined) pushField("type", d.type);
+    if (d.unit !== undefined) pushField("unit", d.unit);
+    if (d.sale_price !== undefined) {
+      pushField("sale_price", fromPaise(toPaise(d.sale_price)), "::numeric");
+    }
+    if (d.purchase_price !== undefined) {
+      pushField(
+        "purchase_price",
+        d.purchase_price === null ? null : fromPaise(toPaise(d.purchase_price)),
+        "::numeric"
+      );
+    }
+    if (d.opening_unit_cost !== undefined) {
+      const openingCostPaise = toPaise(d.opening_unit_cost);
+      if (openingCostPaise < 0) {
+        throw new ItemError("Opening cost per unit cannot be negative", 400);
+      }
+      pushField("opening_unit_cost", fromPaise(openingCostPaise), "::numeric");
+    }
+    if (d.gst_rate !== undefined) {
+      const gstPaise = toPaise(d.gst_rate);
+      if (gstPaise < 0 || gstPaise > 10000) {
+        throw new ItemError("GST rate must be between 0 and 100", 400);
+      }
+      pushField("gst_rate", fromPaise(gstPaise), "::numeric");
+    }
+    if (d.hsn_code !== undefined) pushField("hsn_code", d.hsn_code);
+    if (d.track_stock !== undefined) pushField("track_stock", d.track_stock);
+    if (d.is_active !== undefined) pushField("is_active", d.is_active);
+    if (d.image_url !== undefined) pushField("image_url", d.image_url?.trim() || null);
+    if (d.shop_description !== undefined)
+      pushField("shop_description", d.shop_description?.trim() || null);
+    if (d.show_in_store !== undefined || d.is_active === false) {
+      pushField("show_in_store", nextShowInStore);
+    }
+    if (d.store_sort !== undefined) pushField("store_sort", d.store_sort);
+  } catch (err: unknown) {
+    if (err instanceof ItemError) throw err;
+    throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);
+  }
+
+  if (sets.length === 0 && d.stock_qty === undefined) {
+    throw new ItemError("No fields provided to update", 400);
+  }
+  sets.push("updated_at = NOW()");
+
+  const res = await client.query(
+    `UPDATE accounting_items
+     SET ${sets.join(", ")}
+     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+     RETURNING *`,
+    queryParams
+  );
+  let row = res.rows[0];
+  if (!row) return { item: null, storeSlug: null };
+
+  if (
+    row.track_stock &&
+    (d.stock_qty !== undefined || d.opening_unit_cost !== undefined)
+  ) {
+    let openingQty: string | number | undefined = d.stock_qty;
+    if (openingQty === undefined) {
+      const openRes = await client.query<{ qty_change: string }>(
+        `SELECT COALESCE(SUM(qty_change), 0)::numeric(12,3)::text AS qty_change
+         FROM accounting_stock_movements
+         WHERE user_id = $1 AND item_id = $2 AND source_type = 'opening' AND reversed_at IS NULL`,
+        [userId, itemId]
+      );
+      openingQty = openRes.rows[0]?.qty_change ?? "0";
+    }
+    await syncOpeningStock(client, {
+      userId,
+      itemId,
+      itemName: String(row.name),
+      quantity: openingQty,
+      openingUnitCostPaise: toPaise(row.opening_unit_cost ?? "0"),
+      createdBy: actorId,
+    });
+    const refreshed = await client.query(
+      `SELECT * FROM accounting_items WHERE id = $1 AND user_id = $2`,
+      [itemId, userId]
+    );
+    row = refreshed.rows[0];
+  }
+
+  await recordAudit(client, {
+    userId,
+    actor: audit,
+    action: "item.update",
+    entityType: "item",
+    entityId: itemId,
+    entityLabel: String(row.name ?? itemId),
+    before: { ...beforeRow },
+    after: { ...row },
+  });
+
+  const storeSlug = await getStoreSlugInTx(client, userId);
+  return { item: serializeItem(row), storeSlug };
+}
+
+export async function updateAccountingItem(params: {
+  userId: string;
+  actorId: string;
+  itemId: string;
+  audit: AuditContext | null;
+  data: UpdateItemInput;
+}) {
+  const result = await withTransaction((client) => updateAccountingItemInTx(client, params));
+  safeRevalidateStore(result.storeSlug);
+  return result.item;
+}
+
+export async function deleteAccountingItem(params: {
+  userId: string;
+  itemId: string;
+  audit: AuditContext | null;
+}): Promise<{ deleted: boolean }> {
+  const { userId, itemId, audit } = params;
+
+  const usedRes = await query<{ id: string }>(
+    `SELECT ii.id
+     FROM accounting_invoice_items ii
+     INNER JOIN accounting_invoices inv ON inv.id = ii.invoice_id
+     WHERE ii.item_id = $1
+       AND ii.deleted_at IS NULL
+       AND inv.user_id = $2
+       AND inv.deleted_at IS NULL
+     LIMIT 1`,
+    [itemId, userId]
+  );
+
+  if (usedRes.rows.length > 0) {
+    throw new ItemError("This item is used on invoices. Deactivate it instead.", 409);
+  }
+
+  const res = await withTransaction(async (client) => {
+    const r = await client.query(
+      `UPDATE accounting_items
+       SET deleted_at = NOW(), show_in_store = false, updated_at = NOW()
+       WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+       RETURNING *`,
+      [itemId, userId]
+    );
+    if (!r.rows[0]) return { deleted: false, slug: null };
+    await recordAudit(client, {
+      userId,
+      actor: audit,
+      action: "item.delete",
+      entityType: "item",
+      entityId: itemId,
+      entityLabel: String(r.rows[0].name ?? itemId),
+      before: { ...r.rows[0] },
+      summary: `Item ${String(r.rows[0].name ?? itemId)} deleted`,
+    });
+    const slug = await getStoreSlugInTx(client, userId);
+    return { deleted: true, slug };
+  });
+
+  safeRevalidateStore(res.slug);
+  return { deleted: res.deleted };
+}

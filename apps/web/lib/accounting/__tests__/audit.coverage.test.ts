@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  * new mutating route appears without audit wiring.
  */
 const APP_ROOT = path.resolve(__dirname, "../../../app");
-const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal", "api/team"];
+const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal", "api/team", "api/store", "api/public"];
 
 const EXEMPT: Record<string, string> = {
   // GET-only report exports audited best-effort in-route (never mutate data):
@@ -24,6 +24,8 @@ const EXEMPT: Record<string, string> = {
   // Read-only previews / suggestions (no writes):
   "api/accounting/bank/accounts/[accountId]/imports/preview/route.ts": "CSV preview only; import confirm is audited",
   "api/accounting/bank/accounts/[accountId]/suggestions/route.ts": "suggestion read model; writes go through audited matches routes",
+  // Store image upload: writes to Supabase Storage only (no local DB mutation):
+  "api/store/upload/route.ts": "uploads image to Supabase Storage; no local DB write",
   // Team business switcher & read-only invite preview: no DB mutation
   "api/team/switch/route.ts": "switches active_business cookie only; no DB mutation",
   "api/team/invites/preview/route.ts": "read-only invite preview; rate-limit counter only",
@@ -114,9 +116,15 @@ describe("audit coverage guard", () => {
     for (const s of SKIP) actions.delete(s);
     expect(actions.size).toBeGreaterThan(50);
 
-    const testSrc = fs.readdirSync(__dirname)
-      .filter((n) => /\.test\.ts$/.test(n))
-      .map((n) => fs.readFileSync(path.join(__dirname, n), "utf8"))
+    const testDirs = [__dirname, path.resolve(__dirname, "../../store/__tests__")];
+    const testSrc = testDirs
+      .filter((d) => fs.existsSync(d))
+      .flatMap((d) =>
+        fs
+          .readdirSync(d)
+          .filter((n) => /\.test\.ts$/.test(n))
+          .map((n) => fs.readFileSync(path.join(d, n), "utf8"))
+      )
       .join("\n");
 
     const asserted = (a: string) =>
@@ -177,9 +185,6 @@ const UNASSERTED_AREAS: Record<string, string> = {
   "estimate.update": "estimates [id] PATCH; no name assertion yet",
   "expense.delete": "expenses [id] DELETE; expense.create is asserted",
   "expense.update": "expenses [id] PATCH; expense.create is asserted",
-  "item.create": "items route; no name assertion yet",
-  "item.delete": "items [id] DELETE; no name assertion yet",
-  "item.update": "items [id] PATCH; no name assertion yet",
   "ledger.correct": "ledger correct route; no name assertion yet",
   "opening_balance.set": "opening-balances route; no name assertion yet",
   "payment.update": "payments [id] PATCH; no name assertion yet",

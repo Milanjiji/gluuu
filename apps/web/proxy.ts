@@ -5,12 +5,20 @@ import { sanitizeCallbackUrl } from "@/lib/auth/redirect";
 
 const { auth } = NextAuth(authConfig);
 
-const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password"];
+const PUBLIC_PATHS = ["/", "/login", "/forgot-password", "/reset-password"];
+const PROTECTED_PREFIXES = ["/dashboard", "/whatsapp", "/accounting", "/settings", "/store"];
+const STORE_SLUG_PATH_RE = /^\/[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PATHS.includes(pathname)) return true;
   if (pathname.startsWith("/auth/")) return true;
   if (pathname.startsWith("/invite/")) return true;
+  if (
+    STORE_SLUG_PATH_RE.test(pathname) &&
+    !PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+  ) {
+    return true;
+  }
   return false;
 }
 

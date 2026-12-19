@@ -231,3 +231,13 @@ Migration `apps/web/migrations/026_team_invites.sql` adds `accounting_business_i
   - One owner per business; no ownership transfer.
   - WhatsApp Manager and `/api/whatsapp/*` remain personal to each signed-in user.
   - No enterprise SSO (Google + credentials only) and no per-module custom permissions.
+
+## 9. Store 1 — public storefront & product showcase (migration 027)
+
+Migration `apps/web/migrations/027_store.sql` adds `store_settings` (RLS enabled, no policies) and store display fields (`image_url`, `shop_description`, `show_in_store`, `store_sort`) on `accounting_items`:
+
+- **Display-only storefront (`/[slug]`)**: No cart, checkout, or orders; never posts to the ledger or changes stock. Public query returns only `store_name`, `slug`, `hero_image_url`, hero text/button labels, `whatsapp_number`, `products_heading`, and per-item `name`, `priceFormatted` (from integer paise), `imageUrl`, `description`, and `inStock` boolean (`track_stock ? stock_qty > 0 : true`). Purchase costs, stock counts, GST rates, and HSN codes are never returned.
+- **Caching & security**: `getPublicStoreBySlug` uses `unstable_cache` (60s TTL, revalidated on `PUT /api/store/settings` and `PATCH /api/store/products/[itemId]`). Reserved top-level route slugs (`api`, `login`, `signup`, `settings`, `accounting`, `whatsapp`, `dashboard`, `store`, `admin`, `auth`, `invite`, `forgot-password`, `reset-password`, `_next`, etc.) are rejected, and `next.config.ts` restricts `images.remotePatterns` to the Supabase Storage host.
+- **Supabase Storage bucket (`store-images`) setup**:
+  - Create a bucket named `store-images` in Supabase Storage with **Public read** enabled (so public `/[slug]` pages and `next/image` can load images) and **No public write** (no anonymous/authenticated client upload policies).
+  - All uploads go through `POST /api/store/upload` (`owner` and `accountant` only), which validates JPG/PNG/WebP by magic-byte signature (`<= 3 MB`), writes to `<businessId>/<uuid>.<ext>` using `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, and returns the public URL.
