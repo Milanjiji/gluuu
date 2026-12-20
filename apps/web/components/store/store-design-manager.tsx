@@ -44,6 +44,7 @@ interface ProductItem {
   stock_qty: number;
   is_active: boolean;
   image_url: string | null;
+  image_urls?: string[];
   shop_description: string | null;
   show_in_store: boolean;
   store_sort: number;
@@ -264,6 +265,12 @@ export function StoreDesignManager() {
         pricePaise,
         priceFormatted,
         imageUrl: p.image_url,
+        imageUrls:
+          Array.isArray(p.image_urls) && p.image_urls.length > 0
+            ? p.image_urls
+            : p.image_url
+              ? [p.image_url]
+              : [],
         description: p.shop_description,
         inStock: p.track_stock ? p.stock_qty > 0 : true,
       };

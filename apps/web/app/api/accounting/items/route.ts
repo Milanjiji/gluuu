@@ -24,6 +24,10 @@ const createItemSchema = z.object({
     .union([z.number().finite().min(0), z.string().trim().min(1)])
     .nullable()
     .optional(),
+  wholesale_price: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .nullable()
+    .optional(),
   gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional().default(18),
   hsn_code: optionalTrimmedString,
   barcode: z.string().trim().max(64).nullable().optional(),
@@ -31,6 +35,8 @@ const createItemSchema = z.object({
   stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),
   reorder_level: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
   opening_unit_cost: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
+  image_url: z.string().trim().max(500).nullable().optional(),
+  image_urls: z.array(z.string().trim().max(500)).max(5).nullable().optional(),
   is_active: z.boolean().optional().default(true),
 });
 

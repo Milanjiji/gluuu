@@ -8,6 +8,7 @@ export interface PublicStoreProduct {
   pricePaise: number;
   priceFormatted: string;
   imageUrl: string | null;
+  imageUrls: string[];
   description: string | null;
   inStock: boolean;
 }
@@ -18,6 +19,7 @@ export interface RawStoreItemRow {
   unit?: string | null;
   sale_price: string | number;
   image_url: string | null;
+  image_urls?: string[] | null;
   shop_description: string | null;
   description?: string | null;
   show_in_store: boolean;
@@ -26,6 +28,7 @@ export interface RawStoreItemRow {
   stock_qty: string | number;
   store_sort: number;
   purchase_price?: unknown;
+  wholesale_price?: unknown;
   opening_unit_cost?: unknown;
   average_cost?: unknown;
   last_purchase_price?: unknown;
@@ -118,13 +121,19 @@ export function filterAndMapPublicProducts(rows: RawStoreItemRow[]): PublicStore
       const { pricePaise, priceFormatted } = formatStorePriceInr(r.sale_price);
       const qtyNum = Number(r.stock_qty ?? 0);
       const inStock = r.track_stock ? qtyNum > 0 : true;
+      const rawUrls = Array.isArray(r.image_urls)
+        ? r.image_urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        : [];
+      const fallbackUrl = r.image_url?.trim() || null;
+      const imageUrls = rawUrls.length > 0 ? rawUrls : fallbackUrl ? [fallbackUrl] : [];
       return {
         id: r.id,
         name: r.name,
         unit: r.unit?.trim() || "pcs",
         pricePaise,
         priceFormatted,
-        imageUrl: r.image_url ?? null,
+        imageUrl: imageUrls[0] ?? fallbackUrl,
+        imageUrls,
         description: r.shop_description ?? null,
         inStock,
       };

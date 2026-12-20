@@ -1,10 +1,11 @@
 import React from "react";
-import { MessageCircle, Minus, Package, Plus } from "lucide-react";
+import { MessageCircle, Minus, Plus } from "lucide-react";
 import {
   buildStoreWhatsAppUrl,
   type PublicStoreProduct,
 } from "@/lib/store/store-math";
 import { PublicStoreInteractive } from "@/components/store/public-store-cart";
+import { ProductImageGallery } from "@/components/store/product-image-gallery";
 
 export interface ClassicStoreTemplateProps {
   slug?: string;
@@ -120,23 +121,14 @@ export function ClassicStoreTemplate({
                 key={p.id}
                 className="border border-[#E3E0E8] bg-white rounded-[2px] overflow-hidden flex flex-col"
               >
-                <div className="aspect-[4/3] w-full bg-[#F4F0F7] flex items-center justify-center overflow-hidden relative">
-                  {p.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={p.imageUrl}
-                      alt={p.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Package className="w-8 h-8 text-[#6B5B7B]/40" />
-                  )}
-                  {!p.inStock ? (
-                    <span className="absolute top-2 right-2 px-2 py-0.5 text-[11px] font-medium rounded-[2px] bg-[#28282E] text-[#F2C14E]">
-                      Out of stock
-                    </span>
-                  ) : null}
-                </div>
+                <ProductImageGallery
+                  name={p.name}
+                  imageUrl={p.imageUrl}
+                  imageUrls={p.imageUrls}
+                  inStock={p.inStock}
+                  priceFormatted={p.priceFormatted}
+                  description={p.description}
+                />
                 <div className="p-4 flex-1 flex flex-col justify-between gap-2">
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold text-[#28282E]">{p.name}</h3>

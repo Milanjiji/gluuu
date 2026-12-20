@@ -142,12 +142,18 @@ export function serializeItem(row: Record<string, unknown>) {
     ...row,
     sale_price: paiseNum(row.sale_price),
     purchase_price: nullablePaiseNum(row.purchase_price),
+    wholesale_price: nullablePaiseNum(row.wholesale_price),
     last_purchase_price: nullablePaiseNum(row.last_purchase_price),
     opening_unit_cost: paiseNum(row.opening_unit_cost ?? 0),
     average_cost: nullablePaiseNum(row.average_cost),
     gst_rate: paiseNum(row.gst_rate),
     stock_qty: Number.isFinite(stockNum) ? stockNum : 0,
     is_active: Boolean(row.is_active ?? true),
+    image_urls: Array.isArray(row.image_urls)
+      ? row.image_urls
+      : typeof row.image_url === "string" && row.image_url.trim()
+        ? [row.image_url.trim()]
+        : [],
   };
 }
 

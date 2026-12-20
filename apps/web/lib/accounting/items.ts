@@ -22,6 +22,7 @@ export interface CreateItemInput {
   unit?: string;
   sale_price?: number | string;
   purchase_price?: number | string | null;
+  wholesale_price?: number | string | null;
   opening_unit_cost?: number | string;
   gst_rate?: number | string;
   hsn_code?: string | null;
@@ -31,6 +32,7 @@ export interface CreateItemInput {
   reorder_level?: number | string | null;
   is_active?: boolean;
   image_url?: string | null;
+  image_urls?: string[] | null;
   shop_description?: string | null;
   show_in_store?: boolean;
   store_sort?: number;
@@ -43,6 +45,7 @@ export interface UpdateItemInput {
   unit?: string;
   sale_price?: number | string;
   purchase_price?: number | string | null;
+  wholesale_price?: number | string | null;
   opening_unit_cost?: number | string;
   gst_rate?: number | string;
   hsn_code?: string | null;
@@ -52,9 +55,44 @@ export interface UpdateItemInput {
   reorder_level?: number | string | null;
   is_active?: boolean;
   image_url?: string | null;
+  image_urls?: string[] | null;
   shop_description?: string | null;
   show_in_store?: boolean;
   store_sort?: number;
+}
+
+const MAX_ITEM_IMAGES = 5;
+
+function normalizeItemImages(
+  imageUrls: string[] | null | undefined,
+  imageUrl: string | null | undefined
+): { imageUrls: string[]; imageUrl: string | null } {
+  const list: string[] = [];
+  if (Array.isArray(imageUrls)) {
+    const seen = new Set<string>();
+    for (const raw of imageUrls) {
+      const trimmed = typeof raw === "string" ? raw.trim() : "";
+      if (!trimmed || seen.has(trimmed)) continue;
+      if (!isAllowedSupabaseImageUrl(trimmed)) {
+        throw new ItemError("Product image must be uploaded through the store image uploader.", 400);
+      }
+      seen.add(trimmed);
+      list.push(trimmed);
+    }
+    if (list.length > MAX_ITEM_IMAGES) {
+      throw new ItemError(`At most ${MAX_ITEM_IMAGES} product images are allowed.`, 400);
+    }
+    return { imageUrls: list, imageUrl: list[0] ?? null };
+  }
+
+  const single = imageUrl?.trim() || null;
+  if (single) {
+    if (!isAllowedSupabaseImageUrl(single)) {
+      throw new ItemError("Product image must be uploaded through the store image uploader.", 400);
+    }
+    return { imageUrls: [single], imageUrl: single };
+  }
+  return { imageUrls: [], imageUrl: null };
 }
 
 function safeRevalidateStore(slug: string | null | undefined) {
@@ -93,6 +131,7 @@ export async function createAccountingItemInTx(
 
   let salePriceStr = "0.00";
   let purchasePriceStr: string | null = null;
+  let wholesalePriceStr: string | null = null;
   let openingUnitCostPaise = 0;
   let openingUnitCostStr = "0.00";
   let gstRateStr = "18.00";
@@ -100,6 +139,13 @@ export async function createAccountingItemInTx(
     salePriceStr = fromPaise(toPaise(d.sale_price ?? 0));
     if (d.purchase_price !== undefined && d.purchase_price !== null) {
       purchasePriceStr = fromPaise(toPaise(d.purchase_price));
+    }
+    if (d.wholesale_price !== undefined && d.wholesale_price !== null && String(d.wholesale_price).trim() !== "") {
+      const wp = toPaise(d.wholesale_price);
+      if (wp < 0) {
+        throw new ItemError("Wholesale price cannot be negative", 400);
+      }
+      wholesalePriceStr = fromPaise(wp);
     }
     openingUnitCostPaise = toPaise(d.opening_unit_cost ?? 0);
     if (openingUnitCostPaise < 0) {
@@ -116,10 +162,7 @@ export async function createAccountingItemInTx(
     throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);
   }
 
-  const imageUrl = d.image_url?.trim() || null;
-  if (imageUrl && !isAllowedSupabaseImageUrl(imageUrl)) {
-    throw new ItemError("Product image must be uploaded through the store image uploader.", 400);
-  }
+  const { imageUrls, imageUrl } = normalizeItemImages(d.image_urls, d.image_url);
 
   const isActive = d.is_active ?? true;
   const showInStore = d.show_in_store ?? false;
@@ -163,11 +206,11 @@ export async function createAccountingItemInTx(
   const res = await client.query(
     `INSERT INTO accounting_items (
        user_id, name, description, type, unit, sale_price,
-       purchase_price, opening_unit_cost, gst_rate, hsn_code, barcode,
+       purchase_price, wholesale_price, opening_unit_cost, gst_rate, hsn_code, barcode,
        track_stock, stock_qty, reorder_level, is_active,
-       image_url, shop_description, show_in_store, store_sort
+       image_url, image_urls, shop_description, show_in_store, store_sort
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, $12, 0, $13, $14, $15, $16, $17, $18)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, 0, $14, $15, $16, $17::text[], $18, $19, $20)
      RETURNING *`,
     [
       userId,
@@ -177,6 +220,7 @@ export async function createAccountingItemInTx(
       d.unit ?? "pcs",
       salePriceStr,
       purchasePriceStr,
+      wholesalePriceStr,
       openingUnitCostStr,
       gstRateStr,
       d.hsn_code ?? null,
@@ -185,6 +229,7 @@ export async function createAccountingItemInTx(
       reorderLevelNum,
       isActive,
       imageUrl,
+      imageUrls,
       d.shop_description?.trim() || null,
       showInStore,
       d.store_sort ?? 0,
@@ -309,6 +354,17 @@ export async function updateAccountingItemInTx(
         "::numeric"
       );
     }
+    if (d.wholesale_price !== undefined) {
+      if (d.wholesale_price === null || String(d.wholesale_price).trim() === "") {
+        pushField("wholesale_price", null, "::numeric");
+      } else {
+        const wp = toPaise(d.wholesale_price);
+        if (wp < 0) {
+          throw new ItemError("Wholesale price cannot be negative", 400);
+        }
+        pushField("wholesale_price", fromPaise(wp), "::numeric");
+      }
+    }
     if (d.opening_unit_cost !== undefined) {
       const openingCostPaise = toPaise(d.opening_unit_cost);
       if (openingCostPaise < 0) {
@@ -351,7 +407,11 @@ export async function updateAccountingItemInTx(
       pushField("reorder_level", rl, "::numeric");
     }
     if (d.is_active !== undefined) pushField("is_active", d.is_active);
-    if (d.image_url !== undefined) pushField("image_url", d.image_url?.trim() || null);
+    if (d.image_urls !== undefined || d.image_url !== undefined) {
+      const normalized = normalizeItemImages(d.image_urls, d.image_url);
+      pushField("image_url", normalized.imageUrl);
+      pushField("image_urls", normalized.imageUrls, "::text[]");
+    }
     if (d.shop_description !== undefined)
       pushField("shop_description", d.shop_description?.trim() || null);
     if (d.show_in_store !== undefined || d.is_active === false) {

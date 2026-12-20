@@ -15,7 +15,16 @@ import { listStoreProducts } from "@/lib/store/store";
 const createStoreProductSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(200),
   sale_price: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
+  purchase_price: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .nullable()
+    .optional(),
+  wholesale_price: z
+    .union([z.number().finite().min(0), z.string().trim().min(1)])
+    .nullable()
+    .optional(),
   image_url: z.string().trim().max(500).nullable().optional(),
+  image_urls: z.array(z.string().trim().max(500)).max(5).nullable().optional(),
   shop_description: z.string().trim().max(500).nullable().optional(),
   store_sort: z.number().int().min(0).max(100000).optional().default(0),
   unit: z.string().trim().min(1).max(30).optional().default("pcs"),

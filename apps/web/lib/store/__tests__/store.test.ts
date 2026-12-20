@@ -7,6 +7,7 @@ import {
   validateStoreSlug,
   validateWhatsAppNumber,
 } from "@/lib/store/store-math";
+import { searchHsnCodes } from "@/lib/accounting/hsn-codes";
 
 describe("Store 1 unit helpers (store-math)", () => {
   it("validates slug length, characters, and reserved words", () => {
@@ -116,6 +117,7 @@ describe("Store 1 unit helpers (store-math)", () => {
         "description",
         "id",
         "imageUrl",
+        "imageUrls",
         "inStock",
         "name",
         "priceFormatted",
@@ -135,5 +137,48 @@ describe("Store 1 unit helpers (store-math)", () => {
     expect(detectImageSignature(jpg)).toEqual({ ok: true, mime: "image/jpeg", ext: "jpg" });
     expect(detectImageSignature(webp)).toEqual({ ok: true, mime: "image/webp", ext: "webp" });
     expect(detectImageSignature(fake)).toEqual({ ok: false });
+  });
+
+  it("maps multi-photo imageUrls and omits wholesale_price/purchase_price on public store", () => {
+    const mapped = filterAndMapPublicProducts([
+      {
+        id: "p1",
+        name: "Cotton Shirt",
+        unit: "pcs",
+        sale_price: "799.00",
+        purchase_price: "420.00",
+        wholesale_price: "600.00",
+        image_url: "https://example.supabase.co/storage/v1/object/public/store-images/b/1.jpg",
+        image_urls: [
+          "https://example.supabase.co/storage/v1/object/public/store-images/b/1.jpg",
+          "https://example.supabase.co/storage/v1/object/public/store-images/b/2.jpg",
+        ],
+        shop_description: "Soft cotton",
+        show_in_store: true,
+        is_active: true,
+        track_stock: false,
+        stock_qty: "0",
+        store_sort: 0,
+      },
+    ]);
+
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].imageUrl).toBe(
+      "https://example.supabase.co/storage/v1/object/public/store-images/b/1.jpg"
+    );
+    expect(mapped[0].imageUrls).toEqual([
+      "https://example.supabase.co/storage/v1/object/public/store-images/b/1.jpg",
+      "https://example.supabase.co/storage/v1/object/public/store-images/b/2.jpg",
+    ]);
+    expect("wholesale_price" in mapped[0]).toBe(false);
+    expect("purchase_price" in mapped[0]).toBe(false);
+  });
+
+  it("searches common HSN and SAC codes by code or description", () => {
+    expect(searchHsnCodes("").length).toBeGreaterThan(10);
+    const phones = searchHsnCodes("8517");
+    expect(phones.some((e) => e.code === "8517" && e.gstRate === 18)).toBe(true);
+    const rice = searchHsnCodes("rice");
+    expect(rice.some((e) => e.code === "1006")).toBe(true);
   });
 });

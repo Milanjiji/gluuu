@@ -71,13 +71,18 @@ export interface StoreProductRow {
   name: string;
   type: "product" | "service";
   sale_price: number;
+  purchase_price: number | null;
+  wholesale_price: number | null;
   gst_rate: number;
   hsn_code: string | null;
+  barcode: string | null;
   unit: string;
   track_stock: boolean;
   stock_qty: number;
+  reorder_level: number | null;
   is_active: boolean;
   image_url: string | null;
+  image_urls: string[];
   shop_description: string | null;
   show_in_store: boolean;
   store_sort: number;
@@ -298,41 +303,59 @@ export async function listStoreProducts(businessId: string): Promise<StoreProduc
     name: string;
     type: "product" | "service";
     sale_price: string | number;
+    purchase_price: string | number | null;
+    wholesale_price: string | number | null;
     gst_rate: string | number;
     hsn_code: string | null;
+    barcode: string | null;
     unit: string;
     track_stock: boolean;
     stock_qty: string | number;
+    reorder_level: string | number | null;
     is_active: boolean;
     image_url: string | null;
+    image_urls: string[] | null;
     shop_description: string | null;
     show_in_store: boolean;
     store_sort: number;
   }>(
-    `SELECT id, name, type, sale_price, gst_rate, hsn_code, unit, track_stock, stock_qty, is_active,
-            image_url, shop_description, show_in_store, store_sort
+    `SELECT id, name, type, sale_price, purchase_price, wholesale_price, gst_rate, hsn_code, barcode,
+            unit, track_stock, stock_qty, reorder_level, is_active,
+            image_url, image_urls, shop_description, show_in_store, store_sort
      FROM accounting_items
      WHERE user_id = $1 AND deleted_at IS NULL
      ORDER BY show_in_store DESC, store_sort ASC, name ASC`,
     [businessId]
   );
 
-  return res.rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    type: r.type,
-    sale_price: Number(r.sale_price),
-    gst_rate: Number(r.gst_rate),
-    hsn_code: r.hsn_code,
-    unit: r.unit,
-    track_stock: Boolean(r.track_stock),
-    stock_qty: Number(r.stock_qty),
-    is_active: Boolean(r.is_active),
-    image_url: r.image_url,
-    shop_description: r.shop_description,
-    show_in_store: Boolean(r.show_in_store),
-    store_sort: Number(r.store_sort ?? 0),
-  }));
+  return res.rows.map((r) => {
+    const rawUrls = Array.isArray(r.image_urls)
+      ? r.image_urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      : [];
+    const fallbackUrl = r.image_url?.trim() || null;
+    const imageUrls = rawUrls.length > 0 ? rawUrls : fallbackUrl ? [fallbackUrl] : [];
+    return {
+      id: r.id,
+      name: r.name,
+      type: r.type,
+      sale_price: Number(r.sale_price),
+      purchase_price: r.purchase_price === null ? null : Number(r.purchase_price),
+      wholesale_price: r.wholesale_price === null ? null : Number(r.wholesale_price),
+      gst_rate: Number(r.gst_rate),
+      hsn_code: r.hsn_code,
+      barcode: r.barcode,
+      unit: r.unit,
+      track_stock: Boolean(r.track_stock),
+      stock_qty: Number(r.stock_qty),
+      reorder_level: r.reorder_level === null ? null : Number(r.reorder_level),
+      is_active: Boolean(r.is_active),
+      image_url: imageUrls[0] ?? fallbackUrl,
+      image_urls: imageUrls,
+      shop_description: r.shop_description,
+      show_in_store: Boolean(r.show_in_store),
+      store_sort: Number(r.store_sort ?? 0),
+    };
+  });
 }
 
 async function fetchPublicStoreUncached(
@@ -358,9 +381,9 @@ async function fetchPublicStoreUncached(
     return null;
   }
 
-  // Strictly select only fields needed for public product mapping (never purchase_price, GST, HSN, etc.)
+  // Strictly select only fields needed for public product mapping (never purchase_price, wholesale_price, GST, HSN, etc.)
   const itemsRes = await query<RawStoreItemRow>(
-    `SELECT id, name, unit, sale_price, image_url, shop_description,
+    `SELECT id, name, unit, sale_price, image_url, image_urls, shop_description,
             show_in_store, is_active, track_stock, stock_qty, store_sort
      FROM accounting_items
      WHERE user_id = $1

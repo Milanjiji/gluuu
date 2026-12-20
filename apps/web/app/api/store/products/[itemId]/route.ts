@@ -21,11 +21,20 @@ const patchProductSchema = z
   .object({
     name: z.string().trim().min(1).max(200).optional(),
     sale_price: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional(),
+    purchase_price: z
+      .union([z.number().finite().min(0), z.string().trim().min(1)])
+      .nullable()
+      .optional(),
+    wholesale_price: z
+      .union([z.number().finite().min(0), z.string().trim().min(1)])
+      .nullable()
+      .optional(),
     gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional(),
     hsn_code: optionalTrimmedString,
     barcode: z.string().trim().max(64).nullable().optional(),
     unit: z.string().trim().min(1).max(30).optional(),
     image_url: z.string().trim().max(500).nullable().optional(),
+    image_urls: z.array(z.string().trim().max(500)).max(5).nullable().optional(),
     shop_description: z.string().trim().max(500).nullable().optional(),
     show_in_store: z.boolean().optional(),
     store_sort: z.number().int().min(0).max(100000).optional(),

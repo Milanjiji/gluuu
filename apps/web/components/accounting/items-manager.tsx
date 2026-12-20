@@ -22,6 +22,7 @@ import {
   DeleteConfirmModal,
 } from "@/components/accounting/accounting-ui";
 import { formatINR, localTodayIso } from "@/components/accounting/format";
+import HsnSelect from "@/components/accounting/hsn-select";
 import { generateInternalEan13 } from "@/lib/accounting/pos-math";
 
 type ItemType = "product" | "service";
@@ -35,6 +36,7 @@ interface AccountingItem {
   unit: string;
   sale_price: number;
   purchase_price: number | null;
+  wholesale_price?: number | null;
   gst_rate: number;
   hsn_code: string | null;
   barcode?: string | null;
@@ -80,6 +82,7 @@ interface ItemFormState {
   unit: string;
   sale_price: string;
   purchase_price: string;
+  wholesale_price: string;
   gst_rate: "0" | "5" | "12" | "18" | "28";
   hsn_code: string;
   barcode: string;
@@ -95,6 +98,7 @@ const EMPTY_FORM: ItemFormState = {
   unit: "pcs",
   sale_price: "0",
   purchase_price: "",
+  wholesale_price: "",
   gst_rate: "18",
   hsn_code: "",
   barcode: "",
@@ -387,6 +391,10 @@ export function ItemsManager() {
         item.purchase_price !== null && item.purchase_price !== undefined
           ? String(item.purchase_price)
           : "",
+      wholesale_price:
+        item.wholesale_price !== null && item.wholesale_price !== undefined
+          ? String(item.wholesale_price)
+          : "",
       gst_rate: safeRate,
       hsn_code: item.hsn_code || "",
       barcode: item.barcode || "",
@@ -467,6 +475,8 @@ export function ItemsManager() {
         unit: form.unit.trim() || "pcs",
         sale_price: salePrice,
         purchase_price: purchasePrice,
+        wholesale_price:
+          form.wholesale_price.trim() === "" ? null : Number(form.wholesale_price),
         gst_rate: Number(form.gst_rate),
         hsn_code: form.hsn_code.trim() || null,
         barcode: form.barcode.trim() || null,
@@ -954,7 +964,7 @@ export function ItemsManager() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
                     Sale Price (₹)
@@ -986,6 +996,22 @@ export function ItemsManager() {
                     className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
                   />
                 </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Wholesale Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.wholesale_price}
+                    onChange={(e) =>
+                      setForm({ ...form, wholesale_price: e.target.value })
+                    }
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1004,14 +1030,21 @@ export function ItemsManager() {
                   <label className="block text-xs font-medium text-[var(--text-main)]">
                     HSN / SAC Code
                   </label>
-                  <input
-                    type="text"
+                  <HsnSelect
                     value={form.hsn_code}
-                    onChange={(e) =>
-                      setForm({ ...form, hsn_code: e.target.value })
-                    }
-                    placeholder="e.g. 998314"
-                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                    onChange={(code) => setForm({ ...form, hsn_code: code })}
+                    onSelectEntry={(entry) => {
+                      const rateStr = String(entry.gstRate);
+                      if (
+                        rateStr === "0" ||
+                        rateStr === "5" ||
+                        rateStr === "12" ||
+                        rateStr === "18" ||
+                        rateStr === "28"
+                      ) {
+                        setForm((prev) => ({ ...prev, hsn_code: entry.code, gst_rate: rateStr }));
+                      }
+                    }}
                   />
                 </div>
               </div>
