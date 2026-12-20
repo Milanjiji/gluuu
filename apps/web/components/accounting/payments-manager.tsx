@@ -263,7 +263,7 @@ export function PaymentsManager() {
   };
 
   return (
-    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <main className="max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Row */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>

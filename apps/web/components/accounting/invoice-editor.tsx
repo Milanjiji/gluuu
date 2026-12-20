@@ -511,7 +511,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
 
   if (loading) {
     return (
-      <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
+      <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-4">
         <div className="h-10 w-64 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
         <div className="h-72 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
       </main>
@@ -519,7 +519,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
   }
 
   return (
-    <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       <form
         onSubmit={handleSave}
         className={`space-y-6 ${shakeForm ? "animate-shake" : ""}`}

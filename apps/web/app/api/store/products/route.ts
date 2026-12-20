@@ -21,6 +21,7 @@ const createStoreProductSchema = z.object({
   unit: z.string().trim().min(1).max(30).optional().default("pcs"),
   gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional().default(18),
   hsn_code: optionalTrimmedString,
+  barcode: z.string().trim().max(64).nullable().optional(),
   show_in_store: z.boolean().optional().default(true),
   track_stock: z.boolean().optional().default(false),
   stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),

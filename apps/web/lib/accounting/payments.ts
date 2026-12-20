@@ -4,11 +4,13 @@ import { postEntry } from "@/lib/accounting/ledger";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 import {
   buildPaymentPosting,
+  checkSourceHasReconciledLines,
   isAfterTomorrow,
   recalculateBillPaymentStatePaise,
   recalculateCreditNoteStatePaise,
   recalculateInvoicePaymentStatePaise,
   recalculateVendorCreditStatePaise,
+  repostSource,
   validateCashBankUpiAccount,
 } from "@/lib/accounting/postings";
 import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
@@ -26,6 +28,7 @@ export interface CreatePaymentTxInput {
   bank_account_id?: string | null;
   reference?: string | null;
   notes?: string | null;
+  pos_session_id?: string | null;
 }
 
 export type CreatePaymentTxResult =
@@ -331,9 +334,9 @@ export async function createPaymentInTx(
   const res = await client.query<{ id: string; [key: string]: unknown }>(
     `INSERT INTO accounting_payments (
        user_id, direction, contact_id, invoice_id, bill_id, credit_note_id, vendor_credit_id,
-       amount, payment_date, method, bank_account_id, reference, notes
+       amount, payment_date, method, bank_account_id, reference, notes, pos_session_id
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13, $14)
      RETURNING *`,
     [
       userId,
@@ -349,6 +352,7 @@ export async function createPaymentInTx(
       d.bank_account_id ?? null,
       d.reference ?? null,
       d.notes ?? null,
+      d.pos_session_id ?? null,
     ]
   );
   const payment = res.rows[0];
@@ -416,4 +420,70 @@ export async function createPaymentInTx(
     },
     entryId,
   };
+}
+
+export async function deletePaymentInTx(
+  client: PoolClient,
+  params: {
+    userId: string;
+    paymentId: string;
+    audit?: AuditContext | null;
+  }
+): Promise<{ found: false } | { found: true; hadReconciled: boolean }> {
+  const { userId, paymentId, audit = null } = params;
+  const res = await client.query<{
+    id: string;
+    invoice_id: string | null;
+    bill_id: string | null;
+    credit_note_id: string | null;
+    vendor_credit_id: string | null;
+    payment_date: string;
+  }>(
+    `UPDATE accounting_payments
+     SET deleted_at = NOW(), updated_at = NOW()
+     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+     RETURNING id, invoice_id, bill_id, credit_note_id, vendor_credit_id, payment_date::text AS payment_date`,
+    [paymentId, userId]
+  );
+  const row = res.rows[0];
+  if (!row) return { found: false };
+
+  const hadReconciled = await checkSourceHasReconciledLines(client, {
+    userId,
+    sourceType: "payment",
+    sourceId: paymentId,
+  });
+
+  await repostSource(client, {
+    userId,
+    sourceType: "payment",
+    sourceId: paymentId,
+    newPosting: null,
+    reversalDate: row.payment_date.slice(0, 10),
+  });
+
+  if (row.invoice_id) {
+    await recalculateInvoicePaymentStatePaise(client, userId, row.invoice_id);
+  }
+  if (row.bill_id) {
+    await recalculateBillPaymentStatePaise(client, userId, row.bill_id);
+  }
+  if (row.credit_note_id) {
+    await recalculateCreditNoteStatePaise(client, userId, row.credit_note_id);
+  }
+  if (row.vendor_credit_id) {
+    await recalculateVendorCreditStatePaise(client, userId, row.vendor_credit_id);
+  }
+
+  await recordAudit(client, {
+    userId,
+    actor: audit,
+    action: "payment.delete",
+    entityType: "payment",
+    entityId: paymentId,
+    before: { ...row },
+    summary: `Payment ${paymentId} deleted`,
+  });
+
+  return { found: true, hadReconciled };
 }

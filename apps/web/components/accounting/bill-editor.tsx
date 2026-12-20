@@ -389,7 +389,7 @@ export function BillEditor({ billId }: { billId?: string }) {
 
   if (loading) {
     return (
-      <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 text-center">
+      <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-12 text-center">
         <Loader2 className="w-6 h-6 animate-spin text-[#6B5B7B] mx-auto mb-2" />
         <p className="text-xs text-[var(--text-muted)]">Loading bill editor...</p>
       </main>
@@ -397,7 +397,7 @@ export function BillEditor({ billId }: { billId?: string }) {
   }
 
   return (
-    <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Link

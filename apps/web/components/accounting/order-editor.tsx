@@ -287,14 +287,14 @@ export function OrderEditor({
 
   if (loading) {
     return (
-      <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-8">
         <div className="h-48 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
       </main>
     );
   }
 
   return (
-    <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+    <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-5">
       <div className="flex items-center gap-3">
         <Link
           href={orderId ? `${routeBase}/${orderId}` : routeBase}

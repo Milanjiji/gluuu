@@ -16,7 +16,7 @@ export default function DashboardPage() {
     session?.user?.name || session?.user?.email || "there";
 
   return (
-    <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <main className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Welcome Banner */}
       <section className="p-6 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-2">
         <div className="inline-flex items-center gap-2 px-2 py-0.5 rounded-[2px] bg-[#6B5B7B]/10 border border-[#6B5B7B]/20 text-[#6B5B7B] text-[11px] font-mono font-medium uppercase tracking-wider">

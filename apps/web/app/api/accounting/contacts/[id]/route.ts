@@ -123,8 +123,9 @@ export async function PATCH(
         name: string;
         opening_balance: string | number;
         opening_balance_side: "receivable" | "payable";
+        is_walk_in: boolean;
       }>(
-        `SELECT id, type, name, opening_balance, opening_balance_side
+        `SELECT id, type, name, opening_balance, opening_balance_side, is_walk_in
          FROM accounting_contacts
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          FOR UPDATE`,
@@ -132,6 +133,17 @@ export async function PATCH(
       );
       const existing = existingRes.rows[0];
       if (!existing) return { error: "Contact not found", status: 404 as const };
+      if (existing.is_walk_in) {
+        const extraKeys = Object.keys(d).filter(
+          (k) => k !== "name" && (d as Record<string, unknown>)[k] !== undefined
+        );
+        if (extraKeys.length > 0) {
+          return {
+            error: "Walk-in customer can only have its name edited",
+            status: 400 as const,
+          };
+        }
+      }
       const existingFullRes = await client.query<Record<string, unknown>>(
         `SELECT * FROM accounting_contacts WHERE id = $1 AND user_id = $2 LIMIT 1`,
         [id, userId]
@@ -268,6 +280,9 @@ export async function DELETE(request: Request,
       );
       if (!existingRes.rows[0]) {
         return { error: "Contact not found", status: 404 as const };
+      }
+      if (existingRes.rows[0].is_walk_in) {
+        return { error: "Walk-in customer cannot be deleted", status: 409 as const };
       }
 
       // Check for invoices, payments, or non-opening-balance ledger lines

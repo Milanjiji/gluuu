@@ -22,6 +22,7 @@ import {
   DeleteConfirmModal,
 } from "@/components/accounting/accounting-ui";
 import { formatINR, localTodayIso } from "@/components/accounting/format";
+import { generateInternalEan13 } from "@/lib/accounting/pos-math";
 
 type ItemType = "product" | "service";
 type ItemTypeFilter = "all" | ItemType;
@@ -36,6 +37,7 @@ interface AccountingItem {
   purchase_price: number | null;
   gst_rate: number;
   hsn_code: string | null;
+  barcode?: string | null;
   track_stock: boolean;
   stock_qty: number;
   opening_unit_cost?: number;
@@ -79,6 +81,7 @@ interface ItemFormState {
   purchase_price: string;
   gst_rate: "0" | "5" | "12" | "18" | "28";
   hsn_code: string;
+  barcode: string;
   track_stock: boolean;
   stock_qty: string;
   opening_unit_cost: string;
@@ -92,6 +95,7 @@ const EMPTY_FORM: ItemFormState = {
   purchase_price: "",
   gst_rate: "18",
   hsn_code: "",
+  barcode: "",
   track_stock: false,
   stock_qty: "0",
   opening_unit_cost: "0",
@@ -382,6 +386,7 @@ export function ItemsManager() {
           : "",
       gst_rate: safeRate,
       hsn_code: item.hsn_code || "",
+      barcode: item.barcode || "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
       opening_unit_cost: String(item.opening_unit_cost ?? 0),
@@ -460,6 +465,7 @@ export function ItemsManager() {
         purchase_price: purchasePrice,
         gst_rate: Number(form.gst_rate),
         hsn_code: form.hsn_code.trim() || null,
+        barcode: form.barcode.trim() || null,
         track_stock: form.track_stock,
         stock_qty: stockQty,
         opening_unit_cost: openingUnitCost,
@@ -535,7 +541,7 @@ export function ItemsManager() {
   };
 
   return (
-    <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <main className="max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Row */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -602,6 +608,13 @@ export function ItemsManager() {
           >
             In store
           </button>
+
+          <Link
+            href="/accounting/items/labels"
+            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+          >
+            Print labels
+          </Link>
 
           {canWrite && (
             <button
@@ -724,7 +737,14 @@ export function ItemsManager() {
                             <History className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {canWrite && (
+                        <Link
+            href="/accounting/items/labels"
+            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+          >
+            Print labels
+          </Link>
+
+          {canWrite && (
                           <>
                             <button
                               type="button"
@@ -991,6 +1011,32 @@ export function ItemsManager() {
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Barcode (optional)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({ ...form, barcode: generateInternalEan13() })
+                    }
+                    className="text-[11px] font-medium text-[#6B5B7B] hover:underline cursor-pointer"
+                  >
+                    Generate barcode
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={form.barcode}
+                  onChange={(e) =>
+                    setForm({ ...form, barcode: e.target.value })
+                  }
+                  placeholder="Scan or generate EAN-13"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                />
+              </div>
+
               {/* Rectangular 2px Track Stock Toggle */}
               <div className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -1146,7 +1192,14 @@ export function ItemsManager() {
                 </div>
               )}
 
-              {canWrite && (
+              <Link
+            href="/accounting/items/labels"
+            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+          >
+            Print labels
+          </Link>
+
+          {canWrite && (
                 <form
                   onSubmit={handleAddAdjustment}
                   className="p-3.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-3"

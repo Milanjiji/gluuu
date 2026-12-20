@@ -70,7 +70,7 @@ interface MembershipQueryRow {
 }
 
 function normalizeRoleStrict(val: string): UserRole {
-  if (val === "owner" || val === "accountant" || val === "staff") {
+  if (val === "owner" || val === "accountant" || val === "staff" || val === "cashier") {
     return val;
   }
   return "staff";

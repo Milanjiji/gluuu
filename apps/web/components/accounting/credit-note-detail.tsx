@@ -335,7 +335,7 @@ export function CreditNoteDetail({
   }
 
   return (
-    <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-5 max-w-5xl mx-auto w-full">
+    <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-5 max-w-5xl w-full">
       {!printMode && role === "owner" && (
         <AuditEntityHistory entityType="credit_note" entityId={creditNoteId} />
       )}

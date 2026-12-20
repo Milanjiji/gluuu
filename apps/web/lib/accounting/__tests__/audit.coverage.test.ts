@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  * new mutating route appears without audit wiring.
  */
 const APP_ROOT = path.resolve(__dirname, "../../../app");
-const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal", "api/team", "api/store", "api/public"];
+const SCAN_DIRS = ["api/accounting", "api/me", "api/account", "api/internal", "api/team", "api/store", "api/public", "api/pos"];
 
 const EXEMPT: Record<string, string> = {
   // GET-only report exports audited best-effort in-route (never mutate data):

@@ -4,7 +4,7 @@ import { Store, Palette, Package, ShoppingBag } from "lucide-react";
 
 export default function StoreHomePage() {
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-4xl space-y-6">
       <div className="flex items-center gap-2.5">
         <Store className="w-5 h-5 text-[#6B5B7B]" />
         <div>

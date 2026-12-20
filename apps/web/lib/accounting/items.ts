@@ -25,6 +25,7 @@ export interface CreateItemInput {
   opening_unit_cost?: number | string;
   gst_rate?: number | string;
   hsn_code?: string | null;
+  barcode?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
   is_active?: boolean;
@@ -44,6 +45,7 @@ export interface UpdateItemInput {
   opening_unit_cost?: number | string;
   gst_rate?: number | string;
   hsn_code?: string | null;
+  barcode?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
   is_active?: boolean;
@@ -134,15 +136,28 @@ export async function createAccountingItemInTx(
     ? `An active item named "${d.name.trim()}" already exists.`
     : null;
 
+  const cleanBarcode = d.barcode?.trim() || null;
+  if (cleanBarcode) {
+    const bcDup = await client.query<{ id: string }>(
+      `SELECT id FROM accounting_items
+       WHERE user_id = $1 AND barcode = $2 AND deleted_at IS NULL
+       LIMIT 1`,
+      [userId, cleanBarcode]
+    );
+    if (bcDup.rows[0]) {
+      throw new ItemError("An active item with this barcode already exists.", 409);
+    }
+  }
+
   const trackStock = d.track_stock ?? false;
   const res = await client.query(
     `INSERT INTO accounting_items (
        user_id, name, description, type, unit, sale_price,
-       purchase_price, opening_unit_cost, gst_rate, hsn_code,
+       purchase_price, opening_unit_cost, gst_rate, hsn_code, barcode,
        track_stock, stock_qty, is_active,
        image_url, shop_description, show_in_store, store_sort
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, 0, $12, $13, $14, $15, $16)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, $12, 0, $13, $14, $15, $16, $17)
      RETURNING *`,
     [
       userId,
@@ -155,6 +170,7 @@ export async function createAccountingItemInTx(
       openingUnitCostStr,
       gstRateStr,
       d.hsn_code ?? null,
+      cleanBarcode,
       trackStock,
       isActive,
       imageUrl,
@@ -297,6 +313,21 @@ export async function updateAccountingItemInTx(
       pushField("gst_rate", fromPaise(gstPaise), "::numeric");
     }
     if (d.hsn_code !== undefined) pushField("hsn_code", d.hsn_code);
+    if (d.barcode !== undefined) {
+      const nextBc = d.barcode?.trim() || null;
+      if (nextBc) {
+        const bcDup = await client.query<{ id: string }>(
+          `SELECT id FROM accounting_items
+           WHERE user_id = $1 AND barcode = $2 AND id <> $3 AND deleted_at IS NULL
+           LIMIT 1`,
+          [userId, nextBc, itemId]
+        );
+        if (bcDup.rows[0]) {
+          throw new ItemError("An active item with this barcode already exists.", 409);
+        }
+      }
+      pushField("barcode", nextBc);
+    }
     if (d.track_stock !== undefined) pushField("track_stock", d.track_stock);
     if (d.is_active !== undefined) pushField("is_active", d.is_active);
     if (d.image_url !== undefined) pushField("image_url", d.image_url?.trim() || null);

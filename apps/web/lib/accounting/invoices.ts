@@ -7,6 +7,8 @@ import { buildInvoicePosting, postEntry } from "@/lib/accounting/postings";
 import { applyInvoiceStock, type StockWarning } from "@/lib/accounting/stock";
 import { recostItems } from "@/lib/accounting/valuation";
 import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
+import { repostSource } from "@/lib/accounting/postings";
+import { syncSalesOrderAutoReopenInTx } from "@/lib/accounting/orders";
 
 export interface CreateInvoiceTxInput {
   contact_id: string;
@@ -46,6 +48,9 @@ export async function createInvoiceInTx(
     estimateId?: string | null;
     salesOrderId?: string | null;
     recurringProfileId?: string | null;
+    source?: "web" | "pos" | "store" | "recurring" | "api";
+    posSessionId?: string | null;
+    idempotencyKey?: string | null;
     customerGstinSnapshotOverride?: string | null;
     afterWriteHook?: (client: PoolClient, invoiceId: string) => Promise<void>;
     audit?: AuditContext | null;
@@ -57,6 +62,9 @@ export async function createInvoiceInTx(
     estimateId = null,
     salesOrderId = null,
     recurringProfileId = null,
+    source = recurringProfileId ? "recurring" : "web",
+    posSessionId = null,
+    idempotencyKey = null,
     customerGstinSnapshotOverride,
     afterWriteHook,
     audit = null,
@@ -158,12 +166,13 @@ export async function createInvoiceInTx(
        user_id, contact_id, invoice_number, status, issue_date, due_date,
        subtotal, discount, discount_type, tax_total, total, amount_paid,
        is_inter_state, place_of_supply, customer_gstin_snapshot, notes, terms,
-       estimate_id, recurring_profile_id, sales_order_id
+       estimate_id, recurring_profile_id, sales_order_id,
+       source, pos_session_id, idempotency_key
      )
      VALUES (
        $1, $2, $3, $4, $5::date, $6::date,
        $7, $8, $9, $10, $11, 0,
-       $12, $13, $14, $15, $16, $17, $18, $19
+       $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
      )
      RETURNING *`,
     [
@@ -186,6 +195,9 @@ export async function createInvoiceInTx(
       estimateId,
       recurringProfileId,
       salesOrderId,
+      source,
+      posSessionId,
+      idempotencyKey,
     ]
   );
 
@@ -438,4 +450,112 @@ export async function convertEstimateInTx(
   }
 
   return created;
+}
+
+export async function cancelInvoiceInTx(
+  client: PoolClient,
+  params: {
+    userId: string;
+    invoiceId: string;
+    audit?: AuditContext | null;
+  }
+): Promise<
+  | { invoice: ReturnType<typeof serializeInvoice> & { id: string } }
+  | { error: string; status: 400 | 404 }
+> {
+  const { userId, invoiceId, audit = null } = params;
+
+  const invRes = await client.query<{
+    id: string;
+    invoice_number: string;
+    status: string;
+    issue_date: string;
+    sales_order_id: string | null;
+  }>(
+    `SELECT id, invoice_number, status, issue_date::text AS issue_date, sales_order_id
+     FROM accounting_invoices
+     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+     FOR UPDATE`,
+    [invoiceId, userId]
+  );
+  const inv = invRes.rows[0];
+  if (!inv) {
+    return { error: "Invoice not found", status: 404 };
+  }
+  if (inv.status === "cancelled") {
+    const cur = await client.query(
+      `SELECT * FROM accounting_invoices WHERE id = $1 AND user_id = $2`,
+      [invoiceId, userId]
+    );
+    return { invoice: { ...serializeInvoice(cur.rows[0]), id: invoiceId } };
+  }
+  if (inv.status === "draft") {
+    return { error: "Cannot cancel a draft invoice", status: 400 };
+  }
+
+  const payCheck = await client.query<{ id: string }>(
+    `SELECT id FROM accounting_payments
+     WHERE invoice_id = $1 AND user_id = $2 AND deleted_at IS NULL
+     LIMIT 1`,
+    [invoiceId, userId]
+  );
+  if (payCheck.rows[0]) {
+    return { error: "Delete or unlink the payments first.", status: 400 };
+  }
+
+  const issueDate = inv.issue_date.slice(0, 10);
+  await repostSource(client, {
+    userId,
+    sourceType: "invoice",
+    sourceId: invoiceId,
+    newPosting: null,
+    reversalDate: issueDate,
+  });
+
+  const updated = await client.query(
+    `UPDATE accounting_invoices
+     SET status = 'cancelled', posted_entry_id = NULL, updated_at = NOW()
+     WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+     RETURNING *`,
+    [invoiceId, userId]
+  );
+
+  await revertLinkedEstimateOnInvoiceCancelOrDelete(client, {
+    userId,
+    invoiceId,
+  });
+  if (inv.sales_order_id) {
+    await syncSalesOrderAutoReopenInTx(client, {
+      userId,
+      salesOrderId: inv.sales_order_id,
+      triggerInvoiceId: invoiceId,
+      audit,
+    });
+  }
+
+  const affectedItems = new Set<string>();
+  await applyInvoiceStock(client, {
+    userId,
+    invoiceId,
+    affectedItemsOut: affectedItems,
+  });
+  await recostItems(client, {
+    userId,
+    itemIds: affectedItems,
+    createdBy: audit?.actorUserId ?? userId,
+  });
+
+  await recordAudit(client, {
+    userId,
+    actor: audit,
+    action: "invoice.status_change",
+    entityType: "invoice",
+    entityId: invoiceId,
+    entityLabel: inv.invoice_number,
+    before: { status: inv.status },
+    after: { status: "cancelled" },
+    summary: `Invoice ${inv.invoice_number} status changed to cancelled`,
+  });
+
+  return { invoice: { ...serializeInvoice(updated.rows[0]), id: invoiceId } };
 }

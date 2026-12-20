@@ -120,7 +120,7 @@ export interface SendTeamInviteEmailParams {
   to: string;
   ownerName: string;
   businessName: string;
-  role: "accountant" | "staff";
+  role: "accountant" | "staff" | "cashier";
   acceptUrl: string;
   expiresAt: Date;
 }
@@ -130,6 +130,8 @@ export async function sendTeamInviteEmail(params: SendTeamInviteEmailParams): Pr
   const roleDesc =
     params.role === "accountant"
       ? "As an Accountant, you can view, create, and edit accounting records."
+      : params.role === "cashier"
+      ? "As a Cashier, you can use counter billing (/billing) without accessing accounting reports."
       : "As Staff, you have read-only access to view accounting records.";
   const expiryStr = params.expiresAt.toISOString().slice(0, 10);
 

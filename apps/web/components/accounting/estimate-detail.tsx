@@ -286,7 +286,7 @@ export function EstimateDetail({
 
   if (loading) {
     return (
-      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="max-w-4xl w-full px-4 sm:px-6 lg:px-8 py-6">
         <div className="p-8 text-center text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] rounded-[2px] bg-[var(--bg-surface)]">
           Loading estimate...
         </div>
@@ -296,7 +296,7 @@ export function EstimateDetail({
 
   if (error || !estimate) {
     return (
-      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="max-w-4xl w-full px-4 sm:px-6 lg:px-8 py-6">
         <div className="p-6 text-center text-xs text-rose-600 border border-rose-500/30 rounded-[2px] bg-rose-500/5">
           {error || "Estimate not found"}
         </div>

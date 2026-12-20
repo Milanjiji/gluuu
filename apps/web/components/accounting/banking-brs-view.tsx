@@ -141,7 +141,7 @@ export function BankingBrsView({
   };
 
   return (
-    <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+    <main className="max-w-4xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-5">
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Link

@@ -23,6 +23,7 @@ const patchProductSchema = z
     sale_price: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional(),
     gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional(),
     hsn_code: optionalTrimmedString,
+    barcode: z.string().trim().max(64).nullable().optional(),
     unit: z.string().trim().min(1).max(30).optional(),
     image_url: z.string().trim().max(500).nullable().optional(),
     shop_description: z.string().trim().max(500).nullable().optional(),

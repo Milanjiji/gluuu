@@ -36,10 +36,10 @@ async function recordSignInAudit(userId: string, provider: string, request: Requ
   }
 }
 
-export type UserRole = "owner" | "accountant" | "staff";
+export type UserRole = "owner" | "accountant" | "staff" | "cashier";
 
 export function normalizeUserRole(val: unknown): UserRole {
-  return val === "accountant" || val === "staff" || val === "owner"
+  return val === "accountant" || val === "staff" || val === "cashier" || val === "owner"
     ? val
     : "owner";
 }

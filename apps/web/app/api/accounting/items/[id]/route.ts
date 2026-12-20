@@ -32,6 +32,7 @@ const updateItemSchema = z
       .optional(),
     gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional(),
     hsn_code: optionalTrimmedString,
+    barcode: z.string().trim().max(64).nullable().optional(),
     track_stock: z.boolean().optional(),
     stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional(),
     opening_unit_cost: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional(),

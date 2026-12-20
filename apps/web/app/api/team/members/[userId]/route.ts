@@ -6,7 +6,7 @@ import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 import { changeRole, removeMember, TeamError } from "@/lib/accounting/team";
 
 const patchRoleSchema = z.object({
-  role: z.enum(["accountant", "staff"]),
+  role: z.enum(["accountant", "staff", "cashier"]),
 });
 
 function handleTeamError(err: unknown) {
@@ -35,7 +35,7 @@ export async function PATCH(
   const body = await request.json().catch(() => null);
   const parsed = patchRoleSchema.safeParse(body);
   if (!parsed.success) {
-    return badRequest(parsed.error.issues[0]?.message || "Role must be accountant or staff");
+    return badRequest(parsed.error.issues[0]?.message || "Role must be accountant, staff, or cashier");
   }
 
   try {

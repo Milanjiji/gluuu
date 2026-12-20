@@ -399,7 +399,7 @@ export default function WhatsAppManagerPage() {
     <div className="h-full min-h-0 flex flex-col overflow-hidden select-none">
 
       {/* Main Workspace: Fills all leftover vertical space */}
-      <main className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 gap-2.5 max-w-[1700px] w-full mx-auto">
+      <main className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 gap-2.5 max-w-[1700px] w-full">
         {/* Compact Top Action Toolbar */}
         <div className="flex items-center justify-between shrink-0 bg-[var(--bg-surface)] px-3.5 py-2 rounded-[2px] border border-[var(--border-subtle)] shadow-xs">
           <div className="flex items-center gap-3">

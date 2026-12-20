@@ -23,14 +23,14 @@ interface MemberRow {
   userId: string;
   name: string | null;
   email: string;
-  role: "owner" | "accountant" | "staff";
+  role: "owner" | "accountant" | "staff" | "cashier";
   addedAt: string;
 }
 
 interface InviteRow {
   id: string;
   email: string;
-  role: "accountant" | "staff";
+  role: "accountant" | "staff" | "cashier";
   isExpired: boolean;
   invitedByLabel: string | null;
   expiresAt: string;
@@ -53,7 +53,7 @@ export function TeamManager() {
   // Invite modal
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"accountant" | "staff">("accountant");
+  const [inviteRole, setInviteRole] = useState<"accountant" | "staff" | "cashier">("accountant");
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
   // One-time copyable invite link returned immediately after send/resend
@@ -154,7 +154,7 @@ export function TeamManager() {
     }
   };
 
-  const handleChangeRole = async (member: MemberRow, newRole: "accountant" | "staff") => {
+  const handleChangeRole = async (member: MemberRow, newRole: "accountant" | "staff" | "cashier") => {
     if (member.role === newRole) return;
     const res = await fetch(`/api/team/members/${member.userId}`, {
       method: "PATCH",
@@ -262,7 +262,7 @@ export function TeamManager() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-5xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-[var(--text-main)]">Team</h1>
@@ -359,6 +359,7 @@ export function TeamManager() {
                             options={[
                               { value: "accountant", label: "Accountant" },
                               { value: "staff", label: "Staff" },
+                              { value: "cashier", label: "Cashier" },
                             ]}
                           />
                         </div>
@@ -524,6 +525,7 @@ export function TeamManager() {
                   options={[
                     { value: "accountant", label: "Accountant — can view, create & edit" },
                     { value: "staff", label: "Staff — read-only access" },
+                    { value: "cashier", label: "Cashier — counter billing (/billing) only" },
                   ]}
                 />
                 <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">

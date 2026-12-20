@@ -8,7 +8,7 @@ import { createInvite, listInvites } from "@/lib/accounting/team-invites";
 
 const createInviteSchema = z.object({
   email: z.string().trim().email("Enter a valid email address").max(254),
-  role: z.enum(["accountant", "staff"]),
+  role: z.enum(["accountant", "staff", "cashier"]),
 });
 
 export async function GET(request: Request) {

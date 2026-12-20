@@ -213,7 +213,7 @@ export function BillDetail({
 
   if (loading || !bill) {
     return (
-      <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-4xl w-full px-4 sm:px-6 lg:px-8 py-8">
         <div className="h-48 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
       </main>
     );

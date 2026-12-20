@@ -3,7 +3,7 @@ import type { UserRole } from "@/auth";
 import { withTransaction, query } from "@/lib/db";
 import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 
-export type MemberRole = "accountant" | "staff";
+export type MemberRole = "accountant" | "staff" | "cashier";
 
 export interface TeamMemberInfo {
   userId: string;
@@ -96,8 +96,8 @@ export async function addMemberInTx(
 ): Promise<TeamMemberInfo> {
   const { businessId, memberUserId, role, actor } = params;
 
-  if (role !== "accountant" && role !== "staff") {
-    throw new TeamError("Member role must be accountant or staff", 400);
+  if (role !== "accountant" && role !== "staff" && role !== "cashier") {
+    throw new TeamError("Member role must be accountant, staff, or cashier", 400);
   }
   if (memberUserId === businessId) {
     throw new TeamError("The business owner cannot be added as a team member", 400);
@@ -173,8 +173,8 @@ export async function changeRole(
   newRole: string,
   actor: AuditContext | null
 ): Promise<TeamMemberInfo> {
-  if (newRole !== "accountant" && newRole !== "staff") {
-    throw new TeamError("Role must be accountant or staff", 400);
+  if (newRole !== "accountant" && newRole !== "staff" && newRole !== "cashier") {
+    throw new TeamError("Role must be accountant, staff, or cashier", 400);
   }
 
   return withTransaction(async (client) => {

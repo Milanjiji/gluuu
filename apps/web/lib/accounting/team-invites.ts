@@ -30,7 +30,7 @@ export type InviteMailSender = (params: SendTeamInviteEmailParams) => Promise<vo
 export interface TeamInviteListItem {
   id: string;
   email: string;
-  role: "accountant" | "staff";
+  role: "accountant" | "staff" | "cashier";
   status: "pending";
   isExpired: boolean;
   invitedByLabel: string | null;
@@ -43,7 +43,7 @@ export interface TeamInviteListItem {
 export interface InvitePreviewResult {
   valid: true;
   businessName: string;
-  role: "accountant" | "staff";
+  role: "accountant" | "staff" | "cashier";
   invitedEmailMasked: string;
   emailMatches: boolean;
   emailVerified: boolean;
@@ -82,7 +82,7 @@ export async function listInvites(businessId: string): Promise<TeamInviteListIte
   const res = await query<{
     id: string;
     email: string;
-    role: "accountant" | "staff";
+    role: "accountant" | "staff" | "cashier";
     expires_at: string;
     invited_by_label: string | null;
     last_sent_at: string | null;
@@ -121,8 +121,8 @@ export async function createInvite(
   if (!isValidInviteEmail(email)) {
     throw new TeamError("Enter a valid email address", 400);
   }
-  if (input.role !== "accountant" && input.role !== "staff") {
-    throw new TeamError("Role must be accountant or staff", 400);
+  if (input.role !== "accountant" && input.role !== "staff" && input.role !== "cashier") {
+    throw new TeamError("Role must be accountant, staff, or cashier", 400);
   }
   const role = input.role;
   const now = options.now ?? new Date();
@@ -298,7 +298,7 @@ export async function resendInvite(
     const invRes = await client.query<{
       id: string;
       email: string;
-      role: "accountant" | "staff";
+      role: "accountant" | "staff" | "cashier";
       status: string;
       expires_at: string;
       send_count: number;
@@ -479,7 +479,7 @@ export async function getInvitePreview(
     query<{
       id: string;
       email: string;
-      role: "accountant" | "staff";
+      role: "accountant" | "staff" | "cashier";
       status: string;
       expires_at: string;
       owner_name: string | null;
@@ -529,7 +529,7 @@ export async function acceptInvite(
   clientIp: string,
   actorBase: AuditContext | null,
   options: { now?: Date } = {}
-): Promise<{ businessId: string; role: "accountant" | "staff"; businessName: string }> {
+): Promise<{ businessId: string; role: "accountant" | "staff" | "cashier"; businessName: string }> {
   const token = rawToken.trim();
   await checkLookupRateLimits(clientIp, token);
   const now = options.now ?? new Date();
@@ -569,7 +569,7 @@ export async function acceptInvite(
         id: string;
         business_id: string;
         email: string;
-        role: "accountant" | "staff";
+        role: "accountant" | "staff" | "cashier";
         status: string;
         expires_at: string;
         invited_by: string | null;

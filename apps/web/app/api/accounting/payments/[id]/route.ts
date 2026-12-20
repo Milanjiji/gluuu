@@ -1,4 +1,5 @@
 import { buildAuditContext, recordAudit, recordBlockedAttempt } from "@/lib/accounting/audit";
+import { deletePaymentInTx } from "@/lib/accounting/payments";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
@@ -609,51 +610,13 @@ export async function DELETE(request: Request,
 
   try {
     const deleted = await withTransaction(async (client) => {
-      const res = await client.query<{
-        id: string;
-        invoice_id: string | null;
-        bill_id: string | null;
-        credit_note_id: string | null;
-        vendor_credit_id: string | null;
-        payment_date: string;
-      }>(
-        `UPDATE accounting_payments
-         SET deleted_at = NOW(), updated_at = NOW()
-         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
-         RETURNING id, invoice_id, bill_id, credit_note_id, vendor_credit_id, payment_date::text AS payment_date`,
-        [id, userId]
-      );
-      const row = res.rows[0];
-      if (!row) return false;
-
-      const hadReconciled = await checkSourceHasReconciledLines(client, {
+      const auditCtx = await buildAuditContext(request);
+      const res = await deletePaymentInTx(client, {
         userId,
-        sourceType: "payment",
-        sourceId: id,
+        paymentId: id,
+        audit: auditCtx,
       });
-
-      await repostSource(client, {
-        userId,
-        sourceType: "payment",
-        sourceId: id,
-        newPosting: null,
-        reversalDate: row.payment_date.slice(0, 10),
-      });
-
-      if (row.invoice_id) {
-        await recalculateInvoicePaymentStatePaise(client, userId, row.invoice_id);
-      }
-      if (row.bill_id) {
-        await recalculateBillPaymentStatePaise(client, userId, row.bill_id);
-      }
-      if (row.credit_note_id) {
-        await recalculateCreditNoteStatePaise(client, userId, row.credit_note_id);
-      }
-      if (row.vendor_credit_id) {
-        await recalculateVendorCreditStatePaise(client, userId, row.vendor_credit_id);
-      }
-      await recordAudit(client, { userId, actor: await buildAuditContext(request), action: "payment.delete", entityType: "payment", entityId: id, before: { ...row }, summary: `Payment ${id} deleted` });
-      return { found: true as const, hadReconciled };
+      return res.found ? res : false;
     });
 
     if (!deleted) return notFound("Payment");

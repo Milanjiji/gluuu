@@ -9,11 +9,14 @@ import {
   Calculator,
   Store,
   ShoppingBag,
+  Receipt,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
   X,
 } from "lucide-react";
+
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 
 const STORAGE_KEY = "gluuu_sidebar_collapsed";
 const STORAGE_EVENT = "gluuu:sidebar-collapsed";
@@ -48,12 +51,14 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: Home },
   { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
   { href: "/accounting", label: "Accounting", icon: Calculator, badge: "Soon" },
+  { href: "/billing", label: "Billing", icon: Receipt },
   { href: "/store", label: "Store", icon: Store },
   { href: "/store/orders", label: "Store Orders", icon: ShoppingBag },
 ];
 
 export default function AppSidebar() {
   const pathname = usePathname();
+  const { role } = useActiveBusinessRole();
   const isCollapsed = useSyncExternalStore(
     subscribeCollapsed,
     getCollapsedSnapshot,
@@ -112,7 +117,15 @@ export default function AppSidebar() {
 
   const renderNavLinks = (collapsed: boolean, onNavigate?: () => void) => (
     <nav className="flex-1 p-2 space-y-1 overflow-y-auto" aria-label="App sections">
-      {NAV_ITEMS.map((item) => {
+      {NAV_ITEMS.filter((item) => {
+        if (item.href === "/billing") {
+          return role === "owner" || role === "accountant" || role === "cashier";
+        }
+        if (role === "cashier") {
+          return item.href === "/dashboard" || item.href === "/billing";
+        }
+        return true;
+      }).map((item) => {
         const active = isRouteActive(item.href);
         const Icon = item.icon;
         const dynamicBadge =

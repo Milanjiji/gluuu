@@ -1,0 +1,1489 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Barcode,
+  CheckCircle2,
+  CreditCard,
+  FileText,
+  History,
+  Loader2,
+  MessageCircle,
+  Minus,
+  PauseCircle,
+  Plus,
+  Printer,
+  Receipt,
+  Search,
+  ShoppingCart,
+  Trash2,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
+import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
+import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import { buildWhatsAppLink } from "@/lib/accounting/reminders-math";
+import { validatePosTenders, type PosPaymentMethod } from "@/lib/accounting/pos-math";
+import type { PosItemSummary } from "@/lib/accounting/pos";
+
+interface PosSession {
+  id: string;
+  opening_cash_paise: number;
+  opened_at: string;
+  status: "open" | "closed";
+}
+
+interface CartLine {
+  item: PosItemSummary;
+  quantity: number;
+  unitPricePaise: number;
+}
+
+interface PosCustomer {
+  id: string;
+  name: string;
+  phone: string | null;
+  is_walk_in: boolean;
+}
+
+interface HeldBill {
+  id: string;
+  label: string;
+  cart: Array<{ itemId: string; quantity: number; unitPricePaise?: number | null }>;
+  customer_contact_id: string | null;
+  customer_name: string | null;
+  created_at: string;
+}
+
+interface SessionSale {
+  id: string;
+  invoice_number: string;
+  status: string;
+  total: string | number;
+  amount_paid: string | number;
+  customer_name: string;
+  is_walk_in: boolean;
+  created_at: string;
+}
+
+interface CompletedSaleReceipt {
+  invoice: {
+    id: string;
+    invoice_number: string;
+    total_paise: number;
+    subtotal_paise: number;
+    tax_total_paise: number;
+    amount_paid_paise: number;
+    status: string;
+  };
+  payments: Array<{ id: string; method: string; amount_paise: number }>;
+  changeDuePaise: number;
+  warnings: Array<{ item_id: string; item_name: string; available: number; requested: number; message: string }>;
+  linesSnapshot: Array<{ name: string; quantity: number; unitPricePaise: number }>;
+  customerPhone: string | null;
+}
+
+export function PosBillingWorkspace() {
+  const { role } = useActiveBusinessRole();
+  const canBilling = role === "owner" || role === "accountant" || role === "cashier";
+  const canDiscountOrPrice = role === "owner" || role === "accountant";
+
+  const [session, setSession] = useState<PosSession | null>(null);
+  const [loadingSession, setLoadingSession] = useState(true);
+  const [openingCashRupees, setOpeningCashRupees] = useState("0");
+  const [openingSubmitting, setOpeningSubmitting] = useState(false);
+
+  const [items, setItems] = useState<PosItemSummary[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [barcodeInput, setBarcodeInput] = useState("");
+
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [discountStr, setDiscountStr] = useState("0");
+  const [discountType, setDiscountType] = useState<"flat" | "percent">("flat");
+  const [selectedCustomer, setSelectedCustomer] = useState<PosCustomer | null>(null);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+
+  // Pay modal state
+  const [payOpen, setPayOpen] = useState(false);
+  const [tenders, setTenders] = useState<Array<{ method: PosPaymentMethod; amountRupees: string; reference: string }>>([
+    { method: "cash", amountRupees: "", reference: "" },
+  ]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [customerResults, setCustomerResults] = useState<PosCustomer[]>([]);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickCustName, setQuickCustName] = useState("");
+  const [quickCustPhone, setQuickCustPhone] = useState("");
+  const [submittingSale, setSubmittingSale] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>("");
+
+  // Receipt modal
+  const [receipt, setReceipt] = useState<CompletedSaleReceipt | null>(null);
+  const [printStyle, setPrintStyle] = useState<"thermal" | "a4">("thermal");
+
+  // Holds & Sales & Close Day drawers
+  const [holdsOpen, setHoldsOpen] = useState(false);
+  const [holds, setHolds] = useState<HeldBill[]>([]);
+  const [salesOpen, setSalesOpen] = useState(false);
+  const [sales, setSales] = useState<SessionSale[]>([]);
+  const [voidTarget, setVoidTarget] = useState<SessionSale | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [countedCashRupees, setCountedCashRupees] = useState("0");
+  const [closeNotes, setCloseNotes] = useState("");
+  const [closeResult, setCloseResult] = useState<{
+    report: {
+      expectedCashFormatted: string;
+      totalSalesFormatted: string;
+      salesCount: number;
+      voidCount: number;
+      totalsByMethod: { cash_formatted: string; upi_formatted: string; card_formatted: string };
+      session: { counted_cash_paise: number | null; difference_paise: number | null };
+    };
+    warnings: string[];
+  } | null>(null);
+
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const barcodeRef = useRef<HTMLInputElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 4000);
+  }, []);
+
+  const loadSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/pos/sessions/current", { cache: "no-store" });
+      const data = (await res.json()) as { session?: PosSession | null };
+      setSession(data.session ?? null);
+    } catch {
+      setErrorMsg("Failed to check active POS session.");
+    } finally {
+      setLoadingSession(false);
+    }
+  }, []);
+
+  const loadItems = useCallback(async (q = "") => {
+    setLoadingItems(true);
+    try {
+      const qs = new URLSearchParams();
+      if (q.trim()) qs.set("q", q.trim());
+      const res = await fetch(`/api/pos/items?${qs.toString()}`, { cache: "no-store" });
+      const data = (await res.json()) as { items?: PosItemSummary[] };
+      setItems(data.items || []);
+    } catch {
+      setErrorMsg("Failed to load items.");
+    } finally {
+      setLoadingItems(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void loadSession();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [loadSession]);
+
+  useEffect(() => {
+    if (!session) return;
+    const t = window.setTimeout(() => {
+      void loadItems(searchQuery);
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [session, searchQuery, loadItems]);
+
+  const addToCart = useCallback((item: PosItemSummary) => {
+    setCart((prev) => {
+      const idx = prev.findIndex((c) => c.item.id === item.id);
+      if (idx >= 0) {
+        return prev.map((c, i) =>
+          i === idx ? { ...c, quantity: Math.round((c.quantity + 1) * 1000) / 1000 } : c
+        );
+      }
+      return [...prev, { item, quantity: 1, unitPricePaise: item.sale_price_paise }];
+    });
+  }, []);
+
+  const handleBarcodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = barcodeInput.trim();
+    if (!code) return;
+    try {
+      const res = await fetch(`/api/pos/items?barcode=${encodeURIComponent(code)}`, {
+        cache: "no-store",
+      });
+      const data = (await res.json()) as { items?: PosItemSummary[] };
+      const match = data.items?.[0];
+      if (!match) {
+        showToast(`No item found for barcode "${code}".`);
+      } else {
+        addToCart(match);
+      }
+    } catch {
+      showToast("Barcode lookup failed.");
+    } finally {
+      setBarcodeInput("");
+      barcodeRef.current?.focus();
+    }
+  };
+
+  const totals = useMemo(() => {
+    if (cart.length === 0) {
+      return { subtotal_paise: 0, tax_total_paise: 0, total_paise: 0, discount_paise: 0 };
+    }
+    const discountNum = Number(discountStr) || 0;
+    return computeInvoicePaise({
+      items: cart.map((c) => ({
+        item_id: c.item.id,
+        description: c.item.name,
+        quantity: c.quantity,
+        unit_price: fromPaiseNumber(c.unitPricePaise),
+        gst_rate: c.item.gst_rate,
+      })),
+      discount: canDiscountOrPrice ? Math.max(0, discountNum) : 0,
+      discount_type: discountType,
+      is_inter_state: false,
+    });
+  }, [cart, discountStr, discountType, canDiscountOrPrice]);
+
+  const openPayModal = useCallback(() => {
+    if (cart.length === 0) return;
+    setErrorMsg(null);
+    setIdempotencyKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    setTenders([{ method: "cash", amountRupees: fromPaise(totals.total_paise), reference: "" }]);
+    setPayOpen(true);
+  }, [cart.length, totals.total_paise]);
+
+  const handleHoldBill = useCallback(async () => {
+    if (cart.length === 0 || !session) return;
+    const label = selectedCustomer?.name || `Bill ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    try {
+      const res = await fetch("/api/pos/holds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: session.id,
+          label,
+          customerContactId: selectedCustomer?.id ?? null,
+          cart: cart.map((c) => ({
+            itemId: c.item.id,
+            quantity: c.quantity,
+            unitPricePaise: c.unitPricePaise,
+          })),
+        }),
+      });
+      if (res.ok) {
+        setCart([]);
+        setSelectedCustomer(null);
+        setDiscountStr("0");
+        showToast("Bill placed on hold.");
+      }
+    } catch {
+      showToast("Failed to hold bill.");
+    }
+  }, [cart, session, selectedCustomer, showToast]);
+
+  // Keyboard shortcuts: F2 search, F4 pay, F8 hold, Esc clear
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F2") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === "F4") {
+        e.preventDefault();
+        openPayModal();
+      } else if (e.key === "F8") {
+        e.preventDefault();
+        void handleHoldBill();
+      } else if (e.key === "Escape") {
+        if (payOpen) setPayOpen(false);
+        else if (holdsOpen) setHoldsOpen(false);
+        else if (salesOpen) setSalesOpen(false);
+        else if (closeOpen) setCloseOpen(false);
+        else if (searchQuery) setSearchQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openPayModal, handleHoldBill, payOpen, holdsOpen, salesOpen, closeOpen, searchQuery]);
+
+  const parsedTenders = (() => {
+    const out: Array<{ method: PosPaymentMethod; amountPaise: number; reference: string }> = [];
+    for (const t of tenders) {
+      if (!t.amountRupees.trim()) continue;
+      try {
+        const p = toPaise(t.amountRupees);
+        if (p > 0) out.push({ method: t.method, amountPaise: p, reference: t.reference });
+      } catch {
+        return { error: "Invalid payment amount", tenders: [] };
+      }
+    }
+    return { error: null, tenders: out };
+  })();
+
+  const tenderValidation = parsedTenders.error
+    ? { ok: false as const, error: parsedTenders.error }
+    : validatePosTenders({
+        tenders: parsedTenders.tenders,
+        invoiceTotalPaise: totals.total_paise,
+        allowPayLater: Boolean(selectedCustomer && !selectedCustomer.is_walk_in),
+      });
+
+  const handleOpenSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    let openingCashPaise = 0;
+    try {
+      openingCashPaise = toPaise(openingCashRupees || "0");
+    } catch {
+      setErrorMsg("Enter a valid opening cash amount.");
+      return;
+    }
+    setOpeningSubmitting(true);
+    try {
+      const res = await fetch("/api/pos/sessions/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ openingCashPaise }),
+      });
+      const data = (await res.json()) as { success?: boolean; session?: PosSession; error?: string };
+      if (!res.ok || !data.session) {
+        setErrorMsg(data.error || "Could not open session.");
+        return;
+      }
+      setSession(data.session);
+    } catch {
+      setErrorMsg("Failed to open session.");
+    } finally {
+      setOpeningSubmitting(false);
+    }
+  };
+
+  const handleCompleteSale = async () => {
+    if (!session || submittingSale || !tenderValidation.ok) return;
+    setSubmittingSale(true);
+    setErrorMsg(null);
+    const snapshot = cart.map((c) => ({
+      name: c.item.name,
+      quantity: c.quantity,
+      unitPricePaise: c.unitPricePaise,
+    }));
+    try {
+      const res = await fetch("/api/pos/sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: session.id,
+          lines: cart.map((c) => ({
+            itemId: c.item.id,
+            quantity: c.quantity,
+            unitPricePaise: canDiscountOrPrice ? c.unitPricePaise : undefined,
+          })),
+          discount: canDiscountOrPrice ? Math.max(0, Number(discountStr) || 0) : 0,
+          discountType,
+          customerContactId: selectedCustomer?.id ?? null,
+          payments: parsedTenders.tenders,
+          idempotencyKey,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        invoice?: CompletedSaleReceipt["invoice"];
+        payments?: CompletedSaleReceipt["payments"];
+        changeDuePaise?: number;
+        warnings?: CompletedSaleReceipt["warnings"];
+      };
+      if (!res.ok || !data.success || !data.invoice) {
+        setErrorMsg(data.error || "Sale could not be completed.");
+        return;
+      }
+      setReceipt({
+        invoice: data.invoice,
+        payments: data.payments || [],
+        changeDuePaise: data.changeDuePaise ?? 0,
+        warnings: data.warnings || [],
+        linesSnapshot: snapshot,
+        customerPhone: selectedCustomer?.phone ?? null,
+      });
+      setPayOpen(false);
+      setCart([]);
+      setSelectedCustomer(null);
+      setDiscountStr("0");
+      void loadItems(searchQuery);
+    } catch {
+      setErrorMsg("Network error completing sale.");
+    } finally {
+      setSubmittingSale(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!payOpen) return;
+    const t = window.setTimeout(() => {
+      fetch(`/api/pos/customers?q=${encodeURIComponent(customerSearch)}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d: { customers?: PosCustomer[] }) => setCustomerResults(d.customers || []))
+        .catch(() => {});
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [payOpen, customerSearch]);
+
+  const handleQuickAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch("/api/pos/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: quickCustName, phone: quickCustPhone }),
+      });
+      const data = (await res.json()) as { customer?: PosCustomer; error?: string };
+      if (!res.ok || !data.customer) {
+        setErrorMsg(data.error || "Could not add customer.");
+        return;
+      }
+      setSelectedCustomer(data.customer);
+      setQuickAddOpen(false);
+      setQuickCustName("");
+      setQuickCustPhone("");
+    } catch {
+      setErrorMsg("Failed to add customer.");
+    }
+  };
+
+  const openHoldsDrawer = async () => {
+    setHoldsOpen(true);
+    const res = await fetch("/api/pos/holds", { cache: "no-store" });
+    const data = (await res.json()) as { holds?: HeldBill[] };
+    setHolds(data.holds || []);
+  };
+
+  const restoreHold = async (h: HeldBill) => {
+    const itemMap = new Map(items.map((i) => [i.id, i]));
+    const restored: CartLine[] = [];
+    for (const line of h.cart) {
+      const found = itemMap.get(line.itemId);
+      if (found) {
+        restored.push({
+          item: found,
+          quantity: line.quantity,
+          unitPricePaise: line.unitPricePaise ?? found.sale_price_paise,
+        });
+      }
+    }
+    setCart(restored);
+    await fetch(`/api/pos/holds/${h.id}`, { method: "DELETE" });
+    setHoldsOpen(false);
+    showToast("Held bill restored.");
+  };
+
+  const openSalesDrawer = async () => {
+    setSalesOpen(true);
+    const res = await fetch(`/api/pos/sales?sessionId=${session?.id || ""}`, { cache: "no-store" });
+    const data = (await res.json()) as { sales?: SessionSale[] };
+    setSales(data.sales || []);
+  };
+
+  const handleVoidSale = async () => {
+    if (!voidTarget || !voidReason.trim()) return;
+    const res = await fetch(`/api/pos/sales/${voidTarget.id}/void`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: voidReason }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setErrorMsg(data.error || "Could not void sale.");
+      return;
+    }
+    setVoidTarget(null);
+    setVoidReason("");
+    showToast("Sale voided.");
+    await openSalesDrawer();
+    void loadItems(searchQuery);
+  };
+
+  const handleCloseDay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    let countedCashPaise = 0;
+    try {
+      countedCashPaise = toPaise(countedCashRupees || "0");
+    } catch {
+      setErrorMsg("Enter a valid counted cash amount.");
+      return;
+    }
+    const res = await fetch("/api/pos/sessions/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: session.id,
+        countedCashPaise,
+        notes: closeNotes,
+      }),
+    });
+    const data = (await res.json()) as {
+      error?: string;
+      report?: NonNullable<typeof closeResult>["report"];
+      warnings?: string[];
+    };
+    if (!res.ok || !data.report) {
+      setErrorMsg(data.error || "Failed to close session.");
+      return;
+    }
+    setCloseResult({ report: data.report, warnings: data.warnings || [] });
+  };
+
+  if (!canBilling) {
+    return (
+      <div className="p-6 max-w-xl">
+        <div className="p-5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
+          Fast billing is available to owners, accountants, and cashiers only.
+        </div>
+      </div>
+    );
+  }
+
+  if (loadingSession) {
+    return (
+      <div className="p-6 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        <span>Loading POS session...</span>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="p-4 sm:p-6 lg:p-8 max-w-md space-y-5">
+        <div className="flex items-center gap-2.5">
+          <Receipt className="w-5 h-5 text-[#6B5B7B]" />
+          <div>
+            <h1 className="text-lg font-semibold text-[var(--text-main)]">Start the day</h1>
+            <p className="text-xs text-[var(--text-muted)]">
+              Enter your opening cash drawer balance to begin counter billing.
+            </p>
+          </div>
+        </div>
+
+        {errorMsg ? (
+          <div className="p-3 rounded-[2px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
+            {errorMsg}
+          </div>
+        ) : null}
+
+        <form
+          onSubmit={handleOpenSession}
+          className="p-5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-4"
+        >
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[var(--text-main)]">
+              Opening cash in drawer (₹)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              required
+              value={openingCashRupees}
+              onChange={(e) => setOpeningCashRupees(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={openingSubmitting}
+            className="w-full px-4 py-2.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold cursor-pointer"
+          >
+            {openingSubmitting ? "Opening..." : "Open billing session"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const cartPanel = (
+    <div className="flex flex-col h-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px]">
+      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <ShoppingCart className="w-4 h-4 text-[#6B5B7B]" />
+          <span className="text-xs font-semibold text-[var(--text-main)]">
+            Current Bill ({cart.length})
+          </span>
+        </div>
+        {selectedCustomer ? (
+          <span className="px-2 py-0.5 text-[11px] rounded-[2px] bg-[#F4F0F7] text-[#6B5B7B] font-medium inline-flex items-center gap-1">
+            {selectedCustomer.name}
+            <button
+              type="button"
+              onClick={() => setSelectedCustomer(null)}
+              className="cursor-pointer"
+              aria-label="Clear customer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </span>
+        ) : (
+          <span className="text-[11px] text-[var(--text-muted)]">Walk-in customer</span>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        {cart.length === 0 ? (
+          <div className="py-12 text-center text-xs text-[var(--text-muted)]">
+            Scan a barcode or tap an item to start billing.
+          </div>
+        ) : (
+          cart.map((c) => (
+            <div
+              key={c.item.id}
+              className="p-2.5 rounded-[2px] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-[var(--text-main)] truncate">{c.item.name}</p>
+                <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                  ₹{fromPaise(c.unitPricePaise)} × {c.quantity} {c.item.unit}
+                  {c.item.gst_rate > 0 ? ` (${c.item.gst_rate}% GST)` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCart((prev) =>
+                      prev
+                        .map((x) =>
+                          x.item.id === c.item.id
+                            ? { ...x, quantity: Math.round((x.quantity - 1) * 1000) / 1000 }
+                            : x
+                        )
+                        .filter((x) => x.quantity > 0)
+                    )
+                  }
+                  className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+                  aria-label="Decrease"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="w-8 text-center text-xs font-mono">{c.quantity}</span>
+                <button
+                  type="button"
+                  onClick={() => addToCart(c.item)}
+                  className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+                  aria-label="Increase"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCart((prev) => prev.filter((x) => x.item.id !== c.item.id))}
+                  className="p-1.5 text-rose-600 cursor-pointer"
+                  aria-label="Remove"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="p-4 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] space-y-3">
+        {canDiscountOrPrice && cart.length > 0 ? (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-[var(--text-muted)]">Discount:</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={discountStr}
+              onChange={(e) => setDiscountStr(e.target.value)}
+              className="w-24 px-2 py-1 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            />
+            <button
+              type="button"
+              onClick={() => setDiscountType((t) => (t === "flat" ? "percent" : "flat"))}
+              className="px-2 py-1 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] cursor-pointer"
+            >
+              {discountType === "flat" ? "₹" : "%"}
+            </button>
+          </div>
+        ) : null}
+
+        <div className="space-y-1 text-xs">
+          <div className="flex justify-between text-[var(--text-muted)]">
+            <span>Subtotal</span>
+            <span className="font-mono">₹{fromPaise(totals.subtotal_paise)}</span>
+          </div>
+          <div className="flex justify-between text-[var(--text-muted)]">
+            <span>Tax (GST)</span>
+            <span className="font-mono">₹{fromPaise(totals.tax_total_paise)}</span>
+          </div>
+          <div className="flex justify-between text-base font-semibold text-[var(--text-main)] pt-1 border-t border-[var(--border-subtle)]">
+            <span>Total</span>
+            <span className="font-mono text-lg">₹{fromPaise(totals.total_paise)}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={() => void handleHoldBill()}
+            className="px-3 py-2.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] disabled:opacity-50 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>Hold (F8)</span>
+          </button>
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={openPayModal}
+            className="px-3 py-2.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] disabled:opacity-50 text-[#28282E] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>Pay (F4)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="p-3 sm:p-5 max-w-[1600px] space-y-4">
+      {toastMsg ? (
+        <div className="fixed top-4 right-4 z-50 px-4 py-2.5 rounded-[2px] bg-[#28282E] text-white text-xs border border-[#6B5B7B] shadow-md print:hidden">
+          {toastMsg}
+        </div>
+      ) : null}
+
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <div className="flex items-center gap-2">
+          <Receipt className="w-5 h-5 text-[#6B5B7B]" />
+          <h1 className="text-base font-semibold text-[var(--text-main)]">Counter Billing</h1>
+          <span className="px-2 py-0.5 text-[10px] font-mono rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] text-[#28282E]">
+            Session Open
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openHoldsDrawer()}
+            className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>Held bills</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void openSalesDrawer()}
+            className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Session sales</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCloseResult(null);
+              setCloseOpen(true);
+            }}
+            className="px-2.5 py-1.5 rounded-[2px] bg-[#28282E] hover:bg-[#3D3D47] text-white text-xs font-medium cursor-pointer"
+          >
+            Close the day
+          </button>
+        </div>
+      </div>
+
+      {errorMsg ? (
+        <div className="p-3 rounded-[2px] bg-rose-50 border border-rose-200 text-xs text-rose-700 print:hidden">
+          {errorMsg}
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 print:hidden">
+        {/* Left: Barcode + Search + Items Grid */}
+        <div className="lg:col-span-7 xl:col-span-8 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <form onSubmit={handleBarcodeSubmit} className="relative">
+              <Barcode className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                ref={barcodeRef}
+                type="text"
+                autoFocus
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="Scan barcode & press Enter..."
+                className="w-full pl-9 pr-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+              />
+            </form>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search items by name (F2)..."
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+              />
+            </div>
+          </div>
+
+          {loadingItems ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Searching items...</span>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="p-8 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-center text-xs text-[var(--text-muted)]">
+              No active items found.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              {items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => addToCart(item)}
+                  className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] active:scale-[0.98] text-left flex flex-col justify-between gap-2 min-h-[88px] cursor-pointer transition-all"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--text-main)] line-clamp-2">
+                      {item.name}
+                    </p>
+                    {item.barcode ? (
+                      <p className="text-[10px] font-mono text-[var(--text-muted)] mt-0.5">
+                        {item.barcode}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-mono font-semibold text-[#6B5B7B]">
+                      ₹{item.sale_price_formatted}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] rounded-[2px] ${
+                        item.in_stock
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {item.in_stock ? "In stock" : "Low/0"}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Desktop Cart */}
+        <div className="hidden lg:block lg:col-span-5 xl:col-span-4 min-h-[540px]">
+          {cartPanel}
+        </div>
+      </div>
+
+      {/* Mobile Bottom Cart Bar & Sheet (< lg / 360px phones) */}
+      <div className="lg:hidden fixed bottom-3 left-3 right-3 z-30 print:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileCartOpen(true)}
+          className="w-full px-4 py-3 rounded-[2px] bg-[#28282E] text-white border border-[#6B5B7B] shadow-lg flex items-center justify-between text-xs font-medium cursor-pointer"
+        >
+          <span>Cart ({cart.length})</span>
+          <span className="font-mono font-semibold text-[#F2C14E]">
+            ₹{fromPaise(totals.total_paise)} • View Bill
+          </span>
+        </button>
+      </div>
+
+      {mobileCartOpen ? (
+        <div className="lg:hidden fixed inset-0 z-40 bg-black/50 flex flex-col justify-end print:hidden">
+          <div className="h-[85vh] bg-[var(--bg-surface)] rounded-t-[2px] flex flex-col">
+            <div className="p-2 flex justify-end border-b border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(false)}
+                className="p-1.5 text-xs cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden">{cartPanel}</div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Pay Modal */}
+      {payOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden">
+          <div className="w-full max-w-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                  Amount Due
+                </p>
+                <p className="text-xl font-mono font-semibold text-[var(--text-main)]">
+                  ₹{fromPaise(totals.total_paise)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayOpen(false)}
+                className="p-1 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Optional Customer Lookup / Quick Add */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-[var(--text-main)]">
+                  Customer (optional — Walk-in by default)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setQuickAddOpen((v) => !v)}
+                  className="text-[11px] text-[#6B5B7B] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>Quick add</span>
+                </button>
+              </div>
+              {quickAddOpen ? (
+                <form onSubmit={handleQuickAddCustomer} className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Name"
+                    value={quickCustName}
+                    onChange={(e) => setQuickCustName(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)]"
+                  />
+                  <input
+                    type="tel"
+                    required
+                    placeholder="Phone"
+                    value={quickCustPhone}
+                    onChange={(e) => setQuickCustPhone(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] bg-[#6B5B7B] text-white cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    placeholder="Search customer by phone or name..."
+                    className="w-full px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  />
+                  {customerResults.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customerResults.slice(0, 5).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setSelectedCustomer(c)}
+                          className={`px-2 py-1 text-[11px] rounded-[2px] border cursor-pointer ${
+                            selectedCustomer?.id === c.id
+                              ? "border-[#6B5B7B] bg-[#F4F0F7] text-[#28282E] font-medium"
+                              : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {c.name} {c.phone ? `(${c.phone})` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            {/* Tenders */}
+            <div className="space-y-2.5">
+              {tenders.map((t, idx) => (
+                <div key={idx} className="p-3 rounded-[2px] border border-[var(--border-subtle)] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex gap-1">
+                      {(["cash", "upi", "card"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() =>
+                            setTenders((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, method: m } : x))
+                            )
+                          }
+                          className={`px-2.5 py-1 text-xs uppercase rounded-[2px] border cursor-pointer ${
+                            t.method === m
+                              ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
+                              : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    {tenders.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-xs text-rose-600 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={t.amountRupees}
+                      onChange={(e) =>
+                        setTenders((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, amountRupees: e.target.value } : x))
+                        )
+                      }
+                      placeholder="Amount ₹"
+                      className="px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)]"
+                    />
+                    <input
+                      type="text"
+                      value={t.reference}
+                      onChange={(e) =>
+                        setTenders((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, reference: e.target.value } : x))
+                        )
+                      }
+                      placeholder="Reference (optional)"
+                      className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)]"
+                    />
+                  </div>
+
+                  {t.method === "cash" ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTenders((prev) =>
+                            prev.map((x, i) =>
+                              i === idx ? { ...x, amountRupees: fromPaise(totals.total_paise) } : x
+                            )
+                          )
+                        }
+                        className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+                      >
+                        Exact
+                      </button>
+                      {[100, 500, 2000].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() =>
+                            setTenders((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, amountRupees: String(amt) } : x
+                              )
+                            )
+                          }
+                          className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+                        >
+                          ₹{amt}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setTenders((prev) => [...prev, { method: "upi", amountRupees: "", reference: "" }])
+                }
+                className="text-xs text-[#6B5B7B] hover:underline cursor-pointer"
+              >
+                + Add split tender
+              </button>
+            </div>
+
+            {tenderValidation.ok ? (
+              <div className="p-3 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] flex items-center justify-between text-xs">
+                <span>Change due</span>
+                <span className="font-mono font-semibold text-sm">
+                  ₹{fromPaise(tenderValidation.data.changeDuePaise)}
+                </span>
+              </div>
+            ) : (
+              <div className="p-3 rounded-[2px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                {tenderValidation.error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={!tenderValidation.ok || submittingSale}
+              onClick={() => void handleCompleteSale()}
+              className="w-full px-4 py-2.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] disabled:opacity-50 text-[#28282E] text-xs font-semibold cursor-pointer"
+            >
+              {submittingSale ? "Completing sale..." : "Complete sale"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Receipt Modal + Print View (80mm thermal or A4) */}
+      {receipt ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:static print:bg-transparent print:p-0">
+          <div
+            className={`bg-white text-[#28282E] border border-[#E3E0E8] rounded-[2px] p-5 space-y-4 w-full ${
+              printStyle === "thermal" ? "max-w-[320px]" : "max-w-xl"
+            } print:border-0 print:shadow-none`}
+          >
+            <div className="flex items-center justify-between print:hidden">
+              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-semibold">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Sale completed</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPrintStyle((s) => (s === "thermal" ? "a4" : "thermal"))}
+                  className="px-2 py-1 text-[11px] rounded-[2px] border border-[#E3E0E8] cursor-pointer"
+                >
+                  {printStyle === "thermal" ? "80mm" : "A4"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-2.5 py-1 text-xs rounded-[2px] border border-[#E3E0E8] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print</span>
+                </button>
+              </div>
+            </div>
+
+            {receipt.warnings.length > 0 ? (
+              <div className="p-2.5 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] text-[11px] space-y-1 print:hidden">
+                {receipt.warnings.map((w) => (
+                  <p key={w.item_id} className="flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>{w.message}</span>
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="space-y-2 text-xs font-mono">
+              <div className="text-center border-b border-dashed border-[#E3E0E8] pb-2">
+                <p className="font-semibold text-sm">{receipt.invoice.invoice_number}</p>
+                <p className="text-[11px] text-[#555562]">
+                  {new Date().toLocaleString("en-IN")}
+                </p>
+              </div>
+              <div className="space-y-1 border-b border-dashed border-[#E3E0E8] pb-2">
+                {receipt.linesSnapshot.map((l, i) => (
+                  <div key={i} className="flex justify-between gap-2">
+                    <span className="truncate">
+                      {l.name} × {l.quantity}
+                    </span>
+                    <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span>₹{fromPaise(receipt.invoice.subtotal_paise)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Tax</span>
+                  <span>₹{fromPaise(receipt.invoice.tax_total_paise)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-sm pt-1">
+                  <span>Total</span>
+                  <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
+                </div>
+                {receipt.changeDuePaise > 0 ? (
+                  <div className="flex justify-between text-[#6B5B7B]">
+                    <span>Change due</span>
+                    <span>₹{fromPaise(receipt.changeDuePaise)}</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-2 print:hidden">
+              {receipt.customerPhone ? (
+                <a
+                  href={buildWhatsAppLink(
+                    receipt.customerPhone,
+                    `Receipt ${receipt.invoice.invoice_number}: Total ₹${fromPaise(receipt.invoice.total_paise)}. Thank you!`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 px-3 py-2 rounded-[2px] bg-[#6B5B7B] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Send on WhatsApp</span>
+                </a>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setReceipt(null);
+                  barcodeRef.current?.focus();
+                }}
+                className="flex-1 px-3 py-2 rounded-[2px] bg-[#F2C14E] text-[#28282E] text-xs font-semibold cursor-pointer"
+              >
+                New sale
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Held Bills Drawer */}
+      {holdsOpen ? (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 print:hidden">
+          <div className="w-full max-w-md bg-[var(--bg-surface)] h-full p-5 flex flex-col border-l border-[var(--border-subtle)] space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-semibold">Held bills (expire after 24h)</h2>
+              <button type="button" onClick={() => setHoldsOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {holds.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">No held bills.</p>
+              ) : (
+                holds.map((h) => (
+                  <div
+                    key={h.id}
+                    className="p-3 rounded-[2px] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-xs font-semibold">{h.label}</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {h.cart.length} item(s)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void restoreHold(h)}
+                      className="px-2.5 py-1 rounded-[2px] bg-[#F2C14E] text-[#28282E] text-xs font-semibold cursor-pointer"
+                    >
+                      Resume
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Session Sales Drawer */}
+      {salesOpen ? (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50 print:hidden">
+          <div className="w-full max-w-lg bg-[var(--bg-surface)] h-full p-5 flex flex-col border-l border-[var(--border-subtle)] space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-sm font-semibold">Session Sales</h2>
+              <button type="button" onClick={() => setSalesOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {sales.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">No sales in this session yet.</p>
+              ) : (
+                sales.map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-3 rounded-[2px] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <p className="font-mono font-semibold">{s.invoice_number}</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {s.customer_name} • {s.status}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold">
+                        ₹{Number(s.total).toFixed(2)}
+                      </span>
+                      {s.status !== "cancelled" ? (
+                        <>
+                          {canDiscountOrPrice ? (
+                            <Link
+                              href="/accounting/credit-notes/new"
+                              className="px-2 py-1 rounded-[2px] border border-[var(--border-subtle)] text-[11px] inline-flex items-center gap-1"
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>Credit note</span>
+                            </Link>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => setVoidTarget(s)}
+                            className="px-2 py-1 rounded-[2px] border border-rose-300 text-rose-700 text-[11px] cursor-pointer"
+                          >
+                            Void
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Void Modal */}
+      {voidTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 print:hidden">
+          <div className="w-full max-w-sm bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-5 space-y-3">
+            <h3 className="text-sm font-semibold">Void {voidTarget.invoice_number}</h3>
+            <input
+              type="text"
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Reason for voiding..."
+              className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setVoidTarget(null)}
+                className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!voidReason.trim()}
+                onClick={() => void handleVoidSale()}
+                className="px-3 py-1.5 rounded-[2px] bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+              >
+                Confirm void
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Close the Day Modal */}
+      {closeOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden">
+          <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <h3 className="text-sm font-semibold">Close the day</h3>
+              <button type="button" onClick={() => setCloseOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {closeResult ? (
+              <div className="space-y-3 text-xs">
+                {closeResult.warnings.map((w, i) => (
+                  <p key={i} className="p-2 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E]">
+                    {w}
+                  </p>
+                ))}
+                <div className="space-y-1 font-mono">
+                  <div className="flex justify-between">
+                    <span>Expected cash</span>
+                    <span>₹{closeResult.report.expectedCashFormatted}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Counted cash</span>
+                    <span>₹{fromPaise(closeResult.report.session.counted_cash_paise ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between font-semibold border-t border-[var(--border-subtle)] pt-1">
+                    <span>Difference</span>
+                    <span>₹{fromPaise(closeResult.report.session.difference_paise ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between pt-2 text-[var(--text-muted)]">
+                    <span>Sales ({closeResult.report.salesCount})</span>
+                    <span>₹{closeResult.report.totalSalesFormatted}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--text-muted)]">
+                    <span>Cash / UPI / Card</span>
+                    <span>
+                      ₹{closeResult.report.totalsByMethod.cash_formatted} / ₹
+                      {closeResult.report.totalsByMethod.upi_formatted} / ₹
+                      {closeResult.report.totalsByMethod.card_formatted}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCloseOpen(false);
+                    setSession(null);
+                  }}
+                  className="w-full px-4 py-2 rounded-[2px] bg-[#28282E] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleCloseDay} className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Counted cash in drawer (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={countedCashRupees}
+                    onChange={(e) => setCountedCashRupees(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Closing notes (optional)</label>
+                  <input
+                    type="text"
+                    value={closeNotes}
+                    onChange={(e) => setCloseNotes(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full px-4 py-2.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold cursor-pointer"
+                >
+                  Close session & view summary
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

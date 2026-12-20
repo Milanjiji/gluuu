@@ -222,7 +222,7 @@ export function JournalEntryDetail({ entryId }: { entryId: string }) {
 
   if (loading) {
     return (
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 text-center">
+      <div className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-12 text-center">
         <Loader2 className="w-6 h-6 animate-spin text-[#6B5B7B] mx-auto mb-2" />
         <p className="text-xs text-[var(--text-muted)]">Loading entry...</p>
       </div>
@@ -231,7 +231,7 @@ export function JournalEntryDetail({ entryId }: { entryId: string }) {
 
   if (!entry) {
     return (
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-3">
+      <div className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-8 space-y-3">
         <Link href="/accounting/journal" className="text-xs text-[#6B5B7B] hover:underline">
           ← Back to Journal
         </Link>
@@ -279,7 +279,7 @@ export function JournalEntryDetail({ entryId }: { entryId: string }) {
               : null;
 
   return (
-    <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+    <div className="max-w-5xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-5">
       {role === "owner" && (
         <AuditEntityHistory entityType="ledger_entry" entityId={entryId} />
       )}

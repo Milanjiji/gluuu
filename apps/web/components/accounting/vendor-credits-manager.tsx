@@ -139,7 +139,7 @@ export function VendorCreditsManager() {
   }, []);
 
   return (
-    <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+    <main className="max-w-6xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-[var(--text-main)]">
