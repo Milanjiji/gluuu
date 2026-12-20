@@ -29,6 +29,7 @@ const createItemSchema = z.object({
   barcode: z.string().trim().max(64).nullable().optional(),
   track_stock: z.boolean().optional().default(false),
   stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),
+  reorder_level: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
   opening_unit_cost: z.union([z.number().finite().min(0), z.string().trim().min(1)]).optional().default(0),
   is_active: z.boolean().optional().default(true),
 });

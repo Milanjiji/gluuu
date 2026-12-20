@@ -38,6 +38,7 @@ interface AccountingItem {
   gst_rate: number;
   hsn_code: string | null;
   barcode?: string | null;
+  reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
   opening_unit_cost?: number;
@@ -82,6 +83,7 @@ interface ItemFormState {
   gst_rate: "0" | "5" | "12" | "18" | "28";
   hsn_code: string;
   barcode: string;
+  reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
   opening_unit_cost: string;
@@ -96,6 +98,7 @@ const EMPTY_FORM: ItemFormState = {
   gst_rate: "18",
   hsn_code: "",
   barcode: "",
+  reorder_level: "",
   track_stock: false,
   stock_qty: "0",
   opening_unit_cost: "0",
@@ -387,6 +390,7 @@ export function ItemsManager() {
       gst_rate: safeRate,
       hsn_code: item.hsn_code || "",
       barcode: item.barcode || "",
+      reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
       opening_unit_cost: String(item.opening_unit_cost ?? 0),
@@ -466,6 +470,7 @@ export function ItemsManager() {
         gst_rate: Number(form.gst_rate),
         hsn_code: form.hsn_code.trim() || null,
         barcode: form.barcode.trim() || null,
+        reorder_level: form.track_stock && form.reorder_level.trim() !== "" ? form.reorder_level.trim() : null,
         track_stock: form.track_stock,
         stock_qty: stockQty,
         opening_unit_cost: openingUnitCost,
@@ -1082,6 +1087,22 @@ export function ItemsManager() {
                         onChange={(e) =>
                           setForm({ ...form, stock_qty: e.target.value })
                         }
+                        className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-[var(--text-main)]">
+                        Reorder level (optional)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.001"
+                        value={form.reorder_level}
+                        onChange={(e) =>
+                          setForm({ ...form, reorder_level: e.target.value })
+                        }
+                        placeholder="Alert on dashboard at or below"
                         className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
                       />
                     </div>

@@ -28,6 +28,7 @@ export interface CreateItemInput {
   barcode?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
+  reorder_level?: number | string | null;
   is_active?: boolean;
   image_url?: string | null;
   shop_description?: string | null;
@@ -48,6 +49,7 @@ export interface UpdateItemInput {
   barcode?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
+  reorder_level?: number | string | null;
   is_active?: boolean;
   image_url?: string | null;
   shop_description?: string | null;
@@ -149,15 +151,23 @@ export async function createAccountingItemInTx(
     }
   }
 
+  const reorderLevelNum =
+    d.reorder_level !== undefined && d.reorder_level !== null && String(d.reorder_level).trim() !== ""
+      ? Number(d.reorder_level)
+      : null;
+  if (reorderLevelNum !== null && (!Number.isFinite(reorderLevelNum) || reorderLevelNum < 0)) {
+    throw new ItemError("Reorder level cannot be negative", 400);
+  }
+
   const trackStock = d.track_stock ?? false;
   const res = await client.query(
     `INSERT INTO accounting_items (
        user_id, name, description, type, unit, sale_price,
        purchase_price, opening_unit_cost, gst_rate, hsn_code, barcode,
-       track_stock, stock_qty, is_active,
+       track_stock, stock_qty, reorder_level, is_active,
        image_url, shop_description, show_in_store, store_sort
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, $12, 0, $13, $14, $15, $16, $17)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10, $11, $12, 0, $13, $14, $15, $16, $17, $18)
      RETURNING *`,
     [
       userId,
@@ -172,6 +182,7 @@ export async function createAccountingItemInTx(
       d.hsn_code ?? null,
       cleanBarcode,
       trackStock,
+      reorderLevelNum,
       isActive,
       imageUrl,
       d.shop_description?.trim() || null,
@@ -329,6 +340,16 @@ export async function updateAccountingItemInTx(
       pushField("barcode", nextBc);
     }
     if (d.track_stock !== undefined) pushField("track_stock", d.track_stock);
+    if (d.reorder_level !== undefined) {
+      const rl =
+        d.reorder_level === null || String(d.reorder_level).trim() === ""
+          ? null
+          : Number(d.reorder_level);
+      if (rl !== null && (!Number.isFinite(rl) || rl < 0)) {
+        throw new ItemError("Reorder level cannot be negative", 400);
+      }
+      pushField("reorder_level", rl, "::numeric");
+    }
     if (d.is_active !== undefined) pushField("is_active", d.is_active);
     if (d.image_url !== undefined) pushField("image_url", d.image_url?.trim() || null);
     if (d.shop_description !== undefined)
