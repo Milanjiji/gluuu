@@ -11,8 +11,12 @@ import {
   UserPlus,
   LogOut,
   X,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
+import { CustomRolesMatrix } from "@/components/accounting/custom-roles-matrix";
+import type { CustomRoleRecord } from "@/lib/accounting/custom-roles-schema";
 import {
   invalidateActiveBusinessCache,
   useActiveBusinessRole,
@@ -54,6 +58,8 @@ export function TeamManager() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"accountant" | "staff" | "cashier">("accountant");
+  const [showAdvancedInvite, setShowAdvancedInvite] = useState(false);
+  const [selectedCustomRole, setSelectedCustomRole] = useState<CustomRoleRecord | null>(null);
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
 
   // One-time copyable invite link returned immediately after send/resend
@@ -122,7 +128,11 @@ export function TeamManager() {
       const res = await fetch("/api/team/invites", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
+        body: JSON.stringify({
+          email: inviteEmail.trim(),
+          role: inviteRole,
+          customRoleId: selectedCustomRole?.id ?? null,
+        }),
       });
       const data = (await res.json()) as {
         success?: boolean;
@@ -142,6 +152,8 @@ export function TeamManager() {
         }));
       }
       setInviteEmail("");
+      setSelectedCustomRole(null);
+      setShowAdvancedInvite(false);
       setInviteOpen(false);
       showToast(
         data.emailSent
@@ -489,12 +501,19 @@ export function TeamManager() {
       {/* Invite Modal */}
       {inviteOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-5 space-y-4 shadow-lg">
+          <div
+            className={`w-full ${
+              showAdvancedInvite ? "max-w-2xl" : "max-w-md"
+            } max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-5 space-y-4 shadow-lg transition-all`}
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-main)]">Invite someone</h3>
               <button
                 type="button"
-                onClick={() => setInviteOpen(false)}
+                onClick={() => {
+                  setInviteOpen(false);
+                  setShowAdvancedInvite(false);
+                }}
                 className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -531,6 +550,29 @@ export function TeamManager() {
                 <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                   Only the owner can delete records, change settings, lock books, or view the audit trail.
                 </p>
+              </div>
+
+              <div className="border-t border-[var(--border-subtle)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedInvite((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-xs font-medium text-[#6B5B7B] hover:text-[#8E7D9F] cursor-pointer"
+                >
+                  <span>
+                    Advanced settings — Custom role &amp; permissions
+                    {selectedCustomRole ? ` (${selectedCustomRole.name})` : ""}
+                  </span>
+                  {showAdvancedInvite ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+                {showAdvancedInvite ? (
+                  <div className="mt-3">
+                    <CustomRolesMatrix embedded onSelectRole={setSelectedCustomRole} />
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">

@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
-import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings } from "lucide-react";
+import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings, Check, X } from "lucide-react";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import {
   invalidateActiveBusinessCache,
@@ -32,6 +32,75 @@ export default function Header() {
   const isDark = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   const { activeBusiness, businesses } = useActiveBusinessRole();
+
+  interface HeaderInvite {
+    id: string;
+    business_name: string;
+    role: string;
+    custom_role_name: string | null;
+  }
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifInvites, setNotifInvites] = useState<HeaderInvite[]>([]);
+  const [notifBusyId, setNotifBusyId] = useState<string | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  const loadNotifications = useCallback(async () => {
+    if (!session?.user) {
+      setNotifInvites([]);
+      return;
+    }
+    try {
+      const res = await fetch("/api/team/invites/my", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { invites?: HeaderInvite[] };
+        setNotifInvites(d.invites ?? []);
+      }
+    } catch {}
+  }, [session?.user]);
+
+  useEffect(() => {
+    void loadNotifications();
+    const onUpdated = () => void loadNotifications();
+    window.addEventListener("gluuu:invites-updated", onUpdated);
+    const timer = window.setInterval(() => void loadNotifications(), 30_000);
+    return () => {
+      window.removeEventListener("gluuu:invites-updated", onUpdated);
+      window.clearInterval(timer);
+    };
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onClickOutside);
+    return () => window.removeEventListener("mousedown", onClickOutside);
+  }, [notifOpen]);
+
+  const handleNotifInviteAction = async (inviteId: string, action: "accept" | "decline") => {
+    setNotifBusyId(inviteId);
+    try {
+      const res = await fetch("/api/team/invites/my", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteId, action }),
+      });
+      if (res.ok) {
+        window.dispatchEvent(new Event("gluuu:invites-updated"));
+        if (action === "accept") {
+          setNotifOpen(false);
+          window.location.reload();
+        } else {
+          setNotifInvites((prev) => prev.filter((i) => i.id !== inviteId));
+        }
+      }
+    } finally {
+      setNotifBusyId(null);
+    }
+  };
 
   const handleSwitchBusiness = async (businessId: string) => {
     if (!businessId || businessId === activeBusiness?.id) return;
@@ -139,15 +208,86 @@ export default function Header() {
             {isDark ? <Sun className="w-4 h-4 text-[#F2C14E]" /> : <Moon className="w-4 h-4 text-[#6B5B7B]" />}
           </button>
 
-          {/* Notifications Button */}
-          <button
-            type="button"
-            className="relative p-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
-            title="Notifications"
-          >
-            <Bell className="w-4 h-4" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#F2C14E] rounded-full ring-2 ring-[var(--bg-surface)]"></span>
-          </button>
+          {/* Notifications Button & Dropdown */}
+          <div className="relative" ref={notifRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen((prev) => !prev);
+                void loadNotifications();
+              }}
+              className="relative p-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+              title="Notifications"
+              aria-expanded={notifOpen}
+            >
+              <Bell className="w-4 h-4" />
+              {notifInvites.length > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#F2C14E] rounded-full ring-2 ring-[var(--bg-surface)]" />
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 mt-2 w-80 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg z-50">
+                <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border-subtle)]">
+                  <span className="text-xs font-semibold text-[var(--text-main)]">Notifications</span>
+                  {notifInvites.length > 0 && (
+                    <span className="rounded-[2px] bg-[#F2C14E] text-[#28282E] px-1.5 py-0.5 text-[10px] font-semibold">
+                      {notifInvites.length}
+                    </span>
+                  )}
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                  {notifInvites.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+                      You&apos;re all caught up.
+                    </div>
+                  ) : (
+                    notifInvites.map((inv) => (
+                      <div key={inv.id} className="p-3 space-y-2">
+                        <div>
+                          <p className="text-xs font-medium text-[var(--text-main)]">
+                            Team invitation from {inv.business_name}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Role: {inv.custom_role_name ? `${inv.custom_role_name} (${inv.role})` : inv.role}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={notifBusyId === inv.id}
+                            onClick={() => handleNotifInviteAction(inv.id, "accept")}
+                            className="inline-flex items-center gap-1 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3 h-3" />
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={notifBusyId === inv.id}
+                            onClick={() => handleNotifInviteAction(inv.id, "decline")}
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--border-subtle)] hover:bg-[#6B5B7B]/10 px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] cursor-pointer disabled:opacity-50"
+                          >
+                            <X className="w-3 h-3" />
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-page)]/40">
+                  <Link
+                    href="/accounting/team"
+                    onClick={() => setNotifOpen(false)}
+                    className="block text-center text-[11px] font-medium text-[#6B5B7B] hover:underline"
+                  >
+                    Open Team &amp; Roles
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* User Profile Pill & Auth Actions */}
           <div className="flex items-center gap-2 pl-2 border-l border-[var(--border-subtle)]">

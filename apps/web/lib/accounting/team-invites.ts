@@ -114,7 +114,7 @@ export async function listInvites(businessId: string): Promise<TeamInviteListIte
 export async function createInvite(
   businessId: string,
   actor: AuditContext | null,
-  input: { email: string; role: string },
+  input: { email: string; role: string; customRoleId?: string | null },
   options: { sendMail?: InviteMailSender; now?: Date } = {}
 ): Promise<{ invite: TeamInviteListItem; inviteUrl: string; emailSent: boolean }> {
   const email = normalizeInviteEmail(input.email || "");
@@ -212,15 +212,16 @@ export async function createInvite(
       last_sent_at: string;
     }>(
       `INSERT INTO accounting_business_invites (
-         business_id, email, role, token_hash, status,
+         business_id, email, role, custom_role_id, token_hash, status,
          invited_by, invited_by_label, expires_at, last_sent_at, send_count
        )
-       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, 1)
+       VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, 1)
        RETURNING id, created_at, last_sent_at`,
       [
         businessId,
         email,
         role,
+        input.customRoleId ?? null,
         tokenHash,
         actor?.actorUserId ?? null,
         actor?.actorLabel ?? bizInfo.ownerName,

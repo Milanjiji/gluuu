@@ -10,6 +10,7 @@ import {
   Store,
   ShoppingBag,
   Receipt,
+  Users,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
@@ -54,6 +55,7 @@ const NAV_ITEMS = [
   { href: "/billing", label: "Billing", icon: Receipt },
   { href: "/store", label: "Store", icon: Store },
   { href: "/store/orders", label: "Store Orders", icon: ShoppingBag },
+  { href: "/accounting/team", label: "Team & Roles", icon: Users },
 ];
 
 export default function AppSidebar() {
@@ -66,6 +68,7 @@ export default function AppSidebar() {
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [newOrdersCount, setNewOrdersCount] = useState<number>(0);
+  const [pendingInvitesCount, setPendingInvitesCount] = useState<number>(0);
 
   useEffect(() => {
     let active = true;
@@ -78,11 +81,22 @@ export default function AppSidebar() {
           }
         })
         .catch(() => {});
+      fetch("/api/team/invites/my", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { invites?: unknown[] } | null) => {
+          if (active && Array.isArray(d?.invites)) {
+            setPendingInvitesCount(d.invites.length);
+          }
+        })
+        .catch(() => {});
     };
     fetchCount();
+    const onInvitesUpdated = () => fetchCount();
+    window.addEventListener("gluuu:invites-updated", onInvitesUpdated);
     const timer = window.setInterval(fetchCount, 30_000);
     return () => {
       active = false;
+      window.removeEventListener("gluuu:invites-updated", onInvitesUpdated);
       window.clearInterval(timer);
     };
   }, [pathname]);
@@ -131,14 +145,19 @@ export default function AppSidebar() {
         const dynamicBadge =
           item.href === "/store/orders" && newOrdersCount > 0
             ? String(newOrdersCount)
-            : item.badge;
+            : item.href === "/accounting/team" && pendingInvitesCount > 0
+              ? String(pendingInvitesCount)
+              : item.badge;
+        const hasAlertDot =
+          (item.href === "/store/orders" && newOrdersCount > 0) ||
+          (item.href === "/accounting/team" && pendingInvitesCount > 0);
         return (
           <Link
             key={item.href}
             href={item.href}
             onClick={onNavigate}
             title={collapsed ? item.label : undefined}
-            className={`flex items-center ${
+            className={`relative flex items-center ${
               collapsed ? "justify-center px-2" : "justify-between px-2.5"
             } py-2 text-xs font-medium rounded-[2px] transition-all duration-150 active:scale-[0.98] ${
               active
@@ -147,13 +166,18 @@ export default function AppSidebar() {
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
-              <Icon className="w-4 h-4 shrink-0" />
+              <span className="relative shrink-0">
+                <Icon className="w-4 h-4" />
+                {collapsed && hasAlertDot && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#F2C14E]" />
+                )}
+              </span>
               {!collapsed && <span className="truncate">{item.label}</span>}
             </span>
             {!collapsed && dynamicBadge && (
               <span
                 className={`px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider rounded-[2px] shrink-0 ${
-                  active || item.href === "/store/orders"
+                  active || item.href === "/store/orders" || item.href === "/accounting/team"
                     ? "bg-[#F2C14E] text-[#28282E]"
                     : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
                 }`}

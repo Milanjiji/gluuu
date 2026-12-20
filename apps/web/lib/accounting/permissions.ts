@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import type { UserRole } from "@/auth";
 import { resolveBusinessContext } from "@/lib/accounting/business-context";
+import type { FeatureKey, PermissionMap } from "@/lib/accounting/custom-roles";
 
 export type Role = UserRole;
+export type PermissionAction = "read" | "write" | "delete";
 
 export async function getSessionRole(request?: Request | null): Promise<Role> {
   const ctx = await resolveBusinessContext(request);
@@ -27,6 +29,25 @@ export async function requireRole(
     return { ok: true, role };
   }
   return { ok: false };
+}
+
+export function hasFeaturePermission(
+  role: Role,
+  feature: FeatureKey,
+  action: PermissionAction,
+  customPermissions?: PermissionMap | null
+): boolean {
+  if (role === "owner") return true;
+  if (customPermissions) {
+    return Boolean(customPermissions[feature]?.[action]);
+  }
+  if (role === "accountant") {
+    return feature !== "team" && feature !== "settings";
+  }
+  if (role === "cashier") {
+    return (feature === "pos" || feature === "invoices" || feature === "customers") && action !== "delete";
+  }
+  return action === "read";
 }
 
 export function canSendReminders(role: Role): boolean {
