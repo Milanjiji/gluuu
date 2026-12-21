@@ -4,7 +4,7 @@ import { buildAuditContext, recordBlockedAttempt } from "@/lib/accounting/audit"
 import { badRequest, requireAuthUser } from "@/lib/accounting/helpers";
 import { LedgerValidationError, PeriodLockedError } from "@/lib/accounting/ledger";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
-import { completePosSale, listPosSales, PosError } from "@/lib/accounting/pos";
+import { completePosSale, listPosSalesPaginated, PosError } from "@/lib/accounting/pos";
 import { POS_MAX_LINES, POS_MAX_QTY, POS_MIN_QTY } from "@/lib/accounting/pos-math";
 import { ValuationLockError } from "@/lib/accounting/valuation";
 
@@ -46,13 +46,22 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const sessionId = url.searchParams.get("sessionId");
-  const sales = await listPosSales({
+  const q = url.searchParams.get("q");
+  const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+  const pageSize = Math.min(
+    50,
+    Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "20", 10) || 20)
+  );
+  const result = await listPosSalesPaginated({
     userId: authResult.businessId,
     actorId: authResult.actorId,
     role: authResult.role,
     sessionId,
+    q,
+    page,
+    pageSize,
   });
-  return NextResponse.json({ success: true, sales });
+  return NextResponse.json({ success: true, ...result });
 }
 
 export async function POST(request: Request) {

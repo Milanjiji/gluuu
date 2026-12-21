@@ -69,6 +69,16 @@ interface SessionSale {
   created_at: string;
 }
 
+interface PastPosSession {
+  id: string;
+  status: "open" | "closed";
+  opened_at: string;
+  closed_at: string | null;
+  opened_by_name: string;
+  sales_count: number;
+  total_sales_paise: number;
+}
+
 interface CompletedSaleReceipt {
   invoice: {
     id: string;
@@ -84,6 +94,10 @@ interface CompletedSaleReceipt {
   warnings: Array<{ item_id: string; item_name: string; available: number; requested: number; message: string }>;
   linesSnapshot: Array<{ name: string; quantity: number; unitPricePaise: number }>;
   customerPhone: string | null;
+  customerName?: string | null;
+  createdAt?: string;
+  businessName?: string;
+  isHistorical?: boolean;
 }
 
 export function PosBillingWorkspace() {
@@ -128,7 +142,21 @@ export function PosBillingWorkspace() {
   const [holdsOpen, setHoldsOpen] = useState(false);
   const [holds, setHolds] = useState<HeldBill[]>([]);
   const [salesOpen, setSalesOpen] = useState(false);
+  const [salesTab, setSalesTab] = useState<"session" | "all" | "sessions">("session");
   const [sales, setSales] = useState<SessionSale[]>([]);
+  const [salesLoading, setSalesLoading] = useState(false);
+  const [salesSearch, setSalesSearch] = useState("");
+  const [salesPage, setSalesPage] = useState(1);
+  const [salesTotalPages, setSalesTotalPages] = useState(1);
+  const [salesTotal, setSalesTotal] = useState(0);
+  const [filterSessionId, setFilterSessionId] = useState<string | null>(null);
+  const [filterSessionLabel, setFilterSessionLabel] = useState<string | null>(null);
+  const [pastSessions, setPastSessions] = useState<PastPosSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsPage, setSessionsPage] = useState(1);
+  const [sessionsTotalPages, setSessionsTotalPages] = useState(1);
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
   const [voidTarget, setVoidTarget] = useState<SessionSale | null>(null);
   const [voidReason, setVoidReason] = useState("");
 
@@ -413,6 +441,7 @@ export function PosBillingWorkspace() {
         warnings: data.warnings || [],
         linesSnapshot: snapshot,
         customerPhone: selectedCustomer?.phone ?? null,
+        createdAt: new Date().toISOString(),
       });
       setPayOpen(false);
       setCart([]);
@@ -485,11 +514,152 @@ export function PosBillingWorkspace() {
     showToast("Held bill restored.");
   };
 
+  const fetchSalesPage = useCallback(
+    async (opts: {
+      tab: "session" | "all";
+      page?: number;
+      q?: string;
+      overrideSessionId?: string | null;
+    }) => {
+      setSalesLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("page", String(opts.page ?? 1));
+        params.set("pageSize", "20");
+        if (opts.tab === "session") {
+          params.set("sessionId", session?.id || "");
+        } else if (opts.overrideSessionId) {
+          params.set("sessionId", opts.overrideSessionId);
+        }
+        if (opts.q?.trim()) {
+          params.set("q", opts.q.trim());
+        }
+        const res = await fetch(`/api/pos/sales?${params.toString()}`, { cache: "no-store" });
+        const data = (await res.json()) as {
+          sales?: SessionSale[];
+          total?: number;
+          page?: number;
+          totalPages?: number;
+        };
+        setSales(data.sales || []);
+        setSalesTotal(data.total ?? (data.sales?.length || 0));
+        setSalesPage(data.page ?? 1);
+        setSalesTotalPages(data.totalPages ?? 1);
+      } finally {
+        setSalesLoading(false);
+      }
+    },
+    [session?.id]
+  );
+
+  const fetchSessionsPage = useCallback(async (page = 1) => {
+    setSessionsLoading(true);
+    try {
+      const res = await fetch(`/api/pos/sessions?page=${page}&pageSize=15`, {
+        cache: "no-store",
+      });
+      const data = (await res.json()) as {
+        sessions?: PastPosSession[];
+        total?: number;
+        page?: number;
+        totalPages?: number;
+      };
+      setPastSessions(data.sessions || []);
+      setSessionsTotal(data.total ?? (data.sessions?.length || 0));
+      setSessionsPage(data.page ?? 1);
+      setSessionsTotalPages(data.totalPages ?? 1);
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
   const openSalesDrawer = async () => {
     setSalesOpen(true);
-    const res = await fetch(`/api/pos/sales?sessionId=${session?.id || ""}`, { cache: "no-store" });
-    const data = (await res.json()) as { sales?: SessionSale[] };
-    setSales(data.sales || []);
+    const activeTab = salesTab === "sessions" ? "sessions" : salesTab;
+    if (activeTab === "sessions" && canDiscountOrPrice) {
+      await fetchSessionsPage(1);
+    } else {
+      await fetchSalesPage({
+        tab: activeTab === "all" && canDiscountOrPrice ? "all" : "session",
+        page: 1,
+        q: salesSearch,
+        overrideSessionId: filterSessionId,
+      });
+    }
+  };
+
+  const handleOpenBillReceipt = async (saleId: string) => {
+    if (loadingReceiptId) return;
+    setLoadingReceiptId(saleId);
+    try {
+      const res = await fetch(`/api/pos/sales/${saleId}`, { cache: "no-store" });
+      const data = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        receipt?: {
+          businessName?: string;
+          invoice: {
+            id: string;
+            invoice_number: string;
+            status: string;
+            subtotal: string | number;
+            tax_total: string | number;
+            total: string | number;
+            amount_paid: string | number;
+            created_at: string;
+            customer_name?: string | null;
+            customer_phone?: string | null;
+          };
+          lines: Array<{
+            description: string;
+            quantity: string | number;
+            unit_price: string | number;
+          }>;
+          payments: Array<{
+            id: string;
+            method: string;
+            amount: string | number;
+          }>;
+        };
+      };
+      if (!res.ok || !data.receipt) {
+        showToast(data.error || "Could not load bill receipt.");
+        return;
+      }
+      const r = data.receipt;
+      setReceipt({
+        businessName: r.businessName,
+        isHistorical: true,
+        createdAt: r.invoice.created_at,
+        customerName: r.invoice.customer_name ?? null,
+        customerPhone: r.invoice.customer_phone ?? null,
+        changeDuePaise: 0,
+        warnings: [],
+        invoice: {
+          id: r.invoice.id,
+          invoice_number: r.invoice.invoice_number,
+          status: r.invoice.status,
+          subtotal_paise: toPaise(r.invoice.subtotal),
+          tax_total_paise: toPaise(r.invoice.tax_total),
+          total_paise: toPaise(r.invoice.total),
+          amount_paid_paise: toPaise(r.invoice.amount_paid),
+        },
+        linesSnapshot: r.lines.map((l) => ({
+          name: l.description,
+          quantity: Number(l.quantity),
+          unitPricePaise: toPaise(l.unit_price),
+        })),
+        payments: r.payments.map((p) => ({
+          id: p.id,
+          method: p.method,
+          amount_paise: toPaise(p.amount),
+        })),
+      });
+    } catch {
+      showToast("Failed to load bill receipt.");
+    } finally {
+      setLoadingReceiptId(null);
+    }
   };
 
   const handleVoidSale = async () => {
@@ -1018,122 +1188,282 @@ export function PosBillingWorkspace() {
               )}
             </div>
 
+            {/* Payment Mode Quick Switcher: Cash / UPI / Card / Mix (Split) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-main)]">Payment method</span>
+                {tenders.length > 1 && (
+                  <span className="text-[11px] font-medium text-[#6B5B7B]">
+                    Mixed payment ({tenders.length} methods)
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(["cash", "upi", "card"] as const).map((m) => {
+                  const isSingleMode = tenders.length === 1 && tenders[0]?.method === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        setTenders([
+                          { method: m, amountRupees: fromPaise(totals.total_paise), reference: "" },
+                        ])
+                      }
+                      className={`px-2.5 py-2 text-xs uppercase rounded-[2px] border transition-colors cursor-pointer ${
+                        isSingleMode
+                          ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
+                          : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[#6B5B7B]"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tenders.length > 1) return;
+                    const firstMethod = tenders[0]?.method ?? "cash";
+                    const secondMethod = firstMethod === "upi" ? "cash" : "upi";
+                    const firstPaise = (() => {
+                      try {
+                        return toPaise(tenders[0]?.amountRupees || "0");
+                      } catch {
+                        return 0;
+                      }
+                    })();
+                    const halfPaise = Math.floor(totals.total_paise / 2);
+                    const splitFirst =
+                      firstPaise > 0 && firstPaise < totals.total_paise ? firstPaise : halfPaise;
+                    const splitSecond = Math.max(0, totals.total_paise - splitFirst);
+                    setTenders([
+                      {
+                        method: firstMethod,
+                        amountRupees: fromPaise(splitFirst),
+                        reference: tenders[0]?.reference ?? "",
+                      },
+                      {
+                        method: secondMethod,
+                        amountRupees: fromPaise(splitSecond),
+                        reference: "",
+                      },
+                    ]);
+                  }}
+                  className={`px-2.5 py-2 text-xs rounded-[2px] border transition-colors cursor-pointer ${
+                    tenders.length > 1
+                      ? "bg-[#F2C14E] text-[#28282E] border-[#F2C14E] font-semibold"
+                      : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[#6B5B7B]"
+                  }`}
+                >
+                  Mix / Split
+                </button>
+              </div>
+            </div>
+
             {/* Tenders */}
             <div className="space-y-2.5">
-              {tenders.map((t, idx) => (
-                <div key={idx} className="p-3 rounded-[2px] border border-[var(--border-subtle)] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex gap-1">
-                      {(["cash", "upi", "card"] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() =>
-                            setTenders((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, method: m } : x))
-                            )
-                          }
-                          className={`px-2.5 py-1 text-xs uppercase rounded-[2px] border cursor-pointer ${
-                            t.method === m
-                              ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
-                              : "border-[var(--border-subtle)] text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
+              {tenders.map((t, idx) => {
+                const parseRowPaise = (val: string) => {
+                  try {
+                    return Math.max(0, toPaise(val || "0"));
+                  } catch {
+                    return 0;
+                  }
+                };
+                const priorRowsPaise = tenders
+                  .slice(0, idx)
+                  .reduce((acc, row) => acc + parseRowPaise(row.amountRupees), 0);
+                const otherRowsPaise = tenders.reduce(
+                  (acc, row, i) => (i === idx ? acc : acc + parseRowPaise(row.amountRupees)),
+                  0
+                );
+                const leftAfterPriorPaise = Math.max(0, totals.total_paise - priorRowsPaise);
+                const remainingForThisRowPaise = Math.max(0, totals.total_paise - otherRowsPaise);
+                const thisRowPaise = parseRowPaise(t.amountRupees);
+                const cashReturnPaise =
+                  t.method === "cash" ? Math.max(0, thisRowPaise - remainingForThisRowPaise) : 0;
+
+                const updateRowAmount = (nextVal: string) => {
+                  setTenders((prev) => {
+                    const updated = prev.map((x, i) =>
+                      i === idx ? { ...x, amountRupees: nextVal } : x
+                    );
+                    if (updated.length === 2 && idx === 0) {
+                      const firstPaise = parseRowPaise(nextVal);
+                      const autoSecondPaise = Math.max(0, totals.total_paise - firstPaise);
+                      updated[1] = { ...updated[1], amountRupees: fromPaise(autoSecondPaise) };
+                    }
+                    return updated;
+                  });
+                };
+
+                return (
+                  <div key={idx} className="p-3 rounded-[2px] border border-[var(--border-subtle)] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex gap-1">
+                        {(["cash", "upi", "card"] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() =>
+                              setTenders((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, method: m } : x))
+                              )
+                            }
+                            className={`px-2.5 py-1 text-xs uppercase rounded-[2px] border cursor-pointer ${
+                              t.method === m
+                                ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
+                                : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => updateRowAmount(fromPaise(leftAfterPriorPaise))}
+                            className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] bg-[#F4F0F7] border border-[#6B5B7B]/40 text-[#6B5B7B] hover:bg-[#6B5B7B]/10 cursor-pointer"
+                            title="Fill remaining amount left to receive"
+                          >
+                            Left to receive: ₹{fromPaise(leftAfterPriorPaise)}
+                          </button>
+                        )}
+                        {tenders.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-xs text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                    {tenders.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
-                        className="text-xs text-rose-600 cursor-pointer"
-                      >
-                        Remove
-                      </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-medium text-[var(--text-muted)] mb-0.5">
+                          {t.method === "cash" ? "Money received (₹)" : "Amount (₹)"}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={t.amountRupees}
+                          onChange={(e) => updateRowAmount(e.target.value)}
+                          placeholder="Amount ₹"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                        />
+                      </div>
+                      {t.method === "cash" ? (
+                        <div>
+                          <label className="block text-[10px] font-medium text-[var(--text-muted)] mb-0.5">
+                            Money to return (₹)
+                          </label>
+                          <div
+                            className={`w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-[2px] border ${
+                              cashReturnPaise > 0
+                                ? "bg-[#FEF9EC] border-[#F2C14E] text-[#28282E]"
+                                : "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            ₹{fromPaise(cashReturnPaise)}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[10px] text-[var(--text-muted)] mb-0.5">
+                            Reference (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={t.reference}
+                            onChange={(e) =>
+                              setTenders((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, reference: e.target.value } : x))
+                              )
+                            }
+                            placeholder="UPI ref / last 4 digits"
+                            className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {t.method === "cash" ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-[var(--text-muted)] mr-0.5">Quick cash:</span>
+                        <button
+                          type="button"
+                          onClick={() => updateRowAmount(fromPaise(remainingForThisRowPaise))}
+                          className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] cursor-pointer"
+                        >
+                          Exact (₹{fromPaise(remainingForThisRowPaise)})
+                        </button>
+                        {[100, 200, 500, 1000, 2000].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => updateRowAmount(String(amt))}
+                            className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] cursor-pointer"
+                          >
+                            ₹{amt}
+                          </button>
+                        ))}
+                      </div>
                     ) : null}
                   </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={t.amountRupees}
-                      onChange={(e) =>
-                        setTenders((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, amountRupees: e.target.value } : x))
-                        )
-                      }
-                      placeholder="Amount ₹"
-                      className="px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)]"
-                    />
-                    <input
-                      type="text"
-                      value={t.reference}
-                      onChange={(e) =>
-                        setTenders((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, reference: e.target.value } : x))
-                        )
-                      }
-                      placeholder="Reference (optional)"
-                      className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)]"
-                    />
-                  </div>
-
-                  {t.method === "cash" ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTenders((prev) =>
-                            prev.map((x, i) =>
-                              i === idx ? { ...x, amountRupees: fromPaise(totals.total_paise) } : x
-                            )
-                          )
-                        }
-                        className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
-                      >
-                        Exact
-                      </button>
-                      {[100, 500, 2000].map((amt) => (
-                        <button
-                          key={amt}
-                          type="button"
-                          onClick={() =>
-                            setTenders((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, amountRupees: String(amt) } : x
-                              )
-                            )
-                          }
-                          className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
-                        >
-                          ₹{amt}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
 
               <button
                 type="button"
-                onClick={() =>
-                  setTenders((prev) => [...prev, { method: "upi", amountRupees: "", reference: "" }])
-                }
-                className="text-xs text-[#6B5B7B] hover:underline cursor-pointer"
+                onClick={() => {
+                  const currentSumPaise = tenders.reduce((acc, row) => {
+                    try {
+                      return acc + Math.max(0, toPaise(row.amountRupees || "0"));
+                    } catch {
+                      return acc;
+                    }
+                  }, 0);
+                  const rem = Math.max(0, totals.total_paise - currentSumPaise);
+                  setTenders((prev) => [
+                    ...prev,
+                    {
+                      method: prev.some((p) => p.method === "upi") ? "cash" : "upi",
+                      amountRupees: rem > 0 ? fromPaise(rem) : "",
+                      reference: "",
+                    },
+                  ]);
+                }}
+                className="text-xs font-medium text-[#6B5B7B] hover:underline cursor-pointer"
               >
-                + Add split tender
+                + Add another payment method
               </button>
             </div>
 
             {tenderValidation.ok ? (
-              <div className="p-3 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] flex items-center justify-between text-xs">
-                <span>Change due</span>
-                <span className="font-mono font-semibold text-sm">
-                  ₹{fromPaise(tenderValidation.data.changeDuePaise)}
-                </span>
+              <div className="p-3 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] space-y-1 text-xs">
+                <div className="flex items-center justify-between text-[var(--text-muted)]">
+                  <span>Total tendered</span>
+                  <span className="font-mono">
+                    ₹{fromPaise(tenderValidation.data.totalAppliedPaise + tenderValidation.data.changeDuePaise)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between font-semibold text-[#28282E]">
+                  <span>
+                    {tenderValidation.data.changeDuePaise > 0
+                      ? "Return change from counter"
+                      : "Change due"}
+                  </span>
+                  <span className="font-mono text-sm">
+                    ₹{fromPaise(tenderValidation.data.changeDuePaise)}
+                  </span>
+                </div>
               </div>
             ) : (
               <div className="p-3 rounded-[2px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
@@ -1155,17 +1485,26 @@ export function PosBillingWorkspace() {
 
       {/* Receipt Modal + Print View (80mm thermal or A4) */}
       {receipt ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:static print:bg-transparent print:p-0">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 print:static print:bg-transparent print:p-0">
           <div
-            className={`bg-white text-[#28282E] border border-[#E3E0E8] rounded-[2px] p-5 space-y-4 w-full ${
+            className={`bg-white text-[#28282E] border border-[#E3E0E8] rounded-[2px] p-5 space-y-4 w-full max-h-[92vh] overflow-y-auto ${
               printStyle === "thermal" ? "max-w-[320px]" : "max-w-xl"
-            } print:border-0 print:shadow-none`}
+            } print:border-0 print:shadow-none print:max-h-none`}
           >
             <div className="flex items-center justify-between print:hidden">
-              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-semibold">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Sale completed</span>
-              </div>
+              {receipt.isHistorical ? (
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#28282E]">
+                  <Receipt className="w-4 h-4 text-[#6B5B7B]" />
+                  <span>
+                    {receipt.invoice.status === "cancelled" ? "Voided bill" : "Bill receipt"}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-semibold">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Sale completed</span>
+                </div>
+              )}
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -1198,10 +1537,18 @@ export function PosBillingWorkspace() {
 
             <div className="space-y-2 text-xs font-mono">
               <div className="text-center border-b border-dashed border-[#E3E0E8] pb-2">
+                {receipt.businessName ? (
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B5B7B]">
+                    {receipt.businessName}
+                  </p>
+                ) : null}
                 <p className="font-semibold text-sm">{receipt.invoice.invoice_number}</p>
                 <p className="text-[11px] text-[#555562]">
-                  {new Date().toLocaleString("en-IN")}
+                  {receipt.createdAt ? new Date(receipt.createdAt).toLocaleString("en-IN") : ""}
                 </p>
+                {receipt.customerName ? (
+                  <p className="text-[11px] text-[#555562]">{receipt.customerName}</p>
+                ) : null}
               </div>
               <div className="space-y-1 border-b border-dashed border-[#E3E0E8] pb-2">
                 {receipt.linesSnapshot.map((l, i) => (
@@ -1226,6 +1573,16 @@ export function PosBillingWorkspace() {
                   <span>Total</span>
                   <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
                 </div>
+                {receipt.payments.length > 0 ? (
+                  <div className="pt-1.5 border-t border-dashed border-[#E3E0E8] space-y-0.5 text-[11px] text-[#555562]">
+                    {receipt.payments.map((p) => (
+                      <div key={p.id} className="flex justify-between uppercase">
+                        <span>Paid ({p.method})</span>
+                        <span>₹{fromPaise(p.amount_paise)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 {receipt.changeDuePaise > 0 ? (
                   <div className="flex justify-between text-[#6B5B7B]">
                     <span>Change due</span>
@@ -1258,7 +1615,7 @@ export function PosBillingWorkspace() {
                 }}
                 className="flex-1 px-3 py-2 rounded-[2px] bg-[#F2C14E] text-[#28282E] text-xs font-semibold cursor-pointer"
               >
-                New sale
+                {receipt.isHistorical ? "Close" : "New sale"}
               </button>
             </div>
           </div>
@@ -1305,32 +1662,216 @@ export function PosBillingWorkspace() {
         </div>
       ) : null}
 
-      {/* Session Sales Drawer */}
+      {/* Session Sales & Previous Sessions Drawer */}
       {salesOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/50 print:hidden">
-          <div className="w-full max-w-lg bg-[var(--bg-surface)] h-full p-5 flex flex-col border-l border-[var(--border-subtle)] space-y-4">
+          <div className="w-full max-w-lg bg-[var(--bg-surface)] h-full p-5 flex flex-col border-l border-[var(--border-subtle)] space-y-3">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-              <h2 className="text-sm font-semibold">Session Sales</h2>
+              <div>
+                <h2 className="text-sm font-semibold">Sales &amp; Past Sessions</h2>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Click any bill to open and print its receipt
+                </p>
+              </div>
               <button type="button" onClick={() => setSalesOpen(false)} className="cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {canDiscountOrPrice && (
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSalesTab("session");
+                    setFilterSessionId(null);
+                    setFilterSessionLabel(null);
+                    void fetchSalesPage({ tab: "session", page: 1, q: salesSearch });
+                  }}
+                  className={`px-2 py-1.5 rounded-[2px] font-medium cursor-pointer ${
+                    salesTab === "session"
+                      ? "bg-[#6B5B7B] text-white"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  }`}
+                >
+                  This Session
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSalesTab("all");
+                    void fetchSalesPage({
+                      tab: "all",
+                      page: 1,
+                      q: salesSearch,
+                      overrideSessionId: filterSessionId,
+                    });
+                  }}
+                  className={`px-2 py-1.5 rounded-[2px] font-medium cursor-pointer ${
+                    salesTab === "all"
+                      ? "bg-[#6B5B7B] text-white"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  }`}
+                >
+                  All Past Bills
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSalesTab("sessions");
+                    void fetchSessionsPage(1);
+                  }}
+                  className={`px-2 py-1.5 rounded-[2px] font-medium cursor-pointer ${
+                    salesTab === "sessions"
+                      ? "bg-[#6B5B7B] text-white"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  }`}
+                >
+                  Sessions
+                </button>
+              </div>
+            )}
+
+            {salesTab !== "sessions" && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void fetchSalesPage({
+                    tab: salesTab === "all" && canDiscountOrPrice ? "all" : "session",
+                    page: 1,
+                    q: salesSearch,
+                    overrideSessionId: filterSessionId,
+                  });
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={salesSearch}
+                    onChange={(e) => setSalesSearch(e.target.value)}
+                    placeholder="Search bill # or customer..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] cursor-pointer"
+                >
+                  Search
+                </button>
+              </form>
+            )}
+
+            {salesTab === "all" && filterSessionId && (
+              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-[2px] bg-[#F4F0F7] border border-[#6B5B7B]/30 text-[11px] text-[#28282E]">
+                <span>Session: {filterSessionLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterSessionId(null);
+                    setFilterSessionLabel(null);
+                    void fetchSalesPage({ tab: "all", page: 1, q: salesSearch, overrideSessionId: null });
+                  }}
+                  className="text-[#6B5B7B] hover:underline cursor-pointer"
+                >
+                  Show all sessions
+                </button>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto space-y-2">
-              {sales.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No sales in this session yet.</p>
+              {salesTab === "sessions" ? (
+                sessionsLoading ? (
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] py-4">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Loading sessions...</span>
+                  </div>
+                ) : pastSessions.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)]">No register sessions found.</p>
+                ) : (
+                  pastSessions.map((ps) => {
+                    const label = new Date(ps.opened_at).toLocaleString("en-IN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    });
+                    return (
+                      <div
+                        key={ps.id}
+                        onClick={() => {
+                          setFilterSessionId(ps.id);
+                          setFilterSessionLabel(label);
+                          setSalesTab("all");
+                          void fetchSalesPage({
+                            tab: "all",
+                            page: 1,
+                            q: salesSearch,
+                            overrideSessionId: ps.id,
+                          });
+                        }}
+                        className="p-3 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-[var(--text-main)]">{label}</span>
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] uppercase rounded-[2px] font-medium ${
+                                ps.status === "open"
+                                  ? "bg-[#FEF9EC] text-[#28282E] border border-[#F2C14E]"
+                                  : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
+                              }`}
+                            >
+                              {ps.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                            {ps.opened_by_name} • {ps.sales_count} bill{ps.sales_count === 1 ? "" : "s"}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-mono font-semibold text-[var(--text-main)]">
+                            ₹{fromPaise(ps.total_sales_paise)}
+                          </p>
+                          <span className="text-[10px] text-[#6B5B7B]">View bills →</span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )
+              ) : salesLoading ? (
+                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] py-4">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading bills...</span>
+                </div>
+              ) : sales.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">No bills found.</p>
               ) : (
                 sales.map((s) => (
                   <div
                     key={s.id}
-                    className="p-3 rounded-[2px] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs"
+                    onClick={() => void handleOpenBillReceipt(s.id)}
+                    className="p-3 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors"
                   >
-                    <div>
-                      <p className="font-mono font-semibold">{s.invoice_number}</p>
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        {s.customer_name} • {s.status}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="font-mono font-semibold">{s.invoice_number}</p>
+                        {loadingReceiptId === s.id && (
+                          <Loader2 className="w-3 h-3 animate-spin text-[#6B5B7B]" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">
+                        {s.customer_name} • {s.status} •{" "}
+                        {new Date(s.created_at).toLocaleString("en-IN", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div
+                      className="flex items-center gap-2 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <span className="font-mono font-semibold">
                         ₹{Number(s.total).toFixed(2)}
                       </span>
@@ -1342,7 +1883,7 @@ export function PosBillingWorkspace() {
                               className="px-2 py-1 rounded-[2px] border border-[var(--border-subtle)] text-[11px] inline-flex items-center gap-1"
                             >
                               <FileText className="w-3 h-3" />
-                              <span>Credit note</span>
+                              <span>Credit</span>
                             </Link>
                           ) : null}
                           <button
@@ -1359,6 +1900,75 @@ export function PosBillingWorkspace() {
                 ))
               )}
             </div>
+
+            {/* Pagination Footer */}
+            {salesTab === "sessions" ? (
+              sessionsTotalPages > 1 && (
+                <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+                  <span className="text-[var(--text-muted)]">
+                    Page {sessionsPage} of {sessionsTotalPages} ({sessionsTotal} sessions)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={sessionsPage <= 1 || sessionsLoading}
+                      onClick={() => void fetchSessionsPage(sessionsPage - 1)}
+                      className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sessionsPage >= sessionsTotalPages || sessionsLoading}
+                      onClick={() => void fetchSessionsPage(sessionsPage + 1)}
+                      className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : (
+              salesTotalPages > 1 && (
+                <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+                  <span className="text-[var(--text-muted)]">
+                    Page {salesPage} of {salesTotalPages} ({salesTotal} bills)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={salesPage <= 1 || salesLoading}
+                      onClick={() =>
+                        void fetchSalesPage({
+                          tab: salesTab === "all" && canDiscountOrPrice ? "all" : "session",
+                          page: salesPage - 1,
+                          q: salesSearch,
+                          overrideSessionId: filterSessionId,
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={salesPage >= salesTotalPages || salesLoading}
+                      onClick={() =>
+                        void fetchSalesPage({
+                          tab: salesTab === "all" && canDiscountOrPrice ? "all" : "session",
+                          page: salesPage + 1,
+                          q: salesSearch,
+                          overrideSessionId: filterSessionId,
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
           </div>
         </div>
       ) : null}

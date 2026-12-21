@@ -863,20 +863,29 @@ export async function lookupPosItems(
   });
 }
 
-export async function listPosSales(params: {
+export async function listPosSalesPaginated(params: {
   userId: string;
   actorId: string;
   role: UserRole;
   sessionId?: string | null;
+  q?: string | null;
+  page?: number;
+  pageSize?: number;
 }) {
-  const { userId, actorId, role, sessionId } = params;
+  const { userId, actorId, role, sessionId, q } = params;
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const pageSize = Math.min(50, Math.max(1, Math.floor(params.pageSize ?? 20)));
+  const offset = (page - 1) * pageSize;
+
   const conds: string[] = [`i.user_id = $1`, `i.source = 'pos'`, `i.deleted_at IS NULL`];
   const qParams: unknown[] = [userId];
   let idx = 2;
 
   if (role === "cashier") {
     const current = await getCurrentPosSession(userId, actorId);
-    if (!current) return [];
+    if (!current) {
+      return { sales: [], total: 0, page, pageSize, totalPages: 1 };
+    }
     conds.push(`i.pos_session_id = $${idx}`);
     qParams.push(current.id);
     idx++;
@@ -886,19 +895,133 @@ export async function listPosSales(params: {
     idx++;
   }
 
-  const res = await query<Record<string, unknown>>(
-    `SELECT i.id, i.invoice_number, i.status, i.issue_date::text AS issue_date,
-            i.subtotal, i.discount, i.discount_type, i.tax_total, i.total, i.amount_paid,
-            i.pos_session_id, i.created_at,
-            c.name AS customer_name, c.is_walk_in
-     FROM accounting_invoices i
-     JOIN accounting_contacts c ON c.id = i.contact_id
-     WHERE ${conds.join(" AND ")}
-     ORDER BY i.created_at DESC
-     LIMIT 100`,
-    qParams
-  );
-  return res.rows;
+  const trimmedQ = q?.trim();
+  if (trimmedQ) {
+    conds.push(`(i.invoice_number ILIKE $${idx} OR c.name ILIKE $${idx})`);
+    qParams.push(`%${trimmedQ}%`);
+    idx++;
+  }
+
+  const where = conds.join(" AND ");
+  const [countRes, rowsRes] = await Promise.all([
+    query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM accounting_invoices i
+       JOIN accounting_contacts c ON c.id = i.contact_id
+       WHERE ${where}`,
+      qParams
+    ),
+    query<Record<string, unknown>>(
+      `SELECT i.id, i.invoice_number, i.status, i.issue_date::text AS issue_date,
+              i.subtotal, i.discount, i.discount_type, i.tax_total, i.total, i.amount_paid,
+              i.pos_session_id, i.created_at,
+              c.name AS customer_name, c.is_walk_in
+       FROM accounting_invoices i
+       JOIN accounting_contacts c ON c.id = i.contact_id
+       WHERE ${where}
+       ORDER BY i.created_at DESC
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      [...qParams, pageSize, offset]
+    ),
+  ]);
+
+  const total = countRes.rows[0]?.total ?? 0;
+  return {
+    sales: rowsRes.rows,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+  };
+}
+
+export async function listPosSales(params: {
+  userId: string;
+  actorId: string;
+  role: UserRole;
+  sessionId?: string | null;
+}) {
+  const res = await listPosSalesPaginated({
+    ...params,
+    page: 1,
+    pageSize: 50,
+  });
+  return res.sales;
+}
+
+export async function listPosSessionsPaginated(params: {
+  userId: string;
+  page?: number;
+  pageSize?: number;
+}) {
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const pageSize = Math.min(50, Math.max(1, Math.floor(params.pageSize ?? 15)));
+  const offset = (page - 1) * pageSize;
+
+  const [countRes, rowsRes] = await Promise.all([
+    query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM accounting_pos_sessions WHERE user_id = $1`,
+      [params.userId]
+    ),
+    query<{
+      id: string;
+      status: "open" | "closed";
+      opened_at: string;
+      closed_at: string | null;
+      opening_cash_paise: string;
+      counted_cash_paise: string | null;
+      expected_cash_paise: string | null;
+      difference_paise: string | null;
+      opened_by_name: string | null;
+      sales_count: number;
+      total_sales_paise: string;
+    }>(
+      `SELECT s.id,
+              s.status,
+              s.opened_at,
+              s.closed_at,
+              s.opening_cash_paise::text AS opening_cash_paise,
+              s.counted_cash_paise::text AS counted_cash_paise,
+              s.expected_cash_paise::text AS expected_cash_paise,
+              s.difference_paise::text AS difference_paise,
+              COALESCE(u.name, u.email, 'Staff') AS opened_by_name,
+              COUNT(i.id) FILTER (WHERE i.status != 'cancelled')::int AS sales_count,
+              COALESCE(SUM(ROUND(i.total * 100)) FILTER (WHERE i.status != 'cancelled'), 0)::bigint::text AS total_sales_paise
+       FROM accounting_pos_sessions s
+       LEFT JOIN auth_users u ON u.id = s.opened_by
+       LEFT JOIN accounting_invoices i
+         ON i.pos_session_id = s.id
+        AND i.user_id = s.user_id
+        AND i.source = 'pos'
+        AND i.deleted_at IS NULL
+       WHERE s.user_id = $1
+       GROUP BY s.id, u.name, u.email
+       ORDER BY s.opened_at DESC
+       LIMIT $2 OFFSET $3`,
+      [params.userId, pageSize, offset]
+    ),
+  ]);
+
+  const total = countRes.rows[0]?.total ?? 0;
+  return {
+    sessions: rowsRes.rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      opened_at: r.opened_at,
+      closed_at: r.closed_at,
+      opening_cash_paise: Number(r.opening_cash_paise),
+      counted_cash_paise: r.counted_cash_paise === null ? null : Number(r.counted_cash_paise),
+      expected_cash_paise: r.expected_cash_paise === null ? null : Number(r.expected_cash_paise),
+      difference_paise: r.difference_paise === null ? null : Number(r.difference_paise),
+      opened_by_name: r.opened_by_name || "Staff",
+      sales_count: r.sales_count,
+      total_sales_paise: Number(r.total_sales_paise),
+    })),
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+  };
 }
 
 export async function getPosSaleReceipt(params: {
