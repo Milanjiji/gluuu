@@ -3,6 +3,7 @@ import { SessionProvider } from "next-auth/react";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast-provider";
+import { SplashScreen } from "@/components/ui/splash-screen";
 import { WhatsAppProvider } from "@/components/whatsapp/whatsapp-provider";
 
 const geistSans = Geist({
@@ -16,8 +17,11 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Gluuu Design System & UI Kit",
-  description: "Comprehensive component library & showcase adhering to 2px radius and the signature Dusty Purple, Charcoal, and Gold palette.",
+  title: "gluuu",
+  description: "Billing, accounting, inventory, online store, and WhatsApp operations for growing businesses.",
+  icons: {
+    icon: "/logo.png",
+  },
 };
 
 export default function RootLayout({
@@ -41,6 +45,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <SessionProvider>
           <ToastProvider>
+            <SplashScreen />
             <WhatsAppProvider>{children}</WhatsAppProvider>
           </ToastProvider>
         </SessionProvider>

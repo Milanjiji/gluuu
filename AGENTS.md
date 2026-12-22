@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Design System & UI Specification (Core Baseline)
 
-Whenever building, modifying, or reviewing UI components, layouts, or pages in this project, **STRICTLY ADHERE** to the following design system rules:
+Whenever building, modifying, or reviewing UI components, layouts, or pages in this project, **STRICTLY ADHERE** to the following design system rules (the live UI template showcase is at `/design-template` in `apps/web/app/design-template/page.tsx`):
 
 ## 1. Color Palette
 

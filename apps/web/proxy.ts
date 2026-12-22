@@ -5,7 +5,7 @@ import { sanitizeCallbackUrl } from "@/lib/auth/redirect";
 
 const { auth } = NextAuth(authConfig);
 
-const PUBLIC_PATHS = ["/", "/login", "/forgot-password", "/reset-password"];
+const PUBLIC_PATHS = ["/", "/design-template", "/login", "/forgot-password", "/reset-password"];
 const PROTECTED_PREFIXES = ["/dashboard", "/whatsapp", "/accounting", "/settings", "/store"];
 const STORE_SLUG_PATH_RE = /^\/[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 

@@ -59,11 +59,12 @@ export default function Header() {
   }, [session?.user]);
 
   useEffect(() => {
-    void loadNotifications();
+    const initTimer = window.setTimeout(() => void loadNotifications(), 0);
     const onUpdated = () => void loadNotifications();
     window.addEventListener("gluuu:invites-updated", onUpdated);
     const timer = window.setInterval(() => void loadNotifications(), 30_000);
     return () => {
+      window.clearTimeout(initTimer);
       window.removeEventListener("gluuu:invites-updated", onUpdated);
       window.clearInterval(timer);
     };
@@ -136,7 +137,7 @@ export default function Header() {
   };
 
   const navLinks = [
-    { href: "/", label: "Design System & Showcase", icon: Layers },
+    { href: "/design-template", label: "Design System & Showcase", icon: Layers },
     { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
   ];
 
@@ -144,21 +145,14 @@ export default function Header() {
     <header className="sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
       <div className="w-full px-3 sm:px-4 h-16 flex items-center justify-between gap-4">
         {/* Logo & Brand Identity */}
-        <Link href="/" className="flex items-center gap-3 group">
-          <div className="w-8 h-8 bg-[#6B5B7B] rounded-[2px] flex items-center justify-center text-white font-bold text-sm shadow-sm ring-1 ring-[#28282E]/10 group-hover:bg-[#8E7D9F] transition-colors">
-            G
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-semibold tracking-tight text-sm text-[var(--text-main)]">GLUUU</span>
-              <span className="px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider bg-[#F2C14E] text-[#28282E] rounded-[2px]">
-                2PX RADIUS
-              </span>
-            </div>
-            <p className="text-[11px] text-[var(--text-muted)] hidden sm:block">
-              Web Application Platform
-            </p>
-          </div>
+        <Link href="/" className="flex items-center gap-2.5 group">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.png"
+            alt="gluuu"
+            className="w-8 h-8 object-contain transition-transform duration-150 group-hover:scale-105"
+          />
+          <span className="font-bold tracking-tight text-base text-[var(--text-main)]">gluuu</span>
         </Link>
 
         {/* Navigation Links */}
