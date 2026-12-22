@@ -17,6 +17,8 @@ import {
 import { formatINR } from "@/components/accounting/format";
 import {
   BusinessDetailsWarningBanner,
+  getPoLineRemaining,
+  PoReceiveAndBillModal,
   PoStatusBadge,
   type PoBusinessSettings,
 } from "@/components/accounting/purchase-orders-shared";
@@ -65,6 +67,8 @@ interface PoDetailLine {
   sgst_amount: string | number;
   igst_amount: string | number;
   line_total: string | number;
+  billed_quantity?: string | number;
+  remaining_quantity?: string | number;
   invoiced_qty?: string | number;
 }
 
@@ -104,6 +108,7 @@ export function PurchaseOrderDetail({
 
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
+  const [showBillModal, setShowBillModal] = useState(false);
   const [showGrnModal, setShowGrnModal] = useState(false);
   const [grnChallan, setGrnChallan] = useState("");
   const [grnDate, setGrnDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -218,45 +223,14 @@ export function PurchaseOrderDetail({
     }
   };
 
-  const handleConvertToBill = async () => {
+  const handleConvertToBill = () => {
     if (!order || acting) return;
-    const convertLines = lines
-      .map((l) => {
-        const ordered = Number(l.quantity);
-        const already = Number(l.invoiced_qty ?? 0);
-        const rem = Math.max(0, ordered - already);
-        return { order_item_id: l.id, quantity: rem };
-      })
-      .filter((l) => l.quantity > 0);
-
-    if (convertLines.length === 0) {
+    const hasRemaining = lines.some((l) => getPoLineRemaining(l) > 0);
+    if (!hasRemaining) {
       toast.show({ title: "All items on this PO have already been billed.", variant: "error" });
       return;
     }
-
-    setActing(true);
-    try {
-      const res = await fetch(`/api/accounting/purchase-orders/${order.id}/convert`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lines: convertLines,
-          bill_number: `${order.order_number}-BILL`,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        bill?: { id: string };
-        error?: string;
-      };
-      if (!res.ok || !data.bill) {
-        toast.show({ title: data.error || "Could not convert to bill", variant: "error" });
-        return;
-      }
-      toast.show({ title: "Draft bill created from Purchase Order." });
-      router.push(`/accounting/bills/${data.bill.id}`);
-    } finally {
-      setActing(false);
-    }
+    setShowBillModal(true);
   };
 
   if (loading) {
@@ -353,7 +327,7 @@ export function PurchaseOrderDetail({
                 onClick={() => {
                   const init: Record<string, string> = {};
                   for (const ln of lines) {
-                    init[ln.id] = String(ln.quantity);
+                    init[ln.id] = String(getPoLineRemaining(ln));
                   }
                   setGrnQtys(init);
                   setGrnChallan("");
@@ -369,7 +343,7 @@ export function PurchaseOrderDetail({
               <button
                 type="button"
                 disabled={acting}
-                onClick={() => void handleConvertToBill()}
+                onClick={handleConvertToBill}
                 className="px-3.5 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <FileCheck2 className="w-3.5 h-3.5" />
@@ -735,6 +709,20 @@ export function PurchaseOrderDetail({
         );
       })()}
 
+      {showBillModal && (
+        <PoReceiveAndBillModal
+          orderId={order.id}
+          orderNumber={order.order_number}
+          lines={lines}
+          existingBillCount={linkedBills.length}
+          onClose={() => setShowBillModal(false)}
+          onSuccess={(billId) => {
+            setShowBillModal(false);
+            router.push(`/accounting/bills/${billId}`);
+          }}
+        />
+      )}
+
       {showGrnModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden">
           <div className="w-full max-w-2xl rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden">
@@ -856,9 +844,17 @@ export function PurchaseOrderDetail({
                         <td className="px-3 py-2 text-right">
                           <input
                             type="number"
-                            step="0.001"
+                            step="any"
                             min="0"
                             value={grnQtys[ln.id] ?? ""}
+                            onKeyDown={(e) => {
+                              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                                e.preventDefault();
+                                const cur = Number(grnQtys[ln.id] ?? 0) || 0;
+                                const next = Math.max(0, cur + (e.key === "ArrowUp" ? 1 : -1));
+                                setGrnQtys((prev) => ({ ...prev, [ln.id]: String(next) }));
+                              }
+                            }}
                             onChange={(e) =>
                               setGrnQtys((prev) => ({ ...prev, [ln.id]: e.target.value }))
                             }

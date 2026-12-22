@@ -17,8 +17,11 @@ import { useActiveBusinessRole } from "@/components/accounting/use-active-busine
 import { formatINR } from "@/components/accounting/format";
 import {
   BusinessDetailsWarningBanner,
+  getPoLineRemaining,
+  PoReceiveAndBillModal,
   PoStatusBadge,
   type PoBusinessSettings,
+  type PoConvertLine,
 } from "@/components/accounting/purchase-orders-shared";
 import { useToast } from "@/components/ui/toast-provider";
 
@@ -50,6 +53,12 @@ export function PurchaseOrdersManager() {
 
   const [orders, setOrders] = useState<PurchaseOrderListRow[]>([]);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [billModalPo, setBillModalPo] = useState<{
+    id: string;
+    orderNumber: string;
+    lines: PoConvertLine[];
+    existingBillCount: number;
+  } | null>(null);
   const [grnReceivingId, setGrnReceivingId] = useState<string | null>(null);
   const [settings, setSettings] = useState<PoBusinessSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -110,48 +119,32 @@ export function PurchaseOrdersManager() {
   }, []);
 
   const handleReceiveAndBill = async (po: PurchaseOrderListRow) => {
-    if (convertingId) return;
+    if (convertingId || grnReceivingId) return;
     setConvertingId(po.id);
     try {
       const detailRes = await fetch(`/api/accounting/purchase-orders/${po.id}`, {
         cache: "no-store",
       });
       const detailData = (await detailRes.json().catch(() => ({}))) as {
-        lines?: Array<{ id: string; quantity: string | number; invoiced_qty?: string | number }>;
+        lines?: PoConvertLine[];
+        documents?: unknown[];
         error?: string;
       };
       if (!detailRes.ok || !Array.isArray(detailData.lines)) {
         toast.show({ title: detailData.error || "Could not load PO items", variant: "error" });
         return;
       }
-      const convertLines = detailData.lines
-        .map((l) => ({
-          order_item_id: l.id,
-          quantity: Math.max(0, Number(l.quantity) - Number(l.invoiced_qty ?? 0)),
-        }))
-        .filter((l) => l.quantity > 0);
-      if (convertLines.length === 0) {
+      const hasRemaining = detailData.lines.some((l) => getPoLineRemaining(l) > 0);
+      if (!hasRemaining) {
         toast.show({ title: "All items on this PO are already billed.", variant: "error" });
         return;
       }
-      const res = await fetch(`/api/accounting/purchase-orders/${po.id}/convert`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lines: convertLines,
-          bill_number: `${po.order_number}-BILL`,
-        }),
+      setBillModalPo({
+        id: po.id,
+        orderNumber: po.order_number,
+        lines: detailData.lines,
+        existingBillCount: Array.isArray(detailData.documents) ? detailData.documents.length : 0,
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        bill?: { id: string };
-        error?: string;
-      };
-      if (!res.ok || !data.bill) {
-        toast.show({ title: data.error || "Could not create bill", variant: "error" });
-        return;
-      }
-      toast.show({ title: "Bill created from Purchase Order." });
-      router.push(`/accounting/bills/${data.bill.id}`);
     } finally {
       setConvertingId(null);
     }
@@ -187,7 +180,7 @@ export function PurchaseOrdersManager() {
           item_id: l.item_id ?? null,
           description: l.description,
           hsn_code: l.hsn_code ?? null,
-          quantity_received: Math.max(0, Number(l.quantity) - Number(l.invoiced_qty ?? 0)),
+          quantity_received: getPoLineRemaining(l),
           unit_price: Number(l.unit_price),
         }))
         .filter((l) => l.quantity_received > 0);
@@ -434,6 +427,20 @@ export function PurchaseOrdersManager() {
             </button>
           </div>
         </div>
+      )}
+
+      {billModalPo && (
+        <PoReceiveAndBillModal
+          orderId={billModalPo.id}
+          orderNumber={billModalPo.orderNumber}
+          lines={billModalPo.lines}
+          existingBillCount={billModalPo.existingBillCount}
+          onClose={() => setBillModalPo(null)}
+          onSuccess={(billId) => {
+            setBillModalPo(null);
+            router.push(`/accounting/bills/${billId}`);
+          }}
+        />
       )}
     </div>
   );
