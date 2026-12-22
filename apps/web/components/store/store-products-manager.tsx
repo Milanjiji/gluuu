@@ -19,6 +19,7 @@ import { useActiveBusinessRole } from "@/components/accounting/use-active-busine
 import HsnSelect from "@/components/accounting/hsn-select";
 import { generateInternalEan13 } from "@/lib/accounting/pos-math";
 import { formatStorePriceInr } from "@/lib/store/store-math";
+import { uploadImageWithProgress } from "@/lib/store/upload-client";
 
 const MAX_PHOTOS = 5;
 
@@ -85,11 +86,13 @@ const DEFAULT_ADD_FORM: AddProductForm = {
 function PhotoGalleryField({
   urls,
   uploading,
+  uploadProgress = 0,
   onUpload,
   onChange,
 }: {
   urls: string[];
   uploading: boolean;
+  uploadProgress?: number;
   onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onChange: (next: string[]) => void;
 }) {
@@ -110,7 +113,7 @@ function PhotoGalleryField({
         {urls.length < MAX_PHOTOS && (
           <label className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">
             <ImagePlus className="w-3.5 h-3.5" />
-            <span>{uploading ? "Uploading..." : "Add photos"}</span>
+            <span>{uploading ? `Uploading ${uploadProgress}%...` : "Add photos"}</span>
             <input
               type="file"
               multiple
@@ -122,6 +125,15 @@ function PhotoGalleryField({
           </label>
         )}
       </div>
+
+      {uploading && (
+        <div className="w-full h-1.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
+          <div
+            className="h-full bg-[#6B5B7B] transition-all duration-150"
+            style={{ width: `${uploadProgress}%` }}
+          />
+        </div>
+      )}
 
       {urls.length > 0 && (
         <>
@@ -211,6 +223,7 @@ export function StoreProductsManager() {
   const [addOpen, setAddOpen] = useState(false);
   const [addForm, setAddForm] = useState<AddProductForm>(DEFAULT_ADD_FORM);
   const [addUploading, setAddUploading] = useState(false);
+  const [addUploadProgress, setAddUploadProgress] = useState(0);
   const [addAdvancedCostOpen, setAddAdvancedCostOpen] = useState(false);
   const [adding, setAdding] = useState(false);
 
@@ -230,6 +243,7 @@ export function StoreProductsManager() {
   const [editSort, setEditSort] = useState("0");
   const [editShow, setEditShow] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [editUploadProgress, setEditUploadProgress] = useState(0);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Delete confirm
@@ -267,19 +281,11 @@ export function StoreProductsManager() {
       (p) => p.is_active && p.name.trim().toLowerCase() === addForm.name.trim().toLowerCase()
     );
 
-  const uploadImageFile = async (file: File): Promise<string | null> => {
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("/api/store/upload", { method: "POST", body: fd });
-    const data = (await res.json()) as { url?: string; error?: string };
-    if (!res.ok || !data.url) {
-      showToast(data.error || "Failed to upload image.");
-      return null;
-    }
-    return data.url;
-  };
-
-  const uploadManyFiles = async (files: FileList | null, existing: string[]): Promise<string[]> => {
+  const uploadManyFiles = async (
+    files: FileList | null,
+    existing: string[],
+    onProgress?: (pct: number) => void
+  ): Promise<string[]> => {
     if (!files || files.length === 0 || !canEdit) return existing;
     const remaining = Math.max(0, MAX_PHOTOS - existing.length);
     if (remaining === 0) {
@@ -288,10 +294,16 @@ export function StoreProductsManager() {
     }
     const chosen = Array.from(files).slice(0, remaining);
     const next = [...existing];
-    for (const file of chosen) {
-      const url = await uploadImageFile(file);
-      if (url && !next.includes(url)) {
-        next.push(url);
+    for (let i = 0; i < chosen.length; i++) {
+      const file = chosen[i];
+      const res = await uploadImageWithProgress(file, (pct) => {
+        const overall = Math.round(((i + pct / 100) / chosen.length) * 100);
+        onProgress?.(overall);
+      });
+      if (!res.url) {
+        showToast(res.error || "Failed to upload image.");
+      } else if (!next.includes(res.url)) {
+        next.push(res.url);
       }
     }
     if (next.length > existing.length) {
@@ -308,8 +320,9 @@ export function StoreProductsManager() {
     const files = e.target.files;
     if (!files || files.length === 0 || !canEdit) return;
     setAddUploading(true);
+    setAddUploadProgress(0);
     try {
-      const next = await uploadManyFiles(files, addForm.image_urls);
+      const next = await uploadManyFiles(files, addForm.image_urls, setAddUploadProgress);
       setAddForm((p) => ({ ...p, image_urls: next }));
     } finally {
       e.target.value = "";
@@ -484,8 +497,9 @@ export function StoreProductsManager() {
     const files = e.target.files;
     if (!files || files.length === 0 || !canEdit) return;
     setUploading(true);
+    setEditUploadProgress(0);
     try {
-      const next = await uploadManyFiles(files, editImages);
+      const next = await uploadManyFiles(files, editImages, setEditUploadProgress);
       setEditImages(next);
     } finally {
       e.target.value = "";
@@ -862,6 +876,7 @@ export function StoreProductsManager() {
               <PhotoGalleryField
                 urls={addForm.image_urls}
                 uploading={addUploading}
+                uploadProgress={addUploadProgress}
                 onUpload={handleAddUpload}
                 onChange={(next) => setAddForm((p) => ({ ...p, image_urls: next }))}
               />
@@ -1177,6 +1192,7 @@ export function StoreProductsManager() {
               <PhotoGalleryField
                 urls={editImages}
                 uploading={uploading}
+                uploadProgress={editUploadProgress}
                 onUpload={handleUploadProductImage}
                 onChange={setEditImages}
               />

@@ -186,7 +186,12 @@ select, option, input, textarea, button, [role="listbox"], [role="menu"], [role=
   }
 }
 
-/* Print stylesheet for Accounting Invoices */
+/* Print stylesheet for Accounting Invoices & Purchase Orders */
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
 @media print {
   header,
   aside,
@@ -196,8 +201,12 @@ select, option, input, textarea, button, [role="listbox"], [role="menu"], [role=
   }
   html,
   body,
-  body > div {
+  body > div,
+  .h-screen,
+  .overflow-hidden,
+  .overflow-y-auto {
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;

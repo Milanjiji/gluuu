@@ -13,6 +13,7 @@ import {
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { ClassicStoreTemplate } from "@/components/store/classic-store-template";
 import { formatStorePriceInr } from "@/lib/store/store-math";
+import { uploadImageWithProgress } from "@/lib/store/upload-client";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 
 interface StoreSettingsForm {
@@ -79,6 +80,7 @@ export function StoreDesignManager() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [slugStatus, setSlugStatus] = useState<{
@@ -181,13 +183,11 @@ export function StoreDesignManager() {
     e.target.value = "";
     if (!file || !canEdit) return;
     setUploading(true);
+    setUploadProgress(0);
     setErrorMsg(null);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/store/upload", { method: "POST", body: fd });
-      const data = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !data.url) {
+      const data = await uploadImageWithProgress(file, setUploadProgress);
+      if (!data.url) {
         setErrorMsg(data.error || "Failed to upload image.");
         return;
       }
@@ -399,7 +399,7 @@ export function StoreDesignManager() {
                 }`}
               >
                 <ImagePlus className="w-3.5 h-3.5" />
-                <span>{uploading ? "Uploading..." : "Upload JPG/PNG/WebP"}</span>
+                <span>{uploading ? `Uploading ${uploadProgress}%...` : "Upload JPG/PNG/WebP"}</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -419,6 +419,14 @@ export function StoreDesignManager() {
                 </button>
               ) : null}
             </div>
+            {uploading && (
+              <div className="w-full h-1.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
+                <div
+                  className="h-full bg-[#6B5B7B] transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            )}
             {form.hero_image_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img

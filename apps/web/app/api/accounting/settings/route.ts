@@ -18,6 +18,7 @@ import {
   REMINDER_PLACEHOLDERS,
 } from "@/lib/accounting/reminders-config";
 import { validatePlaceholders } from "@/lib/accounting/reminders-math";
+import { isAllowedSupabaseImageUrl } from "@/lib/store/store-math";
 import {
   badRequest,
   optionalGstinSchema,
@@ -30,6 +31,13 @@ const settingsSchema = z.object({
   business_name: optionalTrimmedString,
   business_address: optionalTrimmedString,
   business_gstin: optionalGstinSchema,
+  business_logo_url: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((v) => (v === "" ? null : v))
+    .nullable()
+    .optional(),
   business_phone: optionalTrimmedString,
   business_email: z
     .string()
@@ -213,6 +221,10 @@ export async function PUT(request: Request) {
   const lockDateProvided = d.lock_date !== undefined;
   const openingDateProvided = d.opening_balance_date !== undefined;
   const businessStateProvided = d.business_state !== undefined;
+  const businessLogoProvided = d.business_logo_url !== undefined;
+  if (d.business_logo_url && !isAllowedSupabaseImageUrl(d.business_logo_url)) {
+    return badRequest("Business logo must be uploaded through the image uploader.");
+  }
   const estimateDefaultTermsProvided = d.estimate_default_terms !== undefined;
   const orderDefaultTermsProvided = d.order_default_terms !== undefined;
 
@@ -301,9 +313,9 @@ export async function PUT(request: Request) {
            reminder_template, reminder_line_template, reminder_min_days_overdue,
            reminder_cooldown_days, reminder_daily_cap, reminder_quiet_start, reminder_quiet_end,
            sales_order_prefix, sales_order_next_number, purchase_order_prefix,
-           purchase_order_next_number, order_default_terms
+           purchase_order_next_number, order_default_terms, business_logo_url
          )
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'), COALESCE($25, $32), COALESCE($26, $33), COALESCE($27, 1), COALESCE($28, 3), COALESCE($29, 20), COALESCE($30::time, '21:00'::time), COALESCE($31::time, '08:00'::time), COALESCE($34, 'SO-'), COALESCE($35, 1), COALESCE($36, 'PO-'), COALESCE($37, 1), $38)
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'INV-'), COALESCE($8, 1), COALESCE($9, 4), COALESCE($10, 'INR'), COALESCE($11, 15), $12::date, $14::date, $16, COALESCE($18, 'regular'), COALESCE($19, 'EST-'), COALESCE($20, 1), COALESCE($21, 15), $22, COALESCE($24, 'Asia/Kolkata'), COALESCE($25, $32), COALESCE($26, $33), COALESCE($27, 1), COALESCE($28, 3), COALESCE($29, 20), COALESCE($30::time, '21:00'::time), COALESCE($31::time, '08:00'::time), COALESCE($34, 'SO-'), COALESCE($35, 1), COALESCE($36, 'PO-'), COALESCE($37, 1), $38, $40)
          ON CONFLICT (user_id) DO UPDATE SET
            business_name = COALESCE($2, accounting_settings.business_name),
            business_address = COALESCE($3, accounting_settings.business_address),
@@ -336,6 +348,7 @@ export async function PUT(request: Request) {
            purchase_order_prefix = COALESCE($36, accounting_settings.purchase_order_prefix),
            purchase_order_next_number = COALESCE($37, accounting_settings.purchase_order_next_number),
            order_default_terms = CASE WHEN $39::boolean THEN $38 ELSE accounting_settings.order_default_terms END,
+           business_logo_url = CASE WHEN $41::boolean THEN $40 ELSE accounting_settings.business_logo_url END,
            deleted_at = NULL,
            updated_at = NOW()
          RETURNING *`,
@@ -379,6 +392,8 @@ export async function PUT(request: Request) {
           d.purchase_order_next_number ?? null,
           d.order_default_terms ?? null,
           orderDefaultTermsProvided,
+          d.business_logo_url ?? null,
+          businessLogoProvided,
         ]
       );
 

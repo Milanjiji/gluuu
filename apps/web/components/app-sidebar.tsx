@@ -12,6 +12,9 @@ import {
   Receipt,
   Users,
   Package,
+  ClipboardList,
+  FileText,
+  Settings,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
@@ -93,17 +96,22 @@ const STORE_NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: Home },
   { href: "/billing", label: "Counter Billing", icon: Receipt },
   { href: "/store/products", label: "Products", icon: Package },
+  { href: "/accounting/purchase-orders", label: "Purchase Orders", icon: ClipboardList },
+  { href: "/accounting/invoices", label: "Invoices", icon: FileText },
   { href: "/store/orders", label: "Online Orders", icon: ShoppingBag },
   { href: "/store/design", label: "Store Design", icon: Store },
   { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
   { href: "/accounting/team", label: "Team & Roles", icon: Users },
+  { href: "/accounting/settings", label: "Business Settings", icon: Settings },
 ];
 
 const ACCOUNTING_NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: Home },
   { href: "/accounting", label: "Accounting", icon: Calculator },
+  { href: "/accounting/invoices", label: "Invoices", icon: FileText },
   { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
   { href: "/accounting/team", label: "Team & Roles", icon: Users },
+  { href: "/accounting/settings", label: "Business Settings", icon: Settings },
 ];
 
 const PERSPECTIVE_OPTIONS: Array<{
@@ -221,7 +229,14 @@ export default function AppSidebar() {
       localStorage.setItem(PERSPECTIVE_KEY, next);
       window.dispatchEvent(new Event(PERSPECTIVE_EVENT));
     } catch {}
-    if (next === "store" && pathname.startsWith("/accounting") && !pathname.startsWith("/accounting/team")) {
+    if (
+      next === "store" &&
+      pathname.startsWith("/accounting") &&
+      !pathname.startsWith("/accounting/team") &&
+      !pathname.startsWith("/accounting/purchase-orders") &&
+      !pathname.startsWith("/accounting/invoices") &&
+      !pathname.startsWith("/accounting/settings")
+    ) {
       router.push("/store/products");
     } else if (next === "accounting" && (pathname.startsWith("/store") || pathname.startsWith("/billing"))) {
       router.push("/accounting");
@@ -230,7 +245,14 @@ export default function AppSidebar() {
 
   const isRouteActive = (href: string) => {
     if (href === "/accounting") {
-      return pathname === "/accounting" || (pathname.startsWith("/accounting/") && !pathname.startsWith("/accounting/team"));
+      return (
+        pathname === "/accounting" ||
+        (pathname.startsWith("/accounting/") &&
+          !pathname.startsWith("/accounting/team") &&
+          !pathname.startsWith("/accounting/purchase-orders") &&
+          !pathname.startsWith("/accounting/invoices") &&
+          !pathname.startsWith("/accounting/settings"))
+      );
     }
     if (href === "/store/design") {
       return pathname === "/store" || pathname.startsWith("/store/design");

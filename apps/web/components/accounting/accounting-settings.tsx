@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
-import { AlertTriangle, Loader2, RotateCcw, Save, Shield } from "lucide-react";
+import { AlertTriangle, ImagePlus, Loader2, RotateCcw, Save, Shield, X } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { GSTIN_REGEX } from "@/components/accounting/format";
@@ -16,11 +16,13 @@ import {
   REMINDER_PLACEHOLDERS,
 } from "@/lib/accounting/reminders-config";
 import { renderReminderText } from "@/lib/accounting/reminders-math";
+import { uploadImageWithProgress } from "@/lib/store/upload-client";
 
 interface SettingsPayload {
   business_name: string;
   business_address: string;
   business_gstin: string;
+  business_logo_url: string;
   business_phone: string;
   business_email: string;
   invoice_prefix: string;
@@ -48,6 +50,7 @@ const DEFAULT_FORM: SettingsPayload = {
   business_name: "",
   business_address: "",
   business_gstin: "",
+  business_logo_url: "",
   business_phone: "",
   business_email: "",
   invoice_prefix: "INV-",
@@ -82,15 +85,50 @@ const FY_OPTIONS: { value: "4" | "1" | "7"; label: string }[] = [
   { value: "7", label: "July–June" },
 ];
 
+const COUNTRY_CODE_OPTIONS = [
+  { value: "+91", label: "IN +91" },
+  { value: "+1", label: "US +1" },
+  { value: "+44", label: "UK +44" },
+  { value: "+971", label: "AE +971" },
+  { value: "+65", label: "SG +65" },
+  { value: "+61", label: "AU +61" },
+  { value: "+49", label: "DE +49" },
+  { value: "+33", label: "FR +33" },
+  { value: "+81", label: "JP +81" },
+  { value: "+966", label: "SA +966" },
+];
+
+function splitPhoneCountryCode(raw: string): { code: string; number: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { code: "+91", number: "" };
+  const sorted = [...COUNTRY_CODE_OPTIONS].sort((a, b) => b.value.length - a.value.length);
+  for (const opt of sorted) {
+    if (trimmed.startsWith(opt.value)) {
+      return {
+        code: opt.value,
+        number: trimmed.slice(opt.value.length).trim(),
+      };
+    }
+  }
+  return { code: "+91", number: trimmed };
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function AccountingSettingsManager() {
   const router = useRouter();
   const toast = useToast();
-  const { role } = useActiveBusinessRole();
+  const toastRef = useRef(toast);
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
+  const { role, loaded: roleLoaded } = useActiveBusinessRole();
   const [forbiddenLocked, setForbiddenLocked] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoUploadProgress, setLogoUploadProgress] = useState(0);
+  const [logoLoadError, setLogoLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [shake, setShake] = useState(false);
 
@@ -116,6 +154,7 @@ export function AccountingSettingsManager() {
             business_name: string | null;
             business_address: string | null;
             business_gstin: string | null;
+            business_logo_url?: string | null;
             business_phone: string | null;
             business_email: string | null;
             invoice_prefix: string;
@@ -141,7 +180,7 @@ export function AccountingSettingsManager() {
           error?: string;
         };
         if (!res.ok || !data.success) {
-          toast.show({
+          toastRef.current.show({
             title: data.error || "Failed to load settings",
             variant: "error",
           });
@@ -158,6 +197,7 @@ export function AccountingSettingsManager() {
             business_name: s.business_name || "",
             business_address: s.business_address || "",
             business_gstin: s.business_gstin || "",
+            business_logo_url: s.business_logo_url || "",
             business_phone: s.business_phone || "",
             business_email: s.business_email || "",
             invoice_prefix: s.invoice_prefix || "INV-",
@@ -195,14 +235,14 @@ export function AccountingSettingsManager() {
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
-        toast.show({ title: "Unable to reach server", variant: "error" });
+        toastRef.current.show({ title: "Unable to reach server", variant: "error" });
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
-  }, [router, toast]);
+  }, [router]);
 
   const validateGstin = (val: string) => {
     const trimmed = val.trim().toUpperCase();
@@ -258,12 +298,17 @@ export function AccountingSettingsManager() {
     ) {
       setShake(true);
       setTimeout(() => setShake(false), 300);
-      if (!Number.isInteger(nextNum) || nextNum < 1) {
-        toast.show({
-          title: "Next invoice number must be an integer ≥ 1",
-          variant: "error",
-        });
-      }
+      const firstErr =
+        nErr ||
+        gErr ||
+        eErr ||
+        (!Number.isInteger(nextNum) || nextNum < 1
+          ? "Next invoice number must be an integer ≥ 1"
+          : "Please check highlighted settings fields");
+      toast.show({
+        title: firstErr,
+        variant: "error",
+      });
       return;
     }
 
@@ -275,6 +320,7 @@ export function AccountingSettingsManager() {
         business_gstin: form.business_gstin.trim()
           ? form.business_gstin.trim().toUpperCase()
           : null,
+        business_logo_url: form.business_logo_url.trim() || null,
         business_phone: form.business_phone.trim() || null,
         business_email: trimmedEmail || null,
         invoice_prefix: form.invoice_prefix.trim() || "INV-",
@@ -372,6 +418,20 @@ export function AccountingSettingsManager() {
         </p>
       </div>
 
+      {((roleLoaded && role !== "owner") || forbiddenLocked) && (
+        <div className="p-3.5 rounded-[2px] border border-[#F2C14E] bg-[#FEF9EC] text-[#28282E] flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#B8891B] shrink-0 mt-0.5" />
+          <div className="text-xs space-y-0.5">
+            <p className="font-semibold">
+              Read-only: Only the business owner can edit settings
+            </p>
+            <p className="text-[#555562]">
+              You are currently signed in with the <span className="font-mono font-semibold uppercase">{role}</span> role. Switch to the owner account to change business details, logo, or accounting settings.
+            </p>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="space-y-4">
           <div className="h-56 rounded-[2px] bg-[var(--bg-elevated)] animate-pulse" />
@@ -387,6 +447,108 @@ export function AccountingSettingsManager() {
             <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Business Profile
             </h2>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[var(--text-main)]">
+                Company Logo
+              </label>
+              <div className="flex items-center gap-3">
+                {form.business_logo_url && !logoLoadError ? (
+                  <div className="relative w-16 h-16 rounded-[2px] border border-[var(--border-subtle)] bg-white overflow-hidden shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={form.business_logo_url}
+                      alt="Business logo"
+                      onError={() => setLogoLoadError(true)}
+                      className="w-full h-full object-contain p-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => ({ ...prev, business_logo_url: "" }));
+                        setLogoLoadError(false);
+                      }}
+                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-[2px] bg-[#28282E]/85 text-white flex items-center justify-center cursor-pointer"
+                      title="Remove logo"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="w-16 h-16 rounded-[2px] border border-dashed border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center text-[10px] text-[var(--text-muted)] text-center px-1 shrink-0">
+                    {logoLoadError ? "Blocked / Private" : "No logo"}
+                  </div>
+                )}
+                <div className="space-y-1.5 flex-1 max-w-md">
+                  <div className="flex items-center gap-2">
+                    <label className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>
+                        {logoUploading
+                          ? `Uploading ${logoUploadProgress}%...`
+                          : form.business_logo_url
+                            ? "Change logo"
+                            : "Upload logo"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={logoUploading}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (!file) return;
+                          setLogoUploading(true);
+                          setLogoUploadProgress(0);
+                          setLogoLoadError(false);
+                          const data = await uploadImageWithProgress(file, setLogoUploadProgress);
+                          setLogoUploading(false);
+                          if (!data.url) {
+                            toast.show({
+                              title: data.error || "Could not upload logo.",
+                              variant: "error",
+                            });
+                            return;
+                          }
+                          setForm((prev) => ({ ...prev, business_logo_url: data.url! }));
+                          toast.show({ title: "Logo uploaded. Click Save Settings to apply." });
+                        }}
+                      />
+                    </label>
+                    {form.business_logo_url && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm((prev) => ({ ...prev, business_logo_url: "" }));
+                          setLogoLoadError(false);
+                        }}
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {logoUploading && (
+                    <div className="w-full h-1.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
+                      <div
+                        className="h-full bg-[#6B5B7B] transition-all duration-150"
+                        style={{ width: `${logoUploadProgress}%` }}
+                      />
+                    </div>
+                  )}
+                  {logoLoadError && (
+                    <p className="text-[11px] text-amber-600">
+                      Logo uploaded, but preview could not load. Make sure your Supabase{" "}
+                      <span className="font-mono">store-images</span> bucket is set to Public.
+                    </p>
+                  )}
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Shown at the top of Purchase Orders and printed documents (JPG, PNG, WebP up to 3 MB).
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-[var(--text-main)]">
@@ -471,15 +633,39 @@ export function AccountingSettingsManager() {
                 <label className="block text-xs font-medium text-[var(--text-main)]">
                   Phone
                 </label>
-                <input
-                  type="text"
-                  value={form.business_phone}
-                  onChange={(e) =>
-                    setForm({ ...form, business_phone: e.target.value })
-                  }
-                  placeholder="+91 98765 43210"
-                  className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B]"
-                />
+                {(() => {
+                  const { code, number } = splitPhoneCountryCode(form.business_phone);
+                  return (
+                    <div className="flex items-stretch gap-1.5">
+                      <div className="w-28 shrink-0">
+                        <AccountingSelect
+                          ariaLabel="Country code"
+                          value={code}
+                          options={COUNTRY_CODE_OPTIONS}
+                          onChange={(nextCode) =>
+                            setForm({
+                              ...form,
+                              business_phone: number ? `${nextCode} ${number}` : nextCode,
+                            })
+                          }
+                        />
+                      </div>
+                      <input
+                        type="tel"
+                        value={number}
+                        onChange={(e) => {
+                          const digits = e.target.value;
+                          setForm({
+                            ...form,
+                            business_phone: digits.trim() ? `${code} ${digits}` : "",
+                          });
+                        }}
+                        placeholder="98765 43210"
+                        className="flex-1 min-w-0 px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="space-y-1.5">

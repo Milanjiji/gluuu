@@ -38,6 +38,8 @@ export const createOrderSchema = z.object({
   discount_type: z.enum(["flat", "percent"]).optional().default("flat"),
   terms: optionalTrimmedString,
   notes: optionalTrimmedString,
+  advance_details: optionalTrimmedString,
+  delivery_address: optionalTrimmedString,
   lines: z.array(orderLineSchema).min(1, "Order must have at least one line item"),
 });
 
@@ -60,6 +62,8 @@ export const updateOrderSchema = z
     discount_type: z.enum(["flat", "percent"]).optional(),
     terms: optionalTrimmedString,
     notes: optionalTrimmedString,
+    advance_details: optionalTrimmedString,
+    delivery_address: optionalTrimmedString,
     lines: z.array(orderLineSchema).min(1).optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {

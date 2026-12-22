@@ -54,6 +54,8 @@ export interface OrderInput {
   discount_type: "flat" | "percent";
   terms?: string | null;
   notes?: string | null;
+  advance_details?: string | null;
+  delivery_address?: string | null;
   lines: OrderLineInput[];
 }
 
@@ -346,13 +348,13 @@ export async function createSalesOrderInTx(
        reference, place_of_supply, customer_gstin_snapshot, is_inter_state,
        subtotal, discount, discount_type, taxable_total,
        cgst_total, sgst_total, igst_total, tax_total, total,
-       terms, notes
+       terms, notes, advance_details, delivery_address
      ) VALUES (
        $1, $2, $3, 'draft', $4::date, $5::date,
        $6, $7, $8, $9,
        $10::numeric, $11::numeric, $12, $13::numeric,
        $14::numeric, $15::numeric, $16::numeric, $17::numeric, $18::numeric,
-       $19, $20
+       $19, $20, $21, $22
      ) RETURNING *`,
     [
       userId,
@@ -375,6 +377,8 @@ export async function createSalesOrderInTx(
       computed.total,
       d.terms ?? null,
       d.notes ?? null,
+      d.advance_details ?? null,
+      d.delivery_address ?? null,
     ]
   );
   const order = orderRes.rows[0];
@@ -528,13 +532,13 @@ export async function createPurchaseOrderInTx(
        reference, place_of_supply, vendor_gstin_snapshot, is_inter_state,
        subtotal, discount, discount_type, taxable_total,
        cgst_total, sgst_total, igst_total, tax_total, total,
-       terms, notes
+       terms, notes, advance_details, delivery_address
      ) VALUES (
        $1, $2, $3, 'draft', $4::date, $5::date,
        $6, $7, $8, $9,
        $10::numeric, $11::numeric, $12, $13::numeric,
        $14::numeric, $15::numeric, $16::numeric, $17::numeric, $18::numeric,
-       $19, $20
+       $19, $20, $21, $22
      ) RETURNING *`,
     [
       userId,
@@ -557,6 +561,8 @@ export async function createPurchaseOrderInTx(
       computed.total,
       d.terms ?? null,
       d.notes ?? null,
+      d.advance_details ?? null,
+      d.delivery_address ?? null,
     ]
   );
   const order = orderRes.rows[0];
@@ -647,6 +653,8 @@ export async function updateSalesOrderInTx(
     discount_type: "flat" | "percent";
     terms: string | null;
     notes: string | null;
+    advance_details: string | null;
+    delivery_address: string | null;
   }>(
     `SELECT * FROM accounting_sales_orders
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
@@ -801,6 +809,8 @@ export async function updateSalesOrderInTx(
          total = $18::numeric,
          terms = $19,
          notes = $20,
+         advance_details = $21,
+         delivery_address = $22,
          updated_at = NOW()
      WHERE id = $1 AND user_id = $2
      RETURNING *`,
@@ -825,6 +835,8 @@ export async function updateSalesOrderInTx(
       computed.total,
       d.terms !== undefined ? d.terms : existing.terms,
       d.notes !== undefined ? d.notes : existing.notes,
+      d.advance_details !== undefined ? d.advance_details : existing.advance_details,
+      d.delivery_address !== undefined ? d.delivery_address : existing.delivery_address,
     ]
   );
 
@@ -982,6 +994,8 @@ export async function updatePurchaseOrderInTx(
     discount_type: "flat" | "percent";
     terms: string | null;
     notes: string | null;
+    advance_details: string | null;
+    delivery_address: string | null;
   }>(
     `SELECT * FROM accounting_purchase_orders
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
@@ -1141,6 +1155,8 @@ export async function updatePurchaseOrderInTx(
          total = $18::numeric,
          terms = $19,
          notes = $20,
+         advance_details = $21,
+         delivery_address = $22,
          updated_at = NOW()
      WHERE id = $1 AND user_id = $2
      RETURNING *`,
@@ -1165,6 +1181,8 @@ export async function updatePurchaseOrderInTx(
       computed.total,
       d.terms !== undefined ? d.terms : existing.terms,
       d.notes !== undefined ? d.notes : existing.notes,
+      d.advance_details !== undefined ? d.advance_details : existing.advance_details,
+      d.delivery_address !== undefined ? d.delivery_address : existing.delivery_address,
     ]
   );
 
@@ -1627,6 +1645,8 @@ export async function duplicateSalesOrderInTx(
     discount_type: "flat" | "percent";
     terms: string | null;
     notes: string | null;
+    advance_details: string | null;
+    delivery_address: string | null;
   }>(
     `SELECT * FROM accounting_sales_orders
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
@@ -1712,6 +1732,8 @@ export async function duplicatePurchaseOrderInTx(
     discount_type: "flat" | "percent";
     terms: string | null;
     notes: string | null;
+    advance_details: string | null;
+    delivery_address: string | null;
   }>(
     `SELECT * FROM accounting_purchase_orders
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
@@ -2222,6 +2244,8 @@ export async function convertSalesOrderInTx(
     discount: string;
     terms: string | null;
     notes: string | null;
+    advance_details: string | null;
+    delivery_address: string | null;
   }>(
     `SELECT * FROM accounting_sales_orders
      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL

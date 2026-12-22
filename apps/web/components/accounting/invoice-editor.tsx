@@ -33,6 +33,7 @@ interface ItemOption {
   name: string;
   description: string | null;
   sale_price: number;
+  wholesale_price?: number | null;
   gst_rate: number;
   unit: string;
   hsn_code?: string | null;
@@ -145,6 +146,7 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
   // Searchable item picker per row
   const [openItemRowKey, setOpenItemRowKey] = useState<string | null>(null);
   const [itemSearch, setItemSearch] = useState("");
+  const [priceTier, setPriceTier] = useState<"retail" | "wholesale">("retail");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,10 +178,12 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
           await Promise.all(responses.map((r) => r.json()));
 
         if (contactsData?.success) {
-          const filtered = (
-            (contactsData.contacts || []) as ContactOption[]
-          ).filter((c) => c.type === "customer" || c.type === "both");
-          setContacts(filtered);
+          const allContacts = (contactsData.contacts || []) as ContactOption[];
+          const ordered = [
+            ...allContacts.filter((c) => c.type === "customer" || c.type === "both"),
+            ...allContacts.filter((c) => c.type === "vendor"),
+          ];
+          setContacts(ordered);
         }
 
         if (itemsData?.success) {
@@ -396,12 +400,35 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
     if (linesError) setLinesError(null);
   };
 
+  const resolveItemPrice = (item: ItemOption, tier: "retail" | "wholesale") => {
+    if (
+      tier === "wholesale" &&
+      item.wholesale_price !== null &&
+      item.wholesale_price !== undefined
+    ) {
+      return item.wholesale_price;
+    }
+    return item.sale_price;
+  };
+
+  const applyPriceTier = (nextTier: "retail" | "wholesale") => {
+    setPriceTier(nextTier);
+    setRows((prev) =>
+      prev.map((r) => {
+        if (!r.item_id) return r;
+        const matched = itemsCatalog.find((it) => it.id === r.item_id);
+        if (!matched) return r;
+        return { ...r, unit_price: String(resolveItemPrice(matched, nextTier)) };
+      })
+    );
+  };
+
   const selectCatalogItem = (rowKey: string, item: ItemOption) => {
     updateRow(rowKey, {
       item_id: item.id,
       description: item.description ? `${item.name} — ${item.description}` : item.name,
       hsn_code: item.hsn_code || "",
-      unit_price: String(item.sale_price),
+      unit_price: String(resolveItemPrice(item, priceTier)),
       gst_rate: normalizeGstRate(item.gst_rate),
     });
     setOpenItemRowKey(null);
@@ -827,21 +854,47 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
 
             {/* Line Items Editor Card */}
             <section className="p-5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--text-muted)]">
                   Line Items
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextKey = rowSeqRef.current++;
-                    setRows((prev) => [...prev, makeBlankRow(nextKey)]);
-                  }}
-                  className="px-3 py-1.5 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] inline-flex items-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Item</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => applyPriceTier("retail")}
+                      className={`px-2.5 py-1 rounded-[2px] font-medium cursor-pointer transition-colors ${
+                        priceTier === "retail"
+                          ? "bg-[#6B5B7B] text-white"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                      }`}
+                    >
+                      Retail Price
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPriceTier("wholesale")}
+                      className={`px-2.5 py-1 rounded-[2px] font-medium cursor-pointer transition-colors ${
+                        priceTier === "wholesale"
+                          ? "bg-[#F2C14E] text-[#28282E] font-semibold"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                      }`}
+                    >
+                      Wholesale Price
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextKey = rowSeqRef.current++;
+                      setRows((prev) => [...prev, makeBlankRow(nextKey)]);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium rounded-[2px] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]/30 text-[var(--text-main)] inline-flex items-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Item</span>
+                  </button>
+                </div>
               </div>
 
               {linesError && (
@@ -990,6 +1043,45 @@ export function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
                             }
                             className="w-full px-2.5 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
                           />
+                          {(() => {
+                            const matched = row.item_id
+                              ? itemsCatalog.find((it) => it.id === row.item_id)
+                              : null;
+                            if (
+                              !matched ||
+                              matched.wholesale_price === null ||
+                              matched.wholesale_price === undefined
+                            ) {
+                              return null;
+                            }
+                            return (
+                              <div className="flex items-center gap-1.5 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRow(row.key, {
+                                      unit_price: String(matched.sale_price),
+                                    })
+                                  }
+                                  className="text-[#6B5B7B] hover:underline cursor-pointer"
+                                >
+                                  Retail ₹{matched.sale_price}
+                                </button>
+                                <span className="text-[var(--text-muted)]">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRow(row.key, {
+                                      unit_price: String(matched.wholesale_price),
+                                    })
+                                  }
+                                  className="text-[#B8891B] font-medium hover:underline cursor-pointer"
+                                >
+                                  Wholesale ₹{matched.wholesale_price}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="space-y-1">
