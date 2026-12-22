@@ -39,6 +39,7 @@ const patchProductSchema = z
     show_in_store: z.boolean().optional(),
     store_sort: z.number().int().min(0).max(100000).optional(),
     is_active: z.boolean().optional(),
+    track_stock: z.boolean().optional(),
     reorder_level: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {

@@ -2,6 +2,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { query, withTransaction } from "@/lib/db";
 import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
 import {
+  computeLowStockStatus,
   filterAndMapPublicProducts,
   isAllowedSupabaseImageUrl,
   normalizeSlug,
@@ -80,6 +81,10 @@ export interface StoreProductRow {
   track_stock: boolean;
   stock_qty: number;
   reorder_level: number | null;
+  latest_intake_qty: number | null;
+  is_low_stock: boolean;
+  low_stock_threshold: number | null;
+  is_auto_ten_percent: boolean;
   is_active: boolean;
   image_url: string | null;
   image_urls: string[];
@@ -312,6 +317,7 @@ export async function listStoreProducts(businessId: string): Promise<StoreProduc
     track_stock: boolean;
     stock_qty: string | number;
     reorder_level: string | number | null;
+    latest_intake_qty: string | number | null;
     is_active: boolean;
     image_url: string | null;
     image_urls: string[] | null;
@@ -319,12 +325,23 @@ export async function listStoreProducts(businessId: string): Promise<StoreProduc
     show_in_store: boolean;
     store_sort: number;
   }>(
-    `SELECT id, name, type, sale_price, purchase_price, wholesale_price, gst_rate, hsn_code, barcode,
-            unit, track_stock, stock_qty, reorder_level, is_active,
-            image_url, image_urls, shop_description, show_in_store, store_sort
-     FROM accounting_items
-     WHERE user_id = $1 AND deleted_at IS NULL
-     ORDER BY show_in_store DESC, store_sort ASC, name ASC`,
+    `SELECT i.id, i.name, i.type, i.sale_price, i.purchase_price, i.wholesale_price, i.gst_rate, i.hsn_code, i.barcode,
+            i.unit, i.track_stock, i.stock_qty, i.reorder_level, i.is_active,
+            i.image_url, i.image_urls, i.shop_description, i.show_in_store, i.store_sort,
+            li.latest_intake_qty
+     FROM accounting_items i
+     LEFT JOIN LATERAL (
+       SELECT m.qty_change AS latest_intake_qty
+       FROM accounting_stock_movements m
+       WHERE m.item_id = i.id
+         AND m.user_id = i.user_id
+         AND m.reversed_at IS NULL
+         AND m.qty_change > 0
+       ORDER BY m.movement_date DESC, m.created_at DESC, m.id DESC
+       LIMIT 1
+     ) li ON true
+     WHERE i.user_id = $1 AND i.deleted_at IS NULL
+     ORDER BY i.show_in_store DESC, i.store_sort ASC, i.name ASC`,
     [businessId]
   );
 
@@ -334,6 +351,21 @@ export async function listStoreProducts(businessId: string): Promise<StoreProduc
       : [];
     const fallbackUrl = r.image_url?.trim() || null;
     const imageUrls = rawUrls.length > 0 ? rawUrls : fallbackUrl ? [fallbackUrl] : [];
+    const trackStock = Boolean(r.track_stock);
+    const stockQty = Number(r.stock_qty);
+    const reorderLevel = r.reorder_level === null ? null : Number(r.reorder_level);
+    const latestIntakeQty =
+      r.latest_intake_qty === null || r.latest_intake_qty === undefined
+        ? null
+        : Number(r.latest_intake_qty);
+    const isActive = Boolean(r.is_active);
+    const lowStatus = computeLowStockStatus({
+      is_active: isActive,
+      track_stock: trackStock,
+      stock_qty: stockQty,
+      reorder_level: reorderLevel,
+      latest_intake_qty: latestIntakeQty,
+    });
     return {
       id: r.id,
       name: r.name,
@@ -345,10 +377,14 @@ export async function listStoreProducts(businessId: string): Promise<StoreProduc
       hsn_code: r.hsn_code,
       barcode: r.barcode,
       unit: r.unit,
-      track_stock: Boolean(r.track_stock),
-      stock_qty: Number(r.stock_qty),
-      reorder_level: r.reorder_level === null ? null : Number(r.reorder_level),
-      is_active: Boolean(r.is_active),
+      track_stock: trackStock,
+      stock_qty: stockQty,
+      reorder_level: reorderLevel,
+      latest_intake_qty: latestIntakeQty,
+      is_low_stock: lowStatus.isLowStock,
+      low_stock_threshold: lowStatus.thresholdQty,
+      is_auto_ten_percent: lowStatus.isAutoTenPercent,
+      is_active: isActive,
       image_url: imageUrls[0] ?? fallbackUrl,
       image_urls: imageUrls,
       shop_description: r.shop_description,

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   Home,
   MessageSquare,
@@ -13,24 +13,18 @@ import {
   Users,
   Package,
   ClipboardList,
-  FileText,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
   X,
   ChevronDown,
-  Check,
 } from "lucide-react";
 
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 
 const STORAGE_KEY = "gluuu_sidebar_collapsed";
 const STORAGE_EVENT = "gluuu:sidebar-collapsed";
-const PERSPECTIVE_KEY = "gluuu_workspace_perspective";
-const PERSPECTIVE_EVENT = "gluuu:workspace-perspective";
-
-type WorkspacePerspective = "store" | "accounting";
 
 function subscribeCollapsed(callback: () => void) {
   if (typeof window === "undefined") return () => {};
@@ -58,101 +52,57 @@ function getCollapsedServerSnapshot(): boolean {
   return false;
 }
 
-function subscribePerspective(callback: () => void) {
-  if (typeof window === "undefined") return () => {};
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === PERSPECTIVE_KEY) callback();
-  };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(PERSPECTIVE_EVENT, callback);
-  return () => {
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(PERSPECTIVE_EVENT, callback);
-  };
-}
-
-function getPerspectiveSnapshot(): WorkspacePerspective {
-  if (typeof window === "undefined") return "store";
-  try {
-    const val = localStorage.getItem(PERSPECTIVE_KEY);
-    return val === "accounting" ? "accounting" : "store";
-  } catch {
-    return "store";
-  }
-}
-
-function getPerspectiveServerSnapshot(): WorkspacePerspective {
-  return "store";
-}
-
 interface NavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
+  children?: Array<{ href: string; label: string }>;
 }
 
-const STORE_NAV_ITEMS: NavItem[] = [
+const ACCOUNTING_SUB_ITEMS: Array<{ href: string; label: string }> = [
+  { href: "/accounting", label: "Overview" },
+  { href: "/accounting/invoices", label: "Invoices" },
+  { href: "/accounting/bills", label: "Bills" },
+  { href: "/accounting/purchase-orders", label: "Purchase Orders" },
+  { href: "/accounting/expenses", label: "Expenses" },
+  { href: "/accounting/payments", label: "Payments" },
+  { href: "/accounting/customers", label: "Customers & Vendors" },
+  { href: "/accounting/items", label: "Items & Stock" },
+  { href: "/accounting/reports", label: "Reports" },
+];
+
+const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: Home },
   { href: "/billing", label: "Counter Billing", icon: Receipt },
   { href: "/store/products", label: "Products", icon: Package },
   { href: "/accounting/purchase-orders", label: "Purchase Orders", icon: ClipboardList },
-  { href: "/accounting/invoices", label: "Invoices", icon: FileText },
   { href: "/store/orders", label: "Online Orders", icon: ShoppingBag },
   { href: "/store/design", label: "Store Design", icon: Store },
-  { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
-  { href: "/accounting/team", label: "Team & Roles", icon: Users },
-  { href: "/accounting/settings", label: "Business Settings", icon: Settings },
-];
-
-const ACCOUNTING_NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Overview", icon: Home },
-  { href: "/accounting", label: "Accounting", icon: Calculator },
-  { href: "/accounting/invoices", label: "Invoices", icon: FileText },
-  { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
-  { href: "/accounting/team", label: "Team & Roles", icon: Users },
-  { href: "/accounting/settings", label: "Business Settings", icon: Settings },
-];
-
-const PERSPECTIVE_OPTIONS: Array<{
-  id: WorkspacePerspective;
-  label: string;
-  shortLabel: string;
-  hint: string;
-}> = [
   {
-    id: "store",
-    label: "Store (Online & Counter)",
-    shortLabel: "Store",
-    hint: "POS billing, products & online orders",
-  },
-  {
-    id: "accounting",
+    href: "/accounting",
     label: "Accounting",
-    shortLabel: "Accounting",
-    hint: "Invoices, bills, GST & ledger reports",
+    icon: Calculator,
+    children: ACCOUNTING_SUB_ITEMS,
   },
+  { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
+  { href: "/accounting/team", label: "Team & Roles", icon: Users },
+  { href: "/accounting/settings", label: "Business Settings", icon: Settings },
 ];
 
 export default function AppSidebar() {
   const pathname = usePathname();
-  const router = useRouter();
   const { role } = useActiveBusinessRole();
   const isCollapsed = useSyncExternalStore(
     subscribeCollapsed,
     getCollapsedSnapshot,
     getCollapsedServerSnapshot
   );
-  const perspective = useSyncExternalStore(
-    subscribePerspective,
-    getPerspectiveSnapshot,
-    getPerspectiveServerSnapshot
-  );
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [perspectiveMenuOpen, setPerspectiveMenuOpen] = useState(false);
-  const perspectiveMenuRef = useRef<HTMLDivElement | null>(null);
+  const [accountingExpanded, setAccountingExpanded] = useState(true);
   const [newOrdersCount, setNewOrdersCount] = useState<number>(0);
   const [pendingInvitesCount, setPendingInvitesCount] = useState<number>(0);
+  const [lowStockCount, setLowStockCount] = useState<number>(0);
 
   useEffect(() => {
     let active = true;
@@ -170,6 +120,14 @@ export default function AppSidebar() {
         .then((d: { invites?: unknown[] } | null) => {
           if (active && Array.isArray(d?.invites)) {
             setPendingInvitesCount(d.invites.length);
+          }
+        })
+        .catch(() => {});
+      fetch("/api/store/products", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { lowStockCount?: number } | null) => {
+          if (active && typeof d?.lowStockCount === "number") {
+            setLowStockCount(d.lowStockCount);
           }
         })
         .catch(() => {});
@@ -202,47 +160,6 @@ export default function AppSidebar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
 
-  useEffect(() => {
-    if (!perspectiveMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        perspectiveMenuRef.current &&
-        !perspectiveMenuRef.current.contains(e.target as Node)
-      ) {
-        setPerspectiveMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPerspectiveMenuOpen(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [perspectiveMenuOpen]);
-
-  const setWorkspacePerspective = (next: WorkspacePerspective) => {
-    setPerspectiveMenuOpen(false);
-    try {
-      localStorage.setItem(PERSPECTIVE_KEY, next);
-      window.dispatchEvent(new Event(PERSPECTIVE_EVENT));
-    } catch {}
-    if (
-      next === "store" &&
-      pathname.startsWith("/accounting") &&
-      !pathname.startsWith("/accounting/team") &&
-      !pathname.startsWith("/accounting/purchase-orders") &&
-      !pathname.startsWith("/accounting/invoices") &&
-      !pathname.startsWith("/accounting/settings")
-    ) {
-      router.push("/store/products");
-    } else if (next === "accounting" && (pathname.startsWith("/store") || pathname.startsWith("/billing"))) {
-      router.push("/accounting");
-    }
-  };
-
   const isRouteActive = (href: string) => {
     if (href === "/accounting") {
       return (
@@ -250,7 +167,6 @@ export default function AppSidebar() {
         (pathname.startsWith("/accounting/") &&
           !pathname.startsWith("/accounting/team") &&
           !pathname.startsWith("/accounting/purchase-orders") &&
-          !pathname.startsWith("/accounting/invoices") &&
           !pathname.startsWith("/accounting/settings"))
       );
     }
@@ -260,7 +176,7 @@ export default function AppSidebar() {
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
-  const activeItems = (perspective === "accounting" ? ACCOUNTING_NAV_ITEMS : STORE_NAV_ITEMS).filter((item) => {
+  const activeItems = NAV_ITEMS.filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
     }
@@ -270,118 +186,117 @@ export default function AppSidebar() {
     return true;
   });
 
-  const renderPerspectiveSwitcher = (collapsed: boolean) => {
-    if (role === "cashier" || collapsed) return null;
-    const current = PERSPECTIVE_OPTIONS.find((o) => o.id === perspective) ?? PERSPECTIVE_OPTIONS[0];
-    return (
-      <div ref={perspectiveMenuRef} className="relative px-2 pt-2 pb-1 border-b border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setPerspectiveMenuOpen((v) => !v)}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[#6B5B7B] text-left transition-colors cursor-pointer"
-          aria-haspopup="listbox"
-          aria-expanded={perspectiveMenuOpen}
-        >
-          <span className="min-w-0">
-            <span className="block text-[9px] font-mono font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Perspective
-            </span>
-            <span className="block text-xs font-semibold text-[var(--text-main)] truncate">
-              {current.label}
-            </span>
-          </span>
-          <ChevronDown
-            className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
-              perspectiveMenuOpen ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-
-        {perspectiveMenuOpen && (
-          <div
-            role="listbox"
-            className="absolute left-2 right-2 top-[calc(100%+2px)] z-40 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5"
-          >
-            {PERSPECTIVE_OPTIONS.map((opt) => {
-              const selected = opt.id === perspective;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() => setWorkspacePerspective(opt.id)}
-                  className={`w-full flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-[2px] text-left transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
-                      : "text-[var(--text-main)] hover:bg-[#6B5B7B]/10 hover:text-[#6B5B7B]"
-                  }`}
-                >
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium truncate">{opt.label}</span>
-                    <span className="block text-[10px] text-[var(--text-muted)] leading-tight">
-                      {opt.hint}
-                    </span>
-                  </span>
-                  {selected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#6B5B7B]" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
+  const isChildActive = (href: string) => {
+    if (href === "/accounting") return pathname === "/accounting";
+    return pathname === href || pathname.startsWith(`${href}/`);
   };
 
   const renderNavLinks = (collapsed: boolean, onNavigate?: () => void) => (
     <nav className="flex-1 p-2 space-y-1 overflow-y-auto" aria-label="App sections">
       {activeItems.map((item) => {
-        const active = isRouteActive(item.href);
+        const hasChildren = Boolean(!collapsed && item.children && item.children.length > 0);
+        const active = hasChildren ? false : isRouteActive(item.href);
+        const parentHighlighted = hasChildren && isRouteActive(item.href);
         const Icon = item.icon;
         const dynamicBadge =
           item.href === "/store/orders" && newOrdersCount > 0
             ? String(newOrdersCount)
             : item.href === "/accounting/team" && pendingInvitesCount > 0
               ? String(pendingInvitesCount)
-              : item.badge;
+              : item.href === "/store/products" && lowStockCount > 0
+                ? "i"
+                : item.badge;
         const hasAlertDot =
           (item.href === "/store/orders" && newOrdersCount > 0) ||
-          (item.href === "/accounting/team" && pendingInvitesCount > 0);
+          (item.href === "/accounting/team" && pendingInvitesCount > 0) ||
+          (item.href === "/store/products" && lowStockCount > 0);
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            title={collapsed ? item.label : undefined}
-            className={`relative flex items-center ${
-              collapsed ? "justify-center px-2" : "justify-between px-2.5"
-            } py-2 text-xs font-medium rounded-[2px] transition-all duration-150 active:scale-[0.98] ${
-              active
-                ? "bg-[#6B5B7B] text-white shadow-xs"
-                : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40"
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <span className="relative shrink-0">
-                <Icon className="w-4 h-4" />
-                {collapsed && hasAlertDot && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#F2C14E]" />
-                )}
-              </span>
-              {!collapsed && <span className="truncate">{item.label}</span>}
-            </span>
-            {!collapsed && dynamicBadge && (
-              <span
-                className={`px-1.5 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider rounded-[2px] shrink-0 ${
-                  active || item.href === "/store/orders" || item.href === "/accounting/team"
-                    ? "bg-[#F2C14E] text-[#28282E]"
-                    : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
+          <div key={item.href} className="space-y-0.5">
+            {hasChildren ? (
+              <button
+                type="button"
+                onClick={() => setAccountingExpanded((v) => !v)}
+                className={`w-full relative flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-[2px] transition-all duration-150 cursor-pointer ${
+                  parentHighlighted
+                    ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40"
                 }`}
               >
-                {dynamicBadge}
-              </span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                    accountingExpanded ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            ) : (
+              <Link
+                href={item.href}
+                onClick={onNavigate}
+                title={collapsed ? item.label : undefined}
+                className={`relative flex items-center ${
+                  collapsed ? "justify-center px-2" : "justify-between px-2.5"
+                } py-2 text-xs font-medium rounded-[2px] transition-all duration-150 active:scale-[0.98] ${
+                  active
+                    ? "bg-[#6B5B7B] text-white shadow-xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40"
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="relative shrink-0">
+                    <Icon className="w-4 h-4" />
+                    {collapsed && hasAlertDot && (
+                      <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#F2C14E]" />
+                    )}
+                  </span>
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!collapsed && dynamicBadge && (
+                  <span
+                    title={
+                      item.href === "/store/products" && lowStockCount > 0
+                        ? `${lowStockCount} product${lowStockCount === 1 ? "" : "s"} low on stock`
+                        : undefined
+                    }
+                    className={`px-1.5 py-0.5 text-[10px] font-mono font-medium tracking-wider rounded-[2px] shrink-0 ${
+                      item.href === "/store/products" && lowStockCount > 0
+                        ? "bg-[#F2C14E] text-[#28282E] font-bold lowercase"
+                        : active || item.href === "/store/orders" || item.href === "/accounting/team"
+                          ? "bg-[#F2C14E] text-[#28282E] uppercase"
+                          : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] uppercase"
+                    }`}
+                  >
+                    {dynamicBadge}
+                  </span>
+                )}
+              </Link>
             )}
-          </Link>
+
+            {hasChildren && accountingExpanded && item.children && (
+              <div className="ml-4 pl-2.5 border-l border-[var(--border-subtle)] space-y-0.5 py-0.5">
+                {item.children.map((child) => {
+                  const childActive = isChildActive(child.href);
+                  return (
+                    <Link
+                      key={child.href}
+                      href={child.href}
+                      onClick={onNavigate}
+                      className={`block px-2 py-1.5 text-[11px] font-medium rounded-[2px] transition-colors ${
+                        childActive
+                          ? "bg-[#6B5B7B] text-white"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40"
+                      }`}
+                    >
+                      {child.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         );
       })}
     </nav>
@@ -436,7 +351,6 @@ export default function AppSidebar() {
           </button>
         </div>
 
-        {renderPerspectiveSwitcher(isCollapsed)}
         {renderNavLinks(isCollapsed)}
       </aside>
 
@@ -461,7 +375,6 @@ export default function AppSidebar() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {renderPerspectiveSwitcher(false)}
             {renderNavLinks(false, () => setMobileOpen(false))}
           </aside>
         </div>

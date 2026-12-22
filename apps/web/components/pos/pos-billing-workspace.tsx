@@ -231,14 +231,21 @@ export function PosBillingWorkspace() {
   const addToCart = useCallback((item: PosItemSummary) => {
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.item.id === item.id);
-      if (idx >= 0) {
-        return prev.map((c, i) =>
-          i === idx ? { ...c, quantity: Math.round((c.quantity + 1) * 1000) / 1000 } : c
+      const currentQty = idx >= 0 ? prev[idx].quantity : 0;
+      const nextQty = Math.round((currentQty + 1) * 1000) / 1000;
+      if (item.track_stock && nextQty > Math.max(0, item.stock_qty)) {
+        showToast(
+          item.stock_qty <= 0
+            ? `Warning: ${item.name} is out of stock (selling into negative stock).`
+            : `Warning: Only ${item.stock_qty} in stock for ${item.name}.`
         );
+      }
+      if (idx >= 0) {
+        return prev.map((c, i) => (i === idx ? { ...c, quantity: nextQty } : c));
       }
       return [...prev, { item, quantity: 1, unitPricePaise: item.sale_price_paise }];
     });
-  }, []);
+  }, [showToast]);
 
   const handleBarcodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -823,6 +830,16 @@ export function PosBillingWorkspace() {
                   ₹{fromPaise(c.unitPricePaise)} × {c.quantity} {c.item.unit}
                   {c.item.gst_rate > 0 ? ` (${c.item.gst_rate}% GST)` : ""}
                 </p>
+                {c.item.track_stock && c.quantity > Math.max(0, c.item.stock_qty) ? (
+                  <p className="text-[10px] text-[#B8891B] font-medium flex items-center gap-1 mt-0.5">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>
+                      {c.item.stock_qty <= 0
+                        ? "Out of stock (negative stock)"
+                        : `Only ${c.item.stock_qty} in stock`}
+                    </span>
+                  </p>
+                ) : null}
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -843,7 +860,24 @@ export function PosBillingWorkspace() {
                 >
                   <Minus className="w-3 h-3" />
                 </button>
-                <span className="w-8 text-center text-xs font-mono">{c.quantity}</span>
+                <input
+                  type="number"
+                  min="0.001"
+                  step="any"
+                  aria-label={`Quantity for ${c.item.name}`}
+                  value={c.quantity}
+                  onChange={(e) => {
+                    const parsed = Number.parseFloat(e.target.value);
+                    if (!Number.isFinite(parsed) || parsed <= 0) return;
+                    const rounded = Math.round(parsed * 1000) / 1000;
+                    setCart((prev) =>
+                      prev.map((x) =>
+                        x.item.id === c.item.id ? { ...x, quantity: rounded } : x
+                      )
+                    );
+                  }}
+                  className="w-14 px-1.5 py-1 text-center text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
                 <button
                   type="button"
                   onClick={() => addToCart(c.item)}

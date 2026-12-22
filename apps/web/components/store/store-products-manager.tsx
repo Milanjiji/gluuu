@@ -18,7 +18,7 @@ import {
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import HsnSelect from "@/components/accounting/hsn-select";
 import { generateInternalEan13 } from "@/lib/accounting/pos-math";
-import { formatStorePriceInr } from "@/lib/store/store-math";
+import { computeLowStockStatus, formatStorePriceInr } from "@/lib/store/store-math";
 import { uploadImageWithProgress } from "@/lib/store/upload-client";
 
 const MAX_PHOTOS = 5;
@@ -37,6 +37,10 @@ interface StoreProductItem {
   track_stock: boolean;
   stock_qty: number;
   reorder_level?: number | null;
+  latest_intake_qty?: number | null;
+  is_low_stock?: boolean;
+  low_stock_threshold?: number | null;
+  is_auto_ten_percent?: boolean;
   is_active: boolean;
   image_url: string | null;
   image_urls?: string[];
@@ -236,6 +240,7 @@ export function StoreProductsManager() {
   const [editGst, setEditGst] = useState("18");
   const [editHsn, setEditHsn] = useState("");
   const [editBarcode, setEditBarcode] = useState("");
+  const [editTrackStock, setEditTrackStock] = useState(false);
   const [editReorderLevel, setEditReorderLevel] = useState("");
   const [editUnit, setEditUnit] = useState("pcs");
   const [editImages, setEditImages] = useState<string[]>([]);
@@ -475,6 +480,7 @@ export function StoreProductsManager() {
     setEditGst(String(item.gst_rate ?? 18));
     setEditHsn(item.hsn_code || "");
     setEditBarcode(item.barcode || "");
+    setEditTrackStock(Boolean(item.track_stock));
     setEditReorderLevel(
       item.reorder_level !== null && item.reorder_level !== undefined
         ? String(item.reorder_level)
@@ -524,10 +530,11 @@ export function StoreProductsManager() {
           gst_rate: editGst.trim() || "18",
           hsn_code: editHsn.trim() || null,
           barcode: editBarcode.trim() || null,
+          track_stock: editTrackStock,
           reorder_level:
-            editing.track_stock && editReorderLevel.trim() !== ""
+            editTrackStock && editReorderLevel.trim() !== ""
               ? editReorderLevel.trim()
-              : editing.track_stock
+              : editTrackStock
                 ? null
                 : undefined,
           unit: editUnit.trim() || "pcs",
@@ -547,6 +554,7 @@ export function StoreProductsManager() {
         prev.map((p) => (p.id === editing.id ? data.product! : p))
       );
       setEditing(null);
+      window.dispatchEvent(new Event("gluuu:invites-updated"));
       showToast("Product details saved.");
     } finally {
       setSavingEdit(false);
@@ -627,6 +635,16 @@ export function StoreProductsManager() {
               <tbody>
                 {products.map((item) => {
                   const { priceFormatted } = formatStorePriceInr(item.sale_price);
+                  const lowStatus = computeLowStockStatus({
+                    is_active: item.is_active,
+                    track_stock: item.track_stock,
+                    stock_qty: item.stock_qty,
+                    reorder_level: item.reorder_level ?? null,
+                    latest_intake_qty: item.latest_intake_qty ?? null,
+                  });
+                  const isLow = item.is_low_stock ?? lowStatus.isLowStock;
+                  const threshold = item.low_stock_threshold ?? lowStatus.thresholdQty;
+                  const isAutoTen = item.is_auto_ten_percent ?? lowStatus.isAutoTenPercent;
                   return (
                     <tr
                       key={item.id}
@@ -648,6 +666,12 @@ export function StoreProductsManager() {
                       </td>
                       <td className="py-2.5 px-4 font-medium text-[var(--text-main)]">
                         <div className="flex items-center gap-2">
+                          {isLow ? (
+                            <span
+                              className="w-2 h-2 rounded-full bg-[#F2C14E] shrink-0"
+                              title={`Low stock (${item.stock_qty} ${item.unit} left)`}
+                            />
+                          ) : null}
                           <span>{item.name}</span>
                           {!item.is_active ? (
                             <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
@@ -660,7 +684,34 @@ export function StoreProductsManager() {
                         {priceFormatted}
                       </td>
                       <td className="py-2.5 px-4 text-[var(--text-muted)]">
-                        {item.track_stock ? `${item.stock_qty} ${item.unit}` : "Not tracked"}
+                        {item.track_stock ? (
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={
+                                  isLow
+                                    ? "font-mono font-semibold text-[#B8891B]"
+                                    : "font-mono"
+                                }
+                              >
+                                {item.stock_qty} {item.unit}
+                              </span>
+                              {isLow ? (
+                                <span className="px-1.5 py-0.5 text-[10px] font-medium rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] text-[#28282E]">
+                                  Low stock
+                                </span>
+                              ) : null}
+                            </div>
+                            {threshold !== null && (
+                              <p className="text-[10px] text-[var(--text-faint)]">
+                                Alert ≤ {threshold}
+                                {isAutoTen ? " (10% of intake)" : ""}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          "Not tracked"
+                        )}
                       </td>
                       <td className="py-2.5 px-4">
                         <button
@@ -967,17 +1018,20 @@ export function StoreProductsManager() {
                     </div>
                     <div className="space-y-1">
                       <label className="block text-xs font-medium text-[var(--text-main)]">
-                        Low-stock alert level
+                        Low-stock alert threshold (optional)
                       </label>
                       <input
                         type="number"
                         step="0.001"
                         min="0"
-                        placeholder="Optional"
+                        placeholder="Auto 10% of intake"
                         value={addForm.reorder_level}
                         onChange={(e) => setAddForm((p) => ({ ...p, reorder_level: e.target.value }))}
                         className="w-full px-3 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none"
                       />
+                      <p className="text-[10px] text-[var(--text-muted)]">
+                        Leave blank to auto-alert at 10% of intake qty.
+                      </p>
                     </div>
                   </div>
 
@@ -1172,20 +1226,42 @@ export function StoreProductsManager() {
                 </div>
               </div>
 
-              {editing.track_stock && (
-                <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[var(--text-main)]">Track stock</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editTrackStock}
+                  onClick={() => setEditTrackStock((v) => !v)}
+                  className={`w-9 h-5 rounded-[2px] p-0.5 transition-colors cursor-pointer ${
+                    editTrackStock ? "bg-[#6B5B7B]" : "bg-[var(--border-subtle)]"
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-[2px] bg-white transition-transform ${
+                      editTrackStock ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {editTrackStock && (
+                <div className="space-y-1 p-3 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
-                    Low-stock alert level (current stock: {editing.stock_qty})
+                    Low-stock alert threshold (current stock: {editing.stock_qty} {editing.unit})
                   </label>
                   <input
                     type="number"
                     step="0.001"
                     min="0"
-                    placeholder="Optional"
+                    placeholder="Auto 10% of intake"
                     value={editReorderLevel}
                     onChange={(e) => setEditReorderLevel(e.target.value)}
                     className="w-full px-3 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
                   />
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    Leave blank to automatically alert when stock drops to 10% of your latest intake.
+                  </p>
                 </div>
               )}
 

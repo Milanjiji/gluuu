@@ -8,6 +8,7 @@ import {
   Ban,
   Edit3,
   FileText,
+  IndianRupee,
   Plus,
   Search,
   Send,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import {
+  AccountingSelect,
   DeleteConfirmModal,
   InvoiceStatusBadge,
   type InvoiceStatus,
@@ -24,6 +26,7 @@ import {
   formatINR,
   formatIsoDate,
   isInvoiceOverdue,
+  localTodayIso,
 } from "@/components/accounting/format";
 import { fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 
@@ -88,6 +91,12 @@ export function InvoicesManager() {
   );
   const [deleting, setDeleting] = useState(false);
   const [markingSentId, setMarkingSentId] = useState<string | null>(null);
+  const [payTarget, setPayTarget] = useState<AccountingInvoiceRow | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payDate, setPayDate] = useState(localTodayIso());
+  const [payMethod, setPayMethod] = useState("upi");
+  const [payRef, setPayRef] = useState("");
+  const [recordingPay, setRecordingPay] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -314,6 +323,54 @@ export function InvoicesManager() {
     }
   };
 
+  const openQuickPay = (e: React.MouseEvent, inv: AccountingInvoiceRow) => {
+    e.stopPropagation();
+    const due = fromPaiseNumber(Math.max(0, toPaise(inv.total) - toPaise(inv.amount_paid)));
+    setPayTarget(inv);
+    setPayAmount(due > 0 ? String(due) : "");
+    setPayDate(localTodayIso());
+    setPayMethod("upi");
+    setPayRef("");
+  };
+
+  const handleQuickPaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payTarget || recordingPay) return;
+    const amt = Number(payAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.show({ title: "Enter a payment amount greater than 0", variant: "error" });
+      return;
+    }
+    setRecordingPay(true);
+    try {
+      const res = await fetch("/api/accounting/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "received",
+          contact_id: payTarget.contact_id,
+          invoice_id: payTarget.id,
+          amount: amt,
+          payment_date: payDate,
+          method: payMethod,
+          reference: payRef.trim() || null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        toast.show({ title: data.error || "Could not record payment", variant: "error" });
+        return;
+      }
+      toast.show({ title: `Payment recorded for ${payTarget.invoice_number}`, variant: "success" });
+      setPayTarget(null);
+      await reloadInvoices();
+    } catch {
+      toast.show({ title: "Unable to reach server", variant: "error" });
+    } finally {
+      setRecordingPay(false);
+    }
+  };
+
   return (
     <main className="max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Row */}
@@ -498,6 +555,19 @@ export function InvoicesManager() {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
+                          {canWrite &&
+                            (inv.status === "sent" || inv.status === "partially_paid") &&
+                            balanceDue > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => openQuickPay(e, inv)}
+                                className="px-2 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                title="Record Payment"
+                              >
+                                <IndianRupee className="w-3 h-3" />
+                                <span>Record Payment</span>
+                              </button>
+                            )}
                           {canSend && (
                             <button
                               type="button"
@@ -709,6 +779,111 @@ export function InvoicesManager() {
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
       />
+
+      {/* Quick Record Payment Modal */}
+      {payTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                  Record Payment — {payTarget.invoice_number}
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {payTarget.contact_name || "Customer"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayTarget(null)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickPaySubmit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Amount Received (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Payment Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Method
+                  </label>
+                  <AccountingSelect
+                    ariaLabel="Payment method"
+                    value={payMethod}
+                    onChange={setPayMethod}
+                    options={[
+                      { value: "upi", label: "UPI" },
+                      { value: "cash", label: "Cash" },
+                      { value: "bank_transfer", label: "Bank Transfer" },
+                      { value: "card", label: "Card" },
+                      { value: "cheque", label: "Cheque" },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Reference (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="UPI ref / cheque #"
+                    className="w-full px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayTarget(null)}
+                  className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recordingPay}
+                  className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {recordingPay ? "Saving..." : "Save Payment"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

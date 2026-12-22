@@ -46,7 +46,8 @@ export async function GET(request: Request) {
   if (!roleCheck.ok) return forbiddenResponse();
 
   const products = await listStoreProducts(authResult.businessId);
-  return NextResponse.json({ success: true, products });
+  const lowStockCount = products.filter((p) => p.is_low_stock).length;
+  return NextResponse.json({ success: true, products, lowStockCount });
 }
 
 export async function POST(request: Request) {

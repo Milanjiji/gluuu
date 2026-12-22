@@ -200,3 +200,43 @@ export function isAllowedSupabaseImageUrl(url: string | null | undefined): boole
     return false;
   }
 }
+
+export function computeLowStockStatus(params: {
+  is_active: boolean;
+  track_stock: boolean;
+  stock_qty: number;
+  reorder_level: number | null;
+  latest_intake_qty: number | null;
+}): {
+  isLowStock: boolean;
+  thresholdQty: number | null;
+  isAutoTenPercent: boolean;
+} {
+  if (!params.is_active || !params.track_stock) {
+    return { isLowStock: false, thresholdQty: null, isAutoTenPercent: false };
+  }
+  if (params.reorder_level !== null && Number.isFinite(params.reorder_level)) {
+    return {
+      isLowStock: params.stock_qty <= params.reorder_level,
+      thresholdQty: params.reorder_level,
+      isAutoTenPercent: false,
+    };
+  }
+  if (
+    params.latest_intake_qty !== null &&
+    Number.isFinite(params.latest_intake_qty) &&
+    params.latest_intake_qty > 0
+  ) {
+    const thresholdQty = Math.round(params.latest_intake_qty * 0.1 * 1000) / 1000;
+    return {
+      isLowStock: params.stock_qty <= thresholdQty,
+      thresholdQty,
+      isAutoTenPercent: true,
+    };
+  }
+  return {
+    isLowStock: params.stock_qty <= 0,
+    thresholdQty: 0,
+    isAutoTenPercent: false,
+  };
+}
