@@ -273,9 +273,10 @@ export async function applyBillStock(
     internal_number: string;
     status: string;
     bill_date: string;
+    grn_id: string | null;
     deleted_at: string | null;
   }>(
-    `SELECT id, bill_number, internal_number, status, bill_date::text AS bill_date, deleted_at
+    `SELECT id, bill_number, internal_number, status, bill_date::text AS bill_date, grn_id, deleted_at
      FROM accounting_bills
      WHERE id = $1 AND user_id = $2
      FOR UPDATE`,
@@ -283,9 +284,11 @@ export async function applyBillStock(
   );
   const bill = billRes.rows[0];
 
+  // If this bill was created from a GRN, stock was already added by the GRN.
   if (
     bill &&
     !bill.deleted_at &&
+    !bill.grn_id &&
     ["open", "partially_paid", "paid"].includes(bill.status)
   ) {
     const linesRes = await client.query<{
@@ -350,6 +353,113 @@ export async function applyBillStock(
           billId,
           bill.bill_date,
           `Bill ${bill.bill_number} (${bill.internal_number})`,
+        ]
+      );
+
+      await client.query(
+        `UPDATE accounting_items
+         SET last_purchase_price = $1::numeric(12,2), updated_at = NOW()
+         WHERE id = $2 AND user_id = $3`,
+        [line.unit_price, line.item_id, userId]
+      );
+    }
+  }
+
+  for (const itemId of affectedItems) {
+    input.affectedItemsOut?.add(itemId);
+    await recomputeItemStockQty(client, userId, itemId);
+  }
+}
+
+/**
+ * Applies or reverses stock-in movements for a Goods Received Note (GRN).
+ */
+export async function applyGrnStock(
+  client: PoolClient,
+  input: { userId: string; grnId: string; affectedItemsOut?: Set<string> }
+): Promise<void> {
+  const { userId, grnId } = input;
+
+  const prevRes = await client.query<{ item_id: string }>(
+    `SELECT DISTINCT item_id
+     FROM accounting_stock_movements
+     WHERE user_id = $1
+       AND source_type = 'grn'
+       AND source_id = $2
+       AND reversed_at IS NULL`,
+    [userId, grnId]
+  );
+  const affectedItems = new Set<string>(prevRes.rows.map((r) => r.item_id));
+
+  await client.query(
+    `UPDATE accounting_stock_movements
+     SET reversed_at = NOW()
+     WHERE user_id = $1
+       AND source_type = 'grn'
+       AND source_id = $2
+       AND reversed_at IS NULL`,
+    [userId, grnId]
+  );
+
+  const grnRes = await client.query<{
+    id: string;
+    grn_number: string;
+    challan_number: string | null;
+    status: string;
+    grn_date: string;
+    deleted_at: string | null;
+  }>(
+    `SELECT id, grn_number, challan_number, status, grn_date::text AS grn_date, deleted_at
+     FROM accounting_grns
+     WHERE id = $1 AND user_id = $2
+     FOR UPDATE`,
+    [grnId, userId]
+  );
+  const grn = grnRes.rows[0];
+
+  if (grn && !grn.deleted_at && grn.status !== "cancelled") {
+    const linesRes = await client.query<{
+      item_id: string | null;
+      quantity_received: string;
+      unit_price: string;
+      line_total: string;
+    }>(
+      `SELECT l.item_id,
+              l.quantity_received::numeric(12,3)::text AS quantity_received,
+              l.unit_price::numeric(12,2)::text AS unit_price,
+              l.line_total::numeric(12,2)::text AS line_total
+       FROM accounting_grn_items l
+       INNER JOIN accounting_items i
+         ON i.id = l.item_id AND i.user_id = $2
+       WHERE l.grn_id = $1
+         AND l.deleted_at IS NULL
+         AND l.item_id IS NOT NULL
+         AND i.track_stock = TRUE`,
+      [grnId, userId]
+    );
+
+    for (const line of linesRes.rows) {
+      if (!line.item_id) continue;
+      affectedItems.add(line.item_id);
+
+      const valuePaise = toPaise(line.line_total ?? "0");
+      const unitCostPaise = toPaise(line.unit_price ?? "0");
+
+      await client.query(
+        `INSERT INTO accounting_stock_movements (
+           user_id, item_id, qty_change, value_paise, unit_cost_paise,
+           source_type, source_id, movement_date, note
+         )
+         VALUES ($1, $2, $3::numeric(12,3), $4::bigint, $5::bigint, 'grn', $6, $7::date, $8)`,
+        [
+          userId,
+          line.item_id,
+          line.quantity_received,
+          String(valuePaise),
+          String(unitCostPaise),
+          grnId,
+          grn.grn_date,
+          `GRN ${grn.grn_number}${grn.challan_number ? ` (Challan ${grn.challan_number})` : ""}`,
         ]
       );
 

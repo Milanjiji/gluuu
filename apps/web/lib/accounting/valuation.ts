@@ -28,7 +28,8 @@ export interface ReplayMovementInput {
     | "opening"
     | "bill"
     | "credit_note"
-    | "vendor_credit";
+    | "vendor_credit"
+    | "grn";
   source_id: string | null;
   movement_date: string;
   created_at: string;
@@ -44,7 +45,8 @@ export interface ReplayedMovement {
     | "opening"
     | "bill"
     | "credit_note"
-    | "vendor_credit";
+    | "vendor_credit"
+    | "grn";
   source_id: string | null;
   movement_date: string;
   qty_milli: number;

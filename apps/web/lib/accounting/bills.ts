@@ -25,6 +25,7 @@ export interface CreateBillTxInput {
   discount_type: "flat" | "percent";
   notes?: string | null;
   purchase_order_id?: string | null;
+  grn_id?: string | null;
   items: Array<{
     item_id?: string | null;
     expense_account_id?: string | null;
@@ -224,20 +225,22 @@ export async function createBillInTx(
     is_inter_state: isInterState,
   });
 
+  const grnId = d.grn_id ?? null;
+
   const billRes = await client.query<{ id: string; [key: string]: unknown }>(
     `INSERT INTO accounting_bills (
        user_id, contact_id, bill_number, internal_number, status,
        bill_date, due_date, place_of_supply, vendor_gstin_snapshot,
        is_inter_state, subtotal, discount, discount_type,
        taxable_total, cgst_total, sgst_total, igst_total,
-       tax_total, total, amount_paid, notes, purchase_order_id
+       tax_total, total, amount_paid, notes, purchase_order_id, grn_id
      )
      VALUES (
        $1, $2, $3, $4, $5,
        $6::date, $7::date, $8, $9,
        $10, $11::numeric, $12::numeric, $13,
        $14::numeric, $15::numeric, $16::numeric, $17::numeric,
-       $18::numeric, $19::numeric, 0, $20, $21
+       $18::numeric, $19::numeric, 0, $20, $21, $22
      )
      RETURNING *`,
     [
@@ -262,6 +265,7 @@ export async function createBillInTx(
       computed.total,
       d.notes ?? null,
       purchaseOrderId,
+      grnId,
     ]
   );
   const bill = billRes.rows[0];
@@ -325,6 +329,7 @@ export async function createBillInTx(
       vendorName: contact.name,
       computed,
       lineMeta,
+      isFromGrn: Boolean(grnId),
       createdBy: audit ? audit.actorUserId : userId,
     });
     if (posting) {

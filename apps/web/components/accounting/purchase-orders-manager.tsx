@@ -8,6 +8,7 @@ import {
   Eye,
   FileCheck2,
   Loader2,
+  PackageCheck,
   Plus,
   Printer,
   Search,
@@ -49,6 +50,7 @@ export function PurchaseOrdersManager() {
 
   const [orders, setOrders] = useState<PurchaseOrderListRow[]>([]);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [grnReceivingId, setGrnReceivingId] = useState<string | null>(null);
   const [settings, setSettings] = useState<PoBusinessSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -152,6 +154,69 @@ export function PurchaseOrdersManager() {
       router.push(`/accounting/bills/${data.bill.id}`);
     } finally {
       setConvertingId(null);
+    }
+  };
+
+  const handleReceiveGrn = async (po: PurchaseOrderListRow) => {
+    if (grnReceivingId || convertingId) return;
+    setGrnReceivingId(po.id);
+    try {
+      const detailRes = await fetch(`/api/accounting/purchase-orders/${po.id}`, {
+        cache: "no-store",
+      });
+      const detailData = (await detailRes.json().catch(() => ({}))) as {
+        order?: { contact_id?: string };
+        lines?: Array<{
+          id: string;
+          item_id?: string | null;
+          description: string;
+          hsn_code?: string | null;
+          quantity: string | number;
+          unit_price: string | number;
+          invoiced_qty?: string | number;
+        }>;
+        error?: string;
+      };
+      if (!detailRes.ok || !detailData.order?.contact_id || !Array.isArray(detailData.lines)) {
+        toast.show({ title: detailData.error || "Could not load PO items", variant: "error" });
+        return;
+      }
+      const grnLines = detailData.lines
+        .map((l) => ({
+          purchase_order_item_id: l.id,
+          item_id: l.item_id ?? null,
+          description: l.description,
+          hsn_code: l.hsn_code ?? null,
+          quantity_received: Math.max(0, Number(l.quantity) - Number(l.invoiced_qty ?? 0)),
+          unit_price: Number(l.unit_price),
+        }))
+        .filter((l) => l.quantity_received > 0);
+      if (grnLines.length === 0) {
+        toast.show({ title: "No remaining items to receive on this PO.", variant: "error" });
+        return;
+      }
+      const res = await fetch("/api/accounting/grns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contact_id: detailData.order.contact_id,
+          purchase_order_id: po.id,
+          grn_date: new Date().toISOString().slice(0, 10),
+          lines: grnLines,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        grn?: { id: string; grn_number: string };
+        error?: string;
+      };
+      if (!res.ok || !data.grn) {
+        toast.show({ title: data.error || "Could not create GRN", variant: "error" });
+        return;
+      }
+      toast.show({ title: `GRN ${data.grn.grn_number} recorded — stock updated.` });
+      router.push(`/accounting/grns/${data.grn.id}`);
+    } finally {
+      setGrnReceivingId(null);
     }
   };
 
@@ -294,31 +359,46 @@ export function PurchaseOrdersManager() {
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         {canEdit && po.status === "confirmed" && (
-                          <button
-                            type="button"
-                            disabled={convertingId === po.id}
-                            onClick={() => void handleReceiveAndBill(po)}
-                            className="px-2.5 py-1 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <FileCheck2 className="w-3 h-3" />
-                            <span>
-                              {convertingId === po.id ? "Creating..." : "Receive & Create Bill"}
-                            </span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={grnReceivingId === po.id || convertingId === po.id}
+                              onClick={() => void handleReceiveGrn(po)}
+                              className="px-2.5 py-1 rounded-[2px] border border-[#6B5B7B] bg-[#F4F0F7] dark:bg-[#2C2535] text-[#6B5B7B] dark:text-[#C5B3D9] hover:bg-[#6B5B7B] hover:text-white font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <PackageCheck className="w-3 h-3" />
+                              <span>
+                                {grnReceivingId === po.id ? "Receiving..." : "Receive Goods (GRN)"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={convertingId === po.id || grnReceivingId === po.id}
+                              onClick={() => void handleReceiveAndBill(po)}
+                              className="px-2.5 py-1 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <FileCheck2 className="w-3 h-3" />
+                              <span>
+                                {convertingId === po.id ? "Creating..." : "Receive & Create Bill"}
+                              </span>
+                            </button>
+                          </>
                         )}
                         <Link
                           href={`/accounting/purchase-orders/${po.id}`}
-                          className="px-2 py-1 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[11px] inline-flex items-center gap-1"
+                          title="View PO"
+                          aria-label="View PO"
+                          className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-main)] inline-flex items-center justify-center"
                         >
-                          <Eye className="w-3 h-3" />
-                          <span>View Doc</span>
+                          <Eye className="w-3.5 h-3.5" />
                         </Link>
                         <Link
                           href={`/accounting/purchase-orders/${po.id}/print`}
-                          className="px-2 py-1 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[11px] inline-flex items-center gap-1"
+                          title="Print PO"
+                          aria-label="Print PO"
+                          className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-main)] inline-flex items-center justify-center"
                         >
-                          <Printer className="w-3 h-3" />
-                          <span>Print</span>
+                          <Printer className="w-3.5 h-3.5" />
                         </Link>
                       </div>
                     </td>

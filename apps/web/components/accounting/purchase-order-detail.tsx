@@ -9,7 +9,9 @@ import {
   Edit3,
   FileCheck2,
   Loader2,
+  PackageCheck,
   Printer,
+  X,
   XCircle,
 } from "lucide-react";
 import { formatINR } from "@/components/accounting/format";
@@ -23,6 +25,7 @@ import { useToast } from "@/components/ui/toast-provider";
 
 interface PoDetailOrder {
   id: string;
+  contact_id: string;
   order_number: string;
   status: string;
   order_date: string;
@@ -51,6 +54,7 @@ interface PoDetailOrder {
 
 interface PoDetailLine {
   id: string;
+  item_id?: string | null;
   description: string;
   hsn_code: string | null;
   quantity: string | number;
@@ -100,6 +104,12 @@ export function PurchaseOrderDetail({
 
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
+  const [showGrnModal, setShowGrnModal] = useState(false);
+  const [grnChallan, setGrnChallan] = useState("");
+  const [grnDate, setGrnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [grnNotes, setGrnNotes] = useState("");
+  const [grnQtys, setGrnQtys] = useState<Record<string, string>>({});
+  const [submittingGrn, setSubmittingGrn] = useState(false);
   const [order, setOrder] = useState<PoDetailOrder | null>(null);
   const [lines, setLines] = useState<PoDetailLine[]>([]);
   const [settings, setSettings] = useState<PoBusinessSettings | null>(null);
@@ -336,15 +346,36 @@ export function PurchaseOrderDetail({
           )}
 
           {canEdit && order.status === "confirmed" && (
-            <button
-              type="button"
-              disabled={acting}
-              onClick={() => void handleConvertToBill()}
-              className="px-3.5 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <FileCheck2 className="w-3.5 h-3.5" />
-              <span>Receive &amp; Create Bill</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={acting}
+                onClick={() => {
+                  const init: Record<string, string> = {};
+                  for (const ln of lines) {
+                    init[ln.id] = String(ln.quantity);
+                  }
+                  setGrnQtys(init);
+                  setGrnChallan("");
+                  setGrnDate(new Date().toISOString().slice(0, 10));
+                  setGrnNotes("");
+                  setShowGrnModal(true);
+                }}
+                className="px-3.5 py-1.5 rounded-[2px] border border-[#6B5B7B] bg-[#F4F0F7] dark:bg-[#2C2535] text-[#6B5B7B] dark:text-[#C5B3D9] hover:bg-[#6B5B7B] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <PackageCheck className="w-3.5 h-3.5" />
+                <span>Receive Goods (GRN)</span>
+              </button>
+              <button
+                type="button"
+                disabled={acting}
+                onClick={() => void handleConvertToBill()}
+                className="px-3.5 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <FileCheck2 className="w-3.5 h-3.5" />
+                <span>Receive &amp; Create Bill</span>
+              </button>
+            </>
           )}
 
           {canEdit && order.status === "draft" && (
@@ -703,6 +734,177 @@ export function PurchaseOrderDetail({
           </div>
         );
       })()}
+
+      {showGrnModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden">
+          <div className="w-full max-w-2xl rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Receive Goods (GRN) — {order.order_number}
+                </h2>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Adds stock immediately without waiting for the supplier bill. You can create the bill from this GRN later.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGrnModal(false)}
+                className="p-1 rounded-[2px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const payloadLines = lines
+                  .map((ln) => ({
+                    purchase_order_item_id: ln.id,
+                    item_id: ln.item_id ?? null,
+                    description: ln.description,
+                    hsn_code: ln.hsn_code ?? null,
+                    quantity_received: Number(grnQtys[ln.id] ?? 0),
+                    unit_price: Number(ln.unit_price),
+                  }))
+                  .filter((ln) => Number.isFinite(ln.quantity_received) && ln.quantity_received > 0);
+                if (payloadLines.length === 0) {
+                  toast.show({
+                    title: "Enter a positive received quantity for at least one item",
+                    variant: "error",
+                  });
+                  return;
+                }
+                setSubmittingGrn(true);
+                try {
+                  const res = await fetch("/api/accounting/grns", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      contact_id: order.contact_id,
+                      purchase_order_id: order.id,
+                      challan_number: grnChallan.trim() || null,
+                      grn_date: grnDate,
+                      notes: grnNotes.trim() || null,
+                      lines: payloadLines,
+                    }),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as {
+                    error?: string;
+                    grn?: { id: string; grn_number: string };
+                  };
+                  if (!res.ok || !data.grn) {
+                    throw new Error(data.error ?? "Failed to create GRN");
+                  }
+                  toast.show({ title: `GRN ${data.grn.grn_number} recorded — stock updated` });
+                  setShowGrnModal(false);
+                  router.push(`/accounting/grns/${data.grn.id}`);
+                } catch (err) {
+                  toast.show({
+                    title: err instanceof Error ? err.message : "Failed to create GRN",
+                    variant: "error",
+                  });
+                } finally {
+                  setSubmittingGrn(false);
+                }
+              }}
+              className="p-4 space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    GRN Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={grnDate}
+                    onChange={(e) => setGrnDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)] outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                    Supplier Challan / Delivery Note #
+                  </label>
+                  <input
+                    type="text"
+                    value={grnChallan}
+                    onChange={(e) => setGrnChallan(e.target.value)}
+                    placeholder="Optional delivery challan number"
+                    className="w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)] outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+              </div>
+
+              <div className="border border-[var(--border-subtle)] rounded-[2px] overflow-x-auto max-h-64 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    <tr>
+                      <th className="text-left px-3 py-2 font-medium">Item</th>
+                      <th className="text-right px-3 py-2 font-medium">Ordered</th>
+                      <th className="text-right px-3 py-2 font-medium w-32">Qty Received</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {lines.map((ln) => (
+                      <tr key={ln.id}>
+                        <td className="px-3 py-2 text-[var(--text-primary)]">{ln.description}</td>
+                        <td className="px-3 py-2 text-right font-mono text-[var(--text-secondary)]">
+                          {ln.quantity}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            value={grnQtys[ln.id] ?? ""}
+                            onChange={(e) =>
+                              setGrnQtys((prev) => ({ ...prev, [ln.id]: e.target.value }))
+                            }
+                            className="w-24 px-2 py-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-right font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[#6B5B7B]"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                  Notes
+                </label>
+                <input
+                  type="text"
+                  value={grnNotes}
+                  onChange={(e) => setGrnNotes(e.target.value)}
+                  placeholder="Optional inspection or receiving remarks"
+                  className="w-full px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => setShowGrnModal(false)}
+                  className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] hover:border-[#6B5B7B] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingGrn}
+                  className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {submittingGrn && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Confirm Receipt &amp; Update Stock</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

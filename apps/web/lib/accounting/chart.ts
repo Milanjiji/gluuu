@@ -55,6 +55,7 @@ export const SYSTEM_KEYS = {
   TDS_RECEIVABLE: "tds_receivable",
   VENDOR_ADVANCES: "vendor_advances",
   ACCOUNTS_PAYABLE: "accounts_payable",
+  GRNI: "grni",
   GST_OUTPUT_CGST: "gst_output_cgst",
   GST_OUTPUT_SGST: "gst_output_sgst",
   GST_OUTPUT_IGST: "gst_output_igst",
@@ -106,6 +107,7 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccountSeed[] = [
   { code: "1500", name: "Advances to Vendors", type: "asset", subtype: "advance", system_key: SYSTEM_KEYS.VENDOR_ADVANCES },
   // Liabilities
   { code: "2000", name: "Accounts Payable", type: "liability", subtype: "payable", system_key: SYSTEM_KEYS.ACCOUNTS_PAYABLE },
+  { code: "2050", name: "Goods Received Not Billed", type: "liability", subtype: "other", system_key: SYSTEM_KEYS.GRNI },
   { code: "2100", name: "GST Output CGST", type: "liability", subtype: "tax", system_key: SYSTEM_KEYS.GST_OUTPUT_CGST },
   { code: "2110", name: "GST Output SGST", type: "liability", subtype: "tax", system_key: SYSTEM_KEYS.GST_OUTPUT_SGST },
   { code: "2120", name: "GST Output IGST", type: "liability", subtype: "tax", system_key: SYSTEM_KEYS.GST_OUTPUT_IGST },

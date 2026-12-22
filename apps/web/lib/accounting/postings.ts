@@ -81,6 +81,7 @@ export function buildBillPosting(params: {
   vendorName: string;
   computed: ComputedInvoicePaise;
   lineMeta: BillPostingLineMeta[];
+  isFromGrn?: boolean;
   createdBy?: string | null;
 }): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
   const { computed, lineMeta } = params;
@@ -128,7 +129,7 @@ export function buildBillPosting(params: {
   const lines: PostLineInput[] = [];
   if (inventoryDebitPaise > 0) {
     lines.push({
-      systemKey: SYSTEM_KEYS.INVENTORY,
+      systemKey: params.isFromGrn ? SYSTEM_KEYS.GRNI : SYSTEM_KEYS.INVENTORY,
       debitPaise: inventoryDebitPaise,
     });
   }
@@ -174,6 +175,34 @@ export function buildBillPosting(params: {
     voucherType: "purchase",
     createdBy: params.createdBy,
     lines,
+  };
+}
+
+export function buildGrnPosting(params: {
+  grnNumber: string;
+  grnDate: string;
+  contactId: string;
+  vendorName: string;
+  totalPaise: number;
+  createdBy?: string | null;
+}): Omit<PostEntryInput, "userId" | "sourceType" | "sourceId"> | null {
+  if (params.totalPaise <= 0) return null;
+  return {
+    entryDate: params.grnDate,
+    narration: `GRN ${params.grnNumber} from ${params.vendorName}`,
+    voucherType: "journal",
+    createdBy: params.createdBy,
+    lines: [
+      {
+        systemKey: SYSTEM_KEYS.INVENTORY,
+        debitPaise: params.totalPaise,
+      },
+      {
+        systemKey: SYSTEM_KEYS.GRNI,
+        creditPaise: params.totalPaise,
+        contactId: params.contactId,
+      },
+    ],
   };
 }
 

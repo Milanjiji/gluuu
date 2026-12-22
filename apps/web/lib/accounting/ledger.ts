@@ -23,6 +23,7 @@ export const LEDGER_SOURCE_TYPES = [
   "stock_adjustment",
   "opening_stock",
   "stock_return",
+  "grn",
 ] as const;
 
 export type LedgerSourceType = (typeof LEDGER_SOURCE_TYPES)[number];

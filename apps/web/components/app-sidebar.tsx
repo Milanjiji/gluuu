@@ -65,6 +65,7 @@ const ACCOUNTING_SUB_ITEMS: Array<{ href: string; label: string }> = [
   { href: "/accounting/invoices", label: "Invoices" },
   { href: "/accounting/bills", label: "Bills" },
   { href: "/accounting/purchase-orders", label: "Purchase Orders" },
+  { href: "/accounting/grns", label: "Goods Received (GRN)" },
   { href: "/accounting/expenses", label: "Expenses" },
   { href: "/accounting/payments", label: "Payments" },
   { href: "/accounting/customers", label: "Customers & Vendors" },
