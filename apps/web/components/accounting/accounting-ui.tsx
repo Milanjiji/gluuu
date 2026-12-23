@@ -118,7 +118,16 @@ export function AccountingSelect<T extends string>({
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full mt-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-lg p-1 z-50 animate-pop-in space-y-0.5 max-h-52 overflow-y-auto"
+          onWheel={(e) => {
+            const el = e.currentTarget;
+            const atTop = el.scrollTop <= 0 && e.deltaY < 0;
+            const atBottom =
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 1 && e.deltaY > 0;
+            if (atTop || atBottom || el.scrollHeight <= el.clientHeight) {
+              e.preventDefault();
+            }
+          }}
+          className="absolute left-0 right-0 top-full mt-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-lg p-1 z-50 animate-pop-in space-y-0.5 max-h-52 overflow-y-auto overscroll-contain"
         >
           {options.map((opt) => {
             const selected = opt.value === value;

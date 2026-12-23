@@ -31,6 +31,8 @@ const createItemSchema = z.object({
   gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional().default(18),
   hsn_code: optionalTrimmedString,
   barcode: z.string().trim().max(64).nullable().optional(),
+  sku: z.string().trim().max(64).nullable().optional(),
+  bin_location: z.string().trim().max(80).nullable().optional(),
   track_stock: z.boolean().optional().default(false),
   stock_qty: z.union([z.number().finite(), z.string().trim().min(1)]).optional().default(0),
   reorder_level: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
@@ -79,7 +81,7 @@ export async function GET(request: Request) {
     params.push(`%${search}%`);
     const idx = params.length;
     conditions.push(
-      `(name ILIKE $${idx} OR COALESCE(description, '') ILIKE $${idx} OR COALESCE(hsn_code, '') ILIKE $${idx})`
+      `(name ILIKE $${idx} OR COALESCE(description, '') ILIKE $${idx} OR COALESCE(hsn_code, '') ILIKE $${idx} OR COALESCE(sku, '') ILIKE $${idx} OR COALESCE(barcode, '') ILIKE $${idx} OR COALESCE(bin_location, '') ILIKE $${idx})`
     );
   }
 

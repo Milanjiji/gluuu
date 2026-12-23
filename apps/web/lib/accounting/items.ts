@@ -27,6 +27,8 @@ export interface CreateItemInput {
   gst_rate?: number | string;
   hsn_code?: string | null;
   barcode?: string | null;
+  sku?: string | null;
+  bin_location?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
   reorder_level?: number | string | null;
@@ -50,6 +52,8 @@ export interface UpdateItemInput {
   gst_rate?: number | string;
   hsn_code?: string | null;
   barcode?: string | null;
+  sku?: string | null;
+  bin_location?: string | null;
   track_stock?: boolean;
   stock_qty?: number | string;
   reorder_level?: number | string | null;
@@ -194,6 +198,20 @@ export async function createAccountingItemInTx(
     }
   }
 
+  const cleanSku = d.sku?.trim() || null;
+  if (cleanSku) {
+    const skuDup = await client.query<{ id: string }>(
+      `SELECT id FROM accounting_items
+       WHERE user_id = $1 AND lower(sku) = lower($2) AND deleted_at IS NULL
+       LIMIT 1`,
+      [userId, cleanSku]
+    );
+    if (skuDup.rows[0]) {
+      throw new ItemError("An active item with this SKU already exists.", 409);
+    }
+  }
+  const cleanBinLocation = d.bin_location?.trim() || null;
+
   const reorderLevelNum =
     d.reorder_level !== undefined && d.reorder_level !== null && String(d.reorder_level).trim() !== ""
       ? Number(d.reorder_level)
@@ -206,11 +224,11 @@ export async function createAccountingItemInTx(
   const res = await client.query(
     `INSERT INTO accounting_items (
        user_id, name, description, type, unit, sale_price,
-       purchase_price, wholesale_price, opening_unit_cost, gst_rate, hsn_code, barcode,
+       purchase_price, wholesale_price, opening_unit_cost, gst_rate, hsn_code, barcode, sku, bin_location,
        track_stock, stock_qty, reorder_level, is_active,
        image_url, image_urls, shop_description, show_in_store, store_sort
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, 0, $14, $15, $16, $17::text[], $18, $19, $20)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22)
      RETURNING *`,
     [
       userId,
@@ -225,6 +243,8 @@ export async function createAccountingItemInTx(
       gstRateStr,
       d.hsn_code ?? null,
       cleanBarcode,
+      cleanSku,
+      cleanBinLocation,
       trackStock,
       reorderLevelNum,
       isActive,
@@ -394,6 +414,24 @@ export async function updateAccountingItemInTx(
         }
       }
       pushField("barcode", nextBc);
+    }
+    if (d.sku !== undefined) {
+      const nextSku = d.sku?.trim() || null;
+      if (nextSku) {
+        const skuDup = await client.query<{ id: string }>(
+          `SELECT id FROM accounting_items
+           WHERE user_id = $1 AND lower(sku) = lower($2) AND id <> $3 AND deleted_at IS NULL
+           LIMIT 1`,
+          [userId, nextSku, itemId]
+        );
+        if (skuDup.rows[0]) {
+          throw new ItemError("An active item with this SKU already exists.", 409);
+        }
+      }
+      pushField("sku", nextSku);
+    }
+    if (d.bin_location !== undefined) {
+      pushField("bin_location", d.bin_location?.trim() || null);
     }
     if (d.track_stock !== undefined) pushField("track_stock", d.track_stock);
     if (d.reorder_level !== undefined) {

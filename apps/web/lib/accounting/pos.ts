@@ -37,6 +37,8 @@ export interface PosItemSummary {
   sale_price_paise: number;
   sale_price_formatted: string;
   barcode: string | null;
+  sku: string | null;
+  bin_location: string | null;
   in_stock: boolean;
   track_stock: boolean;
   stock_qty: number;
@@ -811,18 +813,18 @@ export async function lookupPosItems(
   let idx = 2;
 
   if (barcode) {
-    conds.push(`barcode = $${idx}`);
+    conds.push(`(barcode = $${idx} OR lower(sku) = lower($${idx}))`);
     params.push(barcode);
     idx++;
   } else if (q) {
-    conds.push(`(name ILIKE $${idx} OR barcode = $${idx + 1})`);
+    conds.push(`(name ILIKE $${idx} OR barcode = $${idx + 1} OR COALESCE(sku, '') ILIKE $${idx})`);
     params.push(`%${q}%`, q);
     idx += 2;
   }
 
   // Strictly select ONLY billing-safe columns (never purchase_price, opening_unit_cost, average_cost, last_purchase_price)
   const orderClause = q
-    ? `ORDER BY (barcode = $${idx - 1}) DESC, name ASC`
+    ? `ORDER BY (barcode = $${idx - 1} OR lower(COALESCE(sku, '')) = lower($${idx - 1})) DESC, name ASC`
     : `ORDER BY name ASC`;
 
   const res = await query<{
@@ -832,11 +834,13 @@ export async function lookupPosItems(
     sale_price: string | number;
     gst_rate: string | number;
     barcode: string | null;
+    sku: string | null;
+    bin_location: string | null;
     track_stock: boolean;
     stock_qty: string | number;
     image_url: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, track_stock, stock_qty, image_url
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url
      FROM accounting_items
      WHERE ${conds.join(" AND ")}
      ${orderClause}
@@ -854,6 +858,8 @@ export async function lookupPosItems(
       sale_price_paise: salePricePaise,
       sale_price_formatted: fromPaise(salePricePaise),
       barcode: r.barcode ?? null,
+      sku: r.sku ?? null,
+      bin_location: r.bin_location ?? null,
       in_stock: r.track_stock ? stockQty > 0 : true,
       track_stock: Boolean(r.track_stock),
       stock_qty: stockQty,

@@ -32,6 +32,8 @@ const patchProductSchema = z
     gst_rate: z.union([z.number().finite().min(0).max(100), z.string().trim().min(1)]).optional(),
     hsn_code: optionalTrimmedString,
     barcode: z.string().trim().max(64).nullable().optional(),
+    sku: z.string().trim().max(64).nullable().optional(),
+    bin_location: z.string().trim().max(80).nullable().optional(),
     unit: z.string().trim().min(1).max(30).optional(),
     image_url: z.string().trim().max(500).nullable().optional(),
     image_urls: z.array(z.string().trim().max(500)).max(5).nullable().optional(),

@@ -23,6 +23,7 @@ import {
 } from "@/components/accounting/accounting-ui";
 import { formatINR, localTodayIso } from "@/components/accounting/format";
 import HsnSelect from "@/components/accounting/hsn-select";
+import { suggestSkuFromName } from "@/lib/accounting/barcode";
 import { generateInternalEan13 } from "@/lib/accounting/pos-math";
 
 type ItemType = "product" | "service";
@@ -40,6 +41,8 @@ interface AccountingItem {
   gst_rate: number;
   hsn_code: string | null;
   barcode?: string | null;
+  sku?: string | null;
+  bin_location?: string | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -86,6 +89,8 @@ interface ItemFormState {
   gst_rate: "0" | "5" | "12" | "18" | "28";
   hsn_code: string;
   barcode: string;
+  sku: string;
+  bin_location: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -102,6 +107,8 @@ const EMPTY_FORM: ItemFormState = {
   gst_rate: "18",
   hsn_code: "",
   barcode: "",
+  sku: "",
+  bin_location: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -398,6 +405,8 @@ export function ItemsManager() {
       gst_rate: safeRate,
       hsn_code: item.hsn_code || "",
       barcode: item.barcode || "",
+      sku: item.sku || "",
+      bin_location: item.bin_location || "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -480,6 +489,8 @@ export function ItemsManager() {
         gst_rate: Number(form.gst_rate),
         hsn_code: form.hsn_code.trim() || null,
         barcode: form.barcode.trim() || null,
+        sku: form.sku.trim() || null,
+        bin_location: form.bin_location.trim() || null,
         reorder_level: form.track_stock && form.reorder_level.trim() !== "" ? form.reorder_level.trim() : null,
         track_stock: form.track_stock,
         stock_qty: stockQty,
@@ -716,6 +727,13 @@ export function ItemsManager() {
                           Inactive
                         </span>
                       )}
+                      {(item.sku || item.bin_location) && (
+                        <div className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)]">
+                          {item.sku ? `SKU: ${item.sku}` : ""}
+                          {item.sku && item.bin_location ? " · " : ""}
+                          {item.bin_location ? `Shelf: ${item.bin_location}` : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <ItemTypeBadge type={item.type} />
@@ -753,11 +771,11 @@ export function ItemsManager() {
                           </button>
                         )}
                         <Link
-            href="/accounting/items/labels"
-            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
-          >
-            Print labels
-          </Link>
+                          href={`/accounting/items/labels?itemId=${item.id}`}
+                          className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+                        >
+                          Print labels
+                        </Link>
 
           {canWrite && (
                           <>
@@ -1045,6 +1063,48 @@ export function ItemsManager() {
                         setForm((prev) => ({ ...prev, hsn_code: entry.code, gst_rate: rateStr }));
                       }
                     }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-medium text-[var(--text-main)]">
+                      SKU (optional)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm({ ...form, sku: suggestSkuFromName(form.name) })
+                      }
+                      className="text-[11px] font-medium text-[#6B5B7B] hover:underline cursor-pointer"
+                    >
+                      Generate SKU
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.sku}
+                    onChange={(e) =>
+                      setForm({ ...form, sku: e.target.value })
+                    }
+                    placeholder="e.g. TSH-POLO-BLU-M"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    Shelf / Bin Location (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.bin_location}
+                    onChange={(e) =>
+                      setForm({ ...form, bin_location: e.target.value })
+                    }
+                    placeholder="e.g. Aisle 2, Rack B"
+                    className="w-full px-3 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B]"
                   />
                 </div>
               </div>

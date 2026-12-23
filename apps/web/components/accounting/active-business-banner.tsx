@@ -44,7 +44,7 @@ export function ActiveBusinessBanner() {
   return (
     <div
       role="status"
-      className="shrink-0 border-b border-[#F2C14E]/50 bg-[#FEF9EC] dark:bg-[#2C2535] px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#28282E] dark:text-[var(--text-main)]"
+      className="print:hidden shrink-0 border-b border-[#F2C14E]/50 bg-[#FEF9EC] dark:bg-[#2C2535] px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#28282E] dark:text-[var(--text-main)]"
     >
       <div className="flex items-center gap-2 font-medium">
         <Building2 className="w-3.5 h-3.5 text-[#6B5B7B] shrink-0" />

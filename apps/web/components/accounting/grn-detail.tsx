@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, FileCheck2, Loader2, PackageCheck, X } from "lucide-react";
+import { ArrowLeft, FileCheck2, Loader2, PackageCheck, Printer, X } from "lucide-react";
 import { formatINR, localTodayIso } from "@/components/accounting/format";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { useToast } from "@/components/ui/toast-provider";
@@ -153,6 +153,13 @@ export function GrnDetail({ grnId }: { grnId: string }) {
         </div>
 
         <div className="flex items-center gap-2">
+          <Link
+            href={`/accounting/items/labels?grnId=${grn.id}`}
+            className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Labels</span>
+          </Link>
           {grn.purchase_order_id && (
             <Link
               href={`/accounting/purchase-orders/${grn.purchase_order_id}`}
