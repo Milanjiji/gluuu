@@ -3,9 +3,11 @@
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Check, Download, Loader2, Plus, Printer, Sliders, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Loader2, Plus, Printer, RefreshCw, Sliders, Trash2, X, Zap } from "lucide-react";
 import { encodeCode128B, suggestSkuFromName } from "@/lib/accounting/barcode";
 import { buildLabelsPdfBlob } from "@/lib/accounting/labels-pdf";
+import { qzClient } from "@/lib/accounting/qz-tray";
+import { buildTsplLabels, buildZplLabels } from "@/lib/accounting/thermal-print";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { useToast } from "@/components/ui/toast-provider";
 
@@ -263,6 +265,15 @@ function LabelsContent() {
   const [customMarginLeftMm, setCustomMarginLeftMm] = useState("6");
   const [customGapXMm, setCustomGapXMm] = useState("2");
   const [customGapYMm, setCustomGapYMm] = useState("2");
+
+  // Direct Thermal Print (QZ Tray) optional mode
+  const [directPrint, setDirectPrint] = useState(false);
+  const [qzConnected, setQzConnected] = useState(false);
+  const [qzPrinters, setQzPrinters] = useState<string[]>([]);
+  const [qzPrinter, setQzPrinter] = useState("");
+  const [qzLang, setQzLang] = useState<"tspl" | "zpl">("tspl");
+  const [qzBusy, setQzBusy] = useState(false);
+  const [qzError, setQzError] = useState<string | null>(null);
   const [showPrice, setShowPrice] = useState(false);
   const [showSku, setShowSku] = useState(true);
   const [showBin, setShowBin] = useState(true);
@@ -499,8 +510,105 @@ function LabelsContent() {
     window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
-  const handlePrint = () => {
+  const refreshQzPrinters = async () => {
+    setQzBusy(true);
+    setQzError(null);
+    try {
+      const printers = await qzClient.listPrinters();
+      setQzConnected(true);
+      setQzPrinters(printers);
+      if (printers.length > 0) {
+        setQzPrinter((prev) => (prev && printers.includes(prev) ? prev : printers[0]));
+      } else {
+        setQzError("No printers found on this computer.");
+      }
+    } catch (err) {
+      setQzConnected(false);
+      setQzError(
+        err instanceof Error
+          ? err.message
+          : "QZ Tray is not running. Start QZ Tray or turn off Direct Print."
+      );
+    } finally {
+      setQzBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        const savedEnabled = localStorage.getItem("gluuu_qz_enabled") === "1";
+        const savedPrinter = localStorage.getItem("gluuu_qz_printer") || "";
+        const savedLang = localStorage.getItem("gluuu_qz_lang");
+        if (savedPrinter) setQzPrinter(savedPrinter);
+        if (savedLang === "tspl" || savedLang === "zpl") setQzLang(savedLang);
+        if (savedEnabled) {
+          setDirectPrint(true);
+          void refreshQzPrinters();
+        }
+      } catch {}
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const handleToggleDirectPrint = () => {
+    const next = !directPrint;
+    setDirectPrint(next);
+    try {
+      localStorage.setItem("gluuu_qz_enabled", next ? "1" : "0");
+    } catch {}
+    if (next) {
+      void refreshQzPrinters();
+    } else {
+      setQzError(null);
+    }
+  };
+
+  const handlePrint = async () => {
     if (stickers.length === 0) return;
+    if (directPrint) {
+      if (!qzPrinter) {
+        toast.show({ title: "Select a thermal printer first", variant: "error" });
+        return;
+      }
+      setQzBusy(true);
+      setQzError(null);
+      try {
+        const rows =
+          activePreset.kind === "thermal"
+            ? thermalRows.map((r) => r.map((x) => x.item))
+            : (() => {
+                const chunked: LabelItem[][] = [];
+                for (let i = 0; i < stickers.length; i += activePreset.cols) {
+                  chunked.push(stickers.slice(i, i + activePreset.cols).map((x) => x.item));
+                }
+                return chunked;
+              })();
+        const tLayout = {
+          cols: activePreset.cols,
+          widthMm: activePreset.widthMm,
+          heightMm: activePreset.heightMm,
+          gapXMm: activePreset.gapXMm ?? 2,
+          gapYMm: activePreset.gapYMm ?? 2,
+          showPrice,
+          showSku,
+          showBin,
+        };
+        const raw =
+          qzLang === "zpl" ? buildZplLabels(rows, tLayout) : buildTsplLabels(rows, tLayout);
+        await qzClient.printRaw(qzPrinter, raw);
+        toast.show({
+          title: `Sent ${stickers.length} ${stickers.length === 1 ? "label" : "labels"} directly to ${qzPrinter}`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Direct print failed";
+        setQzError(msg);
+        toast.show({ title: msg, variant: "error" });
+      } finally {
+        setQzBusy(false);
+      }
+      return;
+    }
     window.print();
   };
 
@@ -534,14 +642,17 @@ function LabelsContent() {
           </button>
           <button
             type="button"
-            disabled={stickers.length === 0}
-            onClick={handlePrint}
+            disabled={stickers.length === 0 || qzBusy}
+            onClick={() => void handlePrint()}
             className="px-3.5 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <Printer className="w-3.5 h-3.5" />
+            {qzBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
             <span>
-              Print {stickers.length} {stickers.length === 1 ? "Label" : "Labels"}
-              {activePreset.kind === "a4" && a4Pages.length > 0 ? ` (${a4Pages.length} A4)` : ""}
+              {directPrint ? "Direct Print" : "Print"} {stickers.length}{" "}
+              {stickers.length === 1 ? "Label" : "Labels"}
+              {!directPrint && activePreset.kind === "a4" && a4Pages.length > 0
+                ? ` (${a4Pages.length} A4)`
+                : ""}
             </span>
           </button>
         </div>
@@ -646,6 +757,113 @@ function LabelsContent() {
             <strong>Margins = None / Minimum</strong> so stickers align with pre-cut A4 sheets.
           </p>
         )}
+
+        {/* Direct Thermal Print (QZ Tray) Toggle */}
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={directPrint}
+                onClick={handleToggleDirectPrint}
+                className={`relative inline-flex h-5 w-9 items-center rounded-[2px] border transition-colors cursor-pointer ${
+                  directPrint
+                    ? "bg-[#F2C14E] border-[#DFAC37]"
+                    : "bg-[var(--bg-canvas)] border-[var(--border-subtle)]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-[2px] transition-transform ${
+                    directPrint
+                      ? "translate-x-4 bg-[#28282E]"
+                      : "translate-x-0.5 bg-[var(--text-muted)]"
+                  }`}
+                />
+              </button>
+              <div className="flex items-center gap-1.5 text-xs">
+                <Zap className={`w-3.5 h-3.5 ${directPrint ? "text-[#B8891B]" : "text-[var(--text-muted)]"}`} />
+                <span className="font-medium text-[var(--text-main)]">
+                  Direct Thermal Print (1-Click, No Dialog)
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
+                  via QZ Tray
+                </span>
+              </div>
+            </div>
+
+            {directPrint && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`px-2 py-0.5 rounded-[2px] text-[10px] font-mono uppercase ${
+                    qzConnected
+                      ? "bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"
+                      : "bg-rose-500/10 text-rose-700 border border-rose-500/30"
+                  }`}
+                >
+                  {qzConnected ? "QZ Connected" : "Not Connected"}
+                </span>
+                <div className="min-w-[180px]">
+                  <AccountingSelect
+                    ariaLabel="Thermal printer"
+                    value={qzPrinter}
+                    onChange={(v) => {
+                      setQzPrinter(v);
+                      try {
+                        localStorage.setItem("gluuu_qz_printer", v);
+                      } catch {}
+                    }}
+                    options={
+                      qzPrinters.length > 0
+                        ? qzPrinters.map((p) => ({ value: p, label: p }))
+                        : [{ value: "", label: "No printer detected" }]
+                    }
+                  />
+                </div>
+                <div className="min-w-[140px]">
+                  <AccountingSelect
+                    ariaLabel="Printer command language"
+                    value={qzLang}
+                    onChange={(v) => {
+                      const nextLang = v as "tspl" | "zpl";
+                      setQzLang(nextLang);
+                      try {
+                        localStorage.setItem("gluuu_qz_lang", nextLang);
+                      } catch {}
+                    }}
+                    options={[
+                      { value: "tspl", label: "TSPL (TSC / Rugtek)" },
+                      { value: "zpl", label: "ZPL (Zebra)" },
+                    ]}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={qzBusy}
+                  onClick={() => void refreshQzPrinters()}
+                  className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${qzBusy ? "animate-spin" : ""}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {directPrint && qzError && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E] bg-[#FEF9EC] text-[#28282E] text-[11px] flex flex-wrap items-center justify-between gap-2">
+              <span>{qzError}</span>
+              <a
+                href="https://qz.io/download/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline font-semibold text-[#6B5B7B]"
+              >
+                Download QZ Tray
+              </a>
+            </div>
+          )}
+        </div>
 
         {!loading && selectedItems.length > 0 && (
           <div className="border border-[var(--border-subtle)] rounded-[2px] max-h-64 overflow-y-auto">
