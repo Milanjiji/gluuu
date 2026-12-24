@@ -808,6 +808,7 @@ export async function lookupPosItems(
     `user_id = $1`,
     `deleted_at IS NULL`,
     `is_active = true`,
+    `COALESCE(is_variant_parent, false) = false`,
   ];
   const params: unknown[] = [userId];
   let idx = 2;

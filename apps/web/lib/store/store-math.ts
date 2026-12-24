@@ -1,6 +1,15 @@
 import { fromPaise, toPaise } from "@/lib/accounting/money";
 import { RESERVED_STORE_SLUGS, STORE_SLUG_REGEX } from "@/lib/store/store-config";
 
+export interface PublicStoreVariant {
+  id: string;
+  name: string;
+  options: Record<string, string>;
+  pricePaise: number;
+  priceFormatted: string;
+  inStock: boolean;
+}
+
 export interface PublicStoreProduct {
   id: string;
   name: string;
@@ -11,6 +20,8 @@ export interface PublicStoreProduct {
   imageUrls: string[];
   description: string | null;
   inStock: boolean;
+  optionNames?: string[];
+  variants?: PublicStoreVariant[];
 }
 
 export interface RawStoreItemRow {
@@ -27,6 +38,9 @@ export interface RawStoreItemRow {
   track_stock: boolean;
   stock_qty: string | number;
   store_sort: number;
+  is_variant_parent?: boolean;
+  parent_item_id?: string | null;
+  variant_options?: unknown;
   purchase_price?: unknown;
   wholesale_price?: unknown;
   opening_unit_cost?: unknown;
@@ -114,18 +128,88 @@ export function formatStorePriceInr(price: string | number): {
  * Never exposes purchase_price, stock_qty numbers, GST rates, HSN, or internal costs.
  */
 export function filterAndMapPublicProducts(rows: RawStoreItemRow[]): PublicStoreProduct[] {
-  return rows
-    .filter((r) => r.is_active === true && r.show_in_store === true)
+  const activeRows = rows.filter((r) => r.is_active === true);
+  const childrenByParent = new Map<string, RawStoreItemRow[]>();
+  for (const r of activeRows) {
+    if (r.parent_item_id) {
+      const list = childrenByParent.get(r.parent_item_id) ?? [];
+      list.push(r);
+      childrenByParent.set(r.parent_item_id, list);
+    }
+  }
+
+  return activeRows
+    .filter((r) => r.show_in_store === true && !r.parent_item_id)
     .sort((a, b) => (a.store_sort ?? 0) - (b.store_sort ?? 0))
     .map((r) => {
-      const { pricePaise, priceFormatted } = formatStorePriceInr(r.sale_price);
-      const qtyNum = Number(r.stock_qty ?? 0);
-      const inStock = r.track_stock ? qtyNum > 0 : true;
       const rawUrls = Array.isArray(r.image_urls)
         ? r.image_urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)
         : [];
       const fallbackUrl = r.image_url?.trim() || null;
       const imageUrls = rawUrls.length > 0 ? rawUrls : fallbackUrl ? [fallbackUrl] : [];
+
+      if (r.is_variant_parent) {
+        const childRows = childrenByParent.get(r.id) ?? [];
+        const mappedVariants: PublicStoreVariant[] = childRows.map((c) => {
+          const cp = formatStorePriceInr(c.sale_price);
+          const cQty = Number(c.stock_qty ?? 0);
+          const cInStock = c.track_stock ? cQty > 0 : true;
+          const opts =
+            c.variant_options && typeof c.variant_options === "object" && !Array.isArray(c.variant_options)
+              ? (c.variant_options as Record<string, string>)
+              : {};
+          return {
+            id: c.id,
+            name: c.name,
+            options: opts,
+            pricePaise: cp.pricePaise,
+            priceFormatted: cp.priceFormatted,
+            inStock: cInStock,
+          };
+        });
+
+        const optionNames = Array.isArray(r.variant_options)
+          ? (r.variant_options as Array<{ name?: string }>)
+              .map((o) => o?.name?.trim())
+              .filter((x): x is string => Boolean(x))
+          : Array.from(
+              new Set(mappedVariants.flatMap((v) => Object.keys(v.options)))
+            );
+
+        const minVariant = mappedVariants.reduce<PublicStoreVariant | null>(
+          (min, v) => (!min || v.pricePaise < min.pricePaise ? v : min),
+          null
+        );
+        const maxVariant = mappedVariants.reduce<PublicStoreVariant | null>(
+          (max, v) => (!max || v.pricePaise > max.pricePaise ? v : max),
+          null
+        );
+        const pricePaise = minVariant ? minVariant.pricePaise : formatStorePriceInr(r.sale_price).pricePaise;
+        const priceFormatted =
+          minVariant && maxVariant && minVariant.pricePaise !== maxVariant.pricePaise
+            ? `${minVariant.priceFormatted} – ${maxVariant.priceFormatted}`
+            : minVariant
+              ? minVariant.priceFormatted
+              : formatStorePriceInr(r.sale_price).priceFormatted;
+
+        return {
+          id: r.id,
+          name: r.name,
+          unit: r.unit?.trim() || "pcs",
+          pricePaise,
+          priceFormatted,
+          imageUrl: imageUrls[0] ?? fallbackUrl,
+          imageUrls,
+          description: r.shop_description ?? null,
+          inStock: mappedVariants.some((v) => v.inStock),
+          optionNames,
+          variants: mappedVariants,
+        };
+      }
+
+      const { pricePaise, priceFormatted } = formatStorePriceInr(r.sale_price);
+      const qtyNum = Number(r.stock_qty ?? 0);
+      const inStock = r.track_stock ? qtyNum > 0 : true;
       return {
         id: r.id,
         name: r.name,

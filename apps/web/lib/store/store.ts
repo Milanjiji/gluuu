@@ -420,12 +420,20 @@ async function fetchPublicStoreUncached(
   // Strictly select only fields needed for public product mapping (never purchase_price, wholesale_price, GST, HSN, etc.)
   const itemsRes = await query<RawStoreItemRow>(
     `SELECT id, name, unit, sale_price, image_url, image_urls, shop_description,
-            show_in_store, is_active, track_stock, stock_qty, store_sort
+            show_in_store, is_active, track_stock, stock_qty, store_sort,
+            is_variant_parent, parent_item_id, variant_options
      FROM accounting_items
      WHERE user_id = $1
        AND deleted_at IS NULL
        AND is_active = true
-       AND show_in_store = true
+       AND (
+         show_in_store = true
+         OR parent_item_id IN (
+           SELECT id FROM accounting_items
+           WHERE user_id = $1 AND deleted_at IS NULL AND is_active = true
+             AND show_in_store = true AND is_variant_parent = true
+         )
+       )
      ORDER BY store_sort ASC, name ASC`,
     [s.user_id]
   );

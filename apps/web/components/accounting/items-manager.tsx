@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Edit3,
   ExternalLink,
   History,
@@ -23,6 +26,11 @@ import {
 } from "@/components/accounting/accounting-ui";
 import { formatINR, localTodayIso } from "@/components/accounting/format";
 import HsnSelect from "@/components/accounting/hsn-select";
+import {
+  VariantBuilder,
+  type GeneratedVariantRow,
+  type VariantOptionDef,
+} from "@/components/accounting/variant-builder";
 import { suggestSkuFromName } from "@/lib/accounting/barcode";
 import { generateInternalEan13 } from "@/lib/accounting/pos-math";
 
@@ -50,6 +58,8 @@ interface AccountingItem {
   average_cost?: number | null;
   is_active?: boolean;
   show_in_store?: boolean;
+  is_variant_parent?: boolean;
+  parent_item_id?: string | null;
 }
 
 interface StockMovementRow {
@@ -145,9 +155,10 @@ function ItemTypeBadge({ type }: { type: ItemType }) {
 
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] uppercase font-mono font-medium tracking-wider ${cls}`}
+      title={type === "product" ? "Product" : "Service"}
+      className={`inline-flex items-center justify-center w-5 h-5 rounded-[2px] text-[10px] uppercase font-mono font-semibold ${cls}`}
     >
-      {type}
+      {type === "product" ? "P" : "S"}
     </span>
   );
 }
@@ -159,7 +170,7 @@ function StockBadge({ item }: { item: AccountingItem }) {
   const hasStock = item.stock_qty > 0;
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold ${
+      className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-[2px] text-[10px] font-mono font-semibold ${
         hasStock
           ? "bg-emerald-500/10 text-emerald-600"
           : "bg-rose-500/10 text-rose-600"
@@ -375,14 +386,30 @@ export function ItemsManager() {
     return () => controller.abort();
   }, [typeFilter, inStoreOnly, debouncedSearch, router, toast]);
 
+  const [hasVariants, setHasVariants] = useState(false);
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+  const [variantOptions, setVariantOptions] = useState<VariantOptionDef[]>([
+    { name: "Color", valuesText: "" },
+    { name: "Size", valuesText: "" },
+  ]);
+  const [generatedVariants, setGeneratedVariants] = useState<GeneratedVariantRow[]>([]);
+
   const openCreateModal = () => {
     setEditingItem(null);
     setForm(EMPTY_FORM);
+    setHasVariants(false);
+    setVariantOptions([
+      { name: "Color", valuesText: "" },
+      { name: "Size", valuesText: "" },
+    ]);
+    setGeneratedVariants([]);
     setNameError(null);
     setModalOpen(true);
   };
 
   const openEditModal = (item: AccountingItem) => {
+    setHasVariants(false);
+    setGeneratedVariants([]);
     const rateStr = String(Math.round(item.gst_rate));
     const safeRate = (
       ["0", "5", "12", "18", "28"].includes(rateStr) ? rateStr : "18"
@@ -478,6 +505,68 @@ export function ItemsManager() {
 
     setSaving(true);
     try {
+      if (!editingItem && hasVariants) {
+        if (generatedVariants.length === 0) {
+          toast.show({
+            title: "Click 'Generate Variant Matrix' to create at least one variant.",
+            variant: "error",
+          });
+          setSaving(false);
+          return;
+        }
+        const optionDefinitions = variantOptions
+          .map((o) => ({
+            name: o.name.trim(),
+            values: o.valuesText
+              .split(",")
+              .map((v) => v.trim())
+              .filter(Boolean),
+          }))
+          .filter((o) => o.name && o.values.length > 0);
+        const variantPayload = {
+          parent: {
+            name: trimmedName,
+            type: form.type,
+            unit: form.unit.trim() || "pcs",
+            sale_price: salePrice,
+            purchase_price: purchasePrice,
+            wholesale_price:
+              form.wholesale_price.trim() === "" ? null : Number(form.wholesale_price),
+            gst_rate: Number(form.gst_rate),
+            hsn_code: form.hsn_code.trim() || null,
+          },
+          optionDefinitions,
+          variants: generatedVariants.map((v) => ({
+            options: v.options,
+            sku: v.sku.trim() || null,
+            bin_location: v.bin_location.trim() || null,
+            sale_price: Number(v.sale_price || "0"),
+            track_stock: true,
+            stock_qty: Number(v.stock_qty || "0"),
+            opening_unit_cost: Number(v.opening_unit_cost || "0"),
+          })),
+        };
+        const res = await fetch("/api/accounting/items/variants", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(variantPayload),
+        });
+        const data = (await res.json()) as { success?: boolean; error?: string };
+        if (!res.ok || !data.success) {
+          toast.show({ title: data.error || "Failed to create variants", variant: "error" });
+          setSaving(false);
+          return;
+        }
+        toast.show({
+          title: `Created ${trimmedName} with ${generatedVariants.length} variants`,
+          variant: "success",
+        });
+        setModalOpen(false);
+        setSaving(false);
+        await fetchItems();
+        return;
+      }
+
       const payload = {
         name: trimmedName,
         type: form.type,
@@ -569,32 +658,27 @@ export function ItemsManager() {
   return (
     <main className="max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Row */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-main)]">
-            Items &amp; Services
-          </h1>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Manage products, services, GST slabs, HSN codes, and stock tracking.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text-main)] shrink-0">
+          Items &amp; Services
+        </h1>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
           {/* Search Input */}
-          <div className="relative flex-1 sm:flex-initial sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="relative w-52 sm:w-60">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, HSN code..."
-              className="w-full pl-8 pr-8 py-2 text-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B] transition-colors"
+              placeholder="Search name, SKU, HSN..."
+              className="w-full pl-8 pr-7 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B] focus:ring-1 focus:ring-[#6B5B7B] transition-colors"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => setSearchInput("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
                 aria-label="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -603,7 +687,7 @@ export function ItemsManager() {
           </div>
 
           {/* Type Filter Segmented Control */}
-          <div className="inline-flex p-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+          <div className="inline-flex p-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
             {TYPE_FILTERS.map((f) => {
               const active = typeFilter === f.value;
               return (
@@ -611,7 +695,7 @@ export function ItemsManager() {
                   key={f.value}
                   type="button"
                   onClick={() => setTypeFilter(f.value)}
-                  className={`px-2.5 py-1.5 text-xs rounded-[2px] transition-all duration-150 cursor-pointer ${
+                  className={`px-2 py-1 text-xs rounded-[2px] transition-all duration-150 cursor-pointer ${
                     active
                       ? "bg-[#6B5B7B] text-white shadow-xs font-semibold"
                       : "text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
@@ -626,7 +710,7 @@ export function ItemsManager() {
           <button
             type="button"
             onClick={() => setInStoreOnly((prev) => !prev)}
-            className={`px-2.5 py-1.5 text-xs rounded-[2px] border transition-all duration-150 cursor-pointer ${
+            className={`px-2.5 py-1.5 text-xs rounded-[2px] border transition-all duration-150 cursor-pointer shrink-0 ${
               inStoreOnly
                 ? "bg-[#6B5B7B] text-white border-[#6B5B7B] font-semibold"
                 : "bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium"
@@ -637,7 +721,7 @@ export function ItemsManager() {
 
           <Link
             href="/accounting/items/labels"
-            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+            className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium shrink-0"
           >
             Print labels
           </Link>
@@ -646,9 +730,9 @@ export function ItemsManager() {
             <button
               type="button"
               onClick={openCreateModal}
-              className="px-4 py-2 text-sm font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] shadow-xs hover:scale-[1.01] active:scale-[0.98] transition-all duration-100 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span>New Item</span>
             </button>
           )}
@@ -699,83 +783,164 @@ export function ItemsManager() {
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] font-mono uppercase tracking-wider text-[10px]">
                   <th className="py-3 px-4">Name</th>
-                  <th className="py-3 px-4">Type</th>
-                  <th className="py-3 px-4">Unit</th>
-                  <th className="py-3 px-4 text-right">Sale Price</th>
-                  <th className="py-3 px-4 text-right">Purchase Price</th>
-                  <th className="py-3 px-4">GST Rate</th>
-                  <th className="py-3 px-4">HSN</th>
-                  <th className="py-3 px-4">Stock</th>
+                  <th className="py-3 px-2">Type</th>
+                  <th className="py-3 px-2">Unit</th>
+                  <th className="py-3 px-2 text-right whitespace-nowrap">Sale</th>
+                  <th className="py-3 px-2 text-right whitespace-nowrap">Purchase</th>
+                  <th className="py-3 px-2 whitespace-nowrap">GST</th>
+                  <th className="py-3 px-2">HSN</th>
+                  <th className="py-3 px-2">Stock</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    className="hover:bg-[var(--bg-elevated)]/50 transition-colors"
-                  >
-                    <td className="py-3 px-4 font-medium text-[var(--text-main)]">
-                      <span>{item.name}</span>
-                      {item.show_in_store && item.is_active !== false && (
-                        <span className="ml-2 px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#6B5B7B]/15 border border-[#6B5B7B]/30 text-[#6B5B7B] dark:text-[#b4a0c9]">
-                          In store
-                        </span>
-                      )}
-                      {item.is_active === false && (
-                        <span className="ml-2 px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
-                          Inactive
-                        </span>
-                      )}
-                      {(item.sku || item.bin_location) && (
-                        <div className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)]">
-                          {item.sku ? `SKU: ${item.sku}` : ""}
-                          {item.sku && item.bin_location ? " · " : ""}
-                          {item.bin_location ? `Shelf: ${item.bin_location}` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <ItemTypeBadge type={item.type} />
-                    </td>
-                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
-                      {item.unit}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-right text-[var(--text-main)]">
-                      {formatINR(item.sale_price)}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-right text-[var(--text-muted)]">
-                      {item.purchase_price !== null
-                        ? formatINR(item.purchase_price)
-                        : "—"}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-[var(--text-main)]">
-                      {item.gst_rate}%
-                    </td>
-                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">
-                      {item.hsn_code || "—"}
-                    </td>
-                    <td className="py-3 px-4">
-                      <StockBadge item={item} />
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {item.track_stock && (
-                          <button
-                            type="button"
-                            onClick={() => void loadStockMovements(item)}
-                            className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
-                            title="Stock history & adjust"
-                          >
-                            <History className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <Link
-                          href={`/accounting/items/labels?itemId=${item.id}`}
-                          className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium"
+                {(() => {
+                  const childrenByParent = new Map<string, AccountingItem[]>();
+                  const parentIdsInList = new Set(items.filter((i) => i.is_variant_parent).map((i) => i.id));
+                  for (const it of items) {
+                    if (it.parent_item_id) {
+                      const list = childrenByParent.get(it.parent_item_id) ?? [];
+                      list.push(it);
+                      childrenByParent.set(it.parent_item_id, list);
+                    }
+                  }
+                  const displayRoots = items.filter(
+                    (i) => !i.parent_item_id || !parentIdsInList.has(i.parent_item_id)
+                  );
+
+                  const renderRow = (item: AccountingItem, isChild = false) => {
+                    const childList = item.is_variant_parent
+                      ? childrenByParent.get(item.id) ?? []
+                      : [];
+                    const isExpanded = Boolean(expandedParents[item.id]);
+                    const combinedStock =
+                      childList.length > 0
+                        ? childList.reduce((sum, c) => sum + Number(c.stock_qty || 0), 0)
+                        : Number(item.stock_qty || 0);
+
+                    return (
+                      <React.Fragment key={item.id}>
+                        <tr
+                          onClick={
+                            item.is_variant_parent && childList.length > 0
+                              ? () =>
+                                  setExpandedParents((prev) => ({
+                                    ...prev,
+                                    [item.id]: !prev[item.id],
+                                  }))
+                              : undefined
+                          }
+                          className={`transition-colors ${
+                            isChild
+                              ? "bg-[var(--bg-elevated)]/25 hover:bg-[var(--bg-elevated)]/60"
+                              : item.is_variant_parent && childList.length > 0
+                                ? "hover:bg-[var(--bg-elevated)]/50 cursor-pointer"
+                                : "hover:bg-[var(--bg-elevated)]/50"
+                          }`}
                         >
-                          Print labels
-                        </Link>
+                          <td
+                            className={`py-3 px-4 font-medium text-[var(--text-main)] ${
+                              isChild ? "pl-10 border-l-2 border-[#6B5B7B]/40" : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {item.is_variant_parent && childList.length > 0 && (
+                                <span className="text-[var(--text-muted)] inline-flex items-center">
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-[#6B5B7B]" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </span>
+                              )}
+                              <span>{item.name}</span>
+                              {item.is_variant_parent && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] text-[#28282E]">
+                                  {childList.length > 0
+                                    ? `Parent · ${childList.length} variants`
+                                    : "Parent"}
+                                </span>
+                              )}
+                              {item.parent_item_id && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#F4F0F7] border border-[#6B5B7B]/30 text-[#6B5B7B]">
+                                  Variant
+                                </span>
+                              )}
+                              {item.show_in_store && item.is_active !== false && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[#6B5B7B]/15 border border-[#6B5B7B]/30 text-[#6B5B7B] dark:text-[#b4a0c9]">
+                                  In store
+                                </span>
+                              )}
+                              {item.is_active === false && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono uppercase rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+                            {(item.sku || item.bin_location) && (
+                              <div
+                                className={`mt-0.5 text-[11px] font-mono text-[var(--text-muted)] ${
+                                  item.is_variant_parent && childList.length > 0 ? "pl-5" : ""
+                                }`}
+                              >
+                                {item.sku ? `SKU: ${item.sku}` : ""}
+                                {item.sku && item.bin_location ? " · " : ""}
+                                {item.bin_location ? `Shelf: ${item.bin_location}` : ""}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-2">
+                            <ItemTypeBadge type={item.type} />
+                          </td>
+                          <td className="py-3 px-2 font-mono text-[var(--text-muted)]">
+                            {item.unit}
+                          </td>
+                          <td className="py-3 px-2 font-mono text-right whitespace-nowrap text-[var(--text-main)]">
+                            {formatINR(item.sale_price)}
+                          </td>
+                          <td className="py-3 px-2 font-mono text-right whitespace-nowrap text-[var(--text-muted)]">
+                            {item.purchase_price !== null
+                              ? formatINR(item.purchase_price)
+                              : "—"}
+                          </td>
+                          <td className="py-3 px-2 font-mono whitespace-nowrap text-[var(--text-main)]">
+                            {item.gst_rate}%
+                          </td>
+                          <td className="py-3 px-2 font-mono whitespace-nowrap text-[var(--text-muted)]">
+                            {item.hsn_code || "—"}
+                          </td>
+                          <td className="py-3 px-2">
+                            {item.is_variant_parent && childList.length > 0 ? (
+                              <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-[2px] font-mono text-[11px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-main)]">
+                                {combinedStock} {item.unit} total
+                              </span>
+                            ) : (
+                              <StockBadge item={item} />
+                            )}
+                          </td>
+                          <td
+                            className="py-3 px-4 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1.5">
+                              {item.track_stock && (
+                                <button
+                                  type="button"
+                                  onClick={() => void loadStockMovements(item)}
+                                  className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-[var(--text-muted)] hover:text-[#6B5B7B] transition-colors cursor-pointer"
+                                  title="Stock history & adjust"
+                                >
+                                  <History className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {!item.is_variant_parent && (
+                                <Link
+                                  href={`/accounting/items/labels?itemId=${item.id}`}
+                                  className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] hover:border-[#6B5B7B] font-medium whitespace-nowrap"
+                                >
+                                  Print labels
+                                </Link>
+                              )}
 
           {canWrite && (
                           <>
@@ -808,10 +973,37 @@ export function ItemsManager() {
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                            </div>
+                          </td>
+                        </tr>
+                        {isExpanded && childList.map((child) => renderRow(child, true))}
+                        {isExpanded && childList.length > 0 && (
+                          <tr
+                            onClick={() =>
+                              setExpandedParents((prev) => ({
+                                ...prev,
+                                [item.id]: false,
+                              }))
+                            }
+                            className="bg-[var(--bg-elevated)]/35 hover:bg-[var(--bg-elevated)]/65 cursor-pointer transition-colors"
+                          >
+                            <td
+                              colSpan={9}
+                              className="py-1.5 pl-10 pr-4 border-l-2 border-[#6B5B7B]/40 text-[11px] text-[var(--text-muted)] hover:text-[#6B5B7B]"
+                            >
+                              <span className="inline-flex items-center gap-1 font-medium">
+                                <ChevronUp className="w-3 h-3" />
+                                <span>Show less ({childList.length} variants)</span>
+                              </span>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  };
+
+                  return displayRoots.map((root) => renderRow(root, false));
+                })()}
               </tbody>
             </table>
           </div>
@@ -911,7 +1103,9 @@ export function ItemsManager() {
           <div
             role="dialog"
             aria-modal="true"
-            className={`w-full max-w-md max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] rounded-[2px] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5 ${
+            className={`w-full ${
+              !editingItem && hasVariants ? "max-w-3xl" : "max-w-xl"
+            } max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] rounded-[2px] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5 ${
               shakeForm ? "animate-shake" : ""
             }`}
           >
@@ -1067,6 +1261,48 @@ export function ItemsManager() {
                 </div>
               </div>
 
+              {!editingItem && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-main)]">
+                      Multiple Variants (Size / Color / etc.)
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Create a Parent item with separate SKUs and stock per variation
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hasVariants}
+                    onClick={() => setHasVariants(!hasVariants)}
+                    className={`w-10 h-5 rounded-[2px] transition-colors duration-150 relative cursor-pointer ${
+                      hasVariants
+                        ? "bg-[#F2C14E]"
+                        : "bg-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-[2px] bg-white shadow transition-transform duration-150 ${
+                        hasVariants ? "translate-x-5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
+              {!editingItem && hasVariants ? (
+                <VariantBuilder
+                  productName={form.name}
+                  defaultPrice={form.sale_price}
+                  defaultCost={form.purchase_price || form.opening_unit_cost}
+                  options={variantOptions}
+                  onOptionsChange={setVariantOptions}
+                  variants={generatedVariants}
+                  onVariantsChange={setGeneratedVariants}
+                />
+              ) : (
+                <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1222,6 +1458,8 @@ export function ItemsManager() {
                   </div>
                 )}
               </div>
+                </>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
                 <button

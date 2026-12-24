@@ -7,6 +7,7 @@ import { Download, RefreshCw, Wallet } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { AgingView } from "@/components/accounting/aging-view";
+import { DeadStockView } from "@/components/accounting/dead-stock-view";
 import { TrialBalanceView } from "@/components/accounting/trial-balance-view";
 import { InventoryValuationView } from "@/components/accounting/inventory-valuation-view";
 import { ProfitAndLossView } from "@/components/accounting/profit-and-loss-view";
@@ -30,6 +31,7 @@ type ReportView =
   | "cash_flow"
   | "trial_balance"
   | "inventory_valuation"
+  | "dead_stock"
   | "receivables_aging"
   | "payables_aging";
 type DatePreset = "fy" | "last_fy" | "month" | "last_month" | "quarter" | "custom";
@@ -579,6 +581,7 @@ export function ReportsManager() {
               { id: "cash_flow", label: "Cash Flow" },
               { id: "trial_balance", label: "Trial Balance" },
               { id: "inventory_valuation", label: "Inventory Valuation" },
+              { id: "dead_stock", label: "Dead Stock" },
               { id: "receivables_aging", label: "Receivables Aging" },
               { id: "payables_aging", label: "Payables Aging" },
             ] as { id: ReportView; label: string }[]
@@ -592,7 +595,8 @@ export function ReportsManager() {
                   if (activeView === tab.id) return;
                   if (
                     tab.id !== "receivables_aging" &&
-                    tab.id !== "payables_aging"
+                    tab.id !== "payables_aging" &&
+                    tab.id !== "dead_stock"
                   ) {
                     setLoading(true);
                   } else {
@@ -663,6 +667,8 @@ export function ReportsManager() {
         <BalanceSheetView data={bsData} businessName={businessName} />
       ) : activeView === "cash_flow" && cfData ? (
         <CashFlowView data={cfData} businessName={businessName} />
+      ) : activeView === "dead_stock" ? (
+        <DeadStockView asOf={asofDate} businessName={businessName ?? ""} />
       ) : summary ? (
         <>
           {/* Financial Statement Shortcuts */}

@@ -38,6 +38,9 @@ export interface CreateItemInput {
   shop_description?: string | null;
   show_in_store?: boolean;
   store_sort?: number;
+  is_variant_parent?: boolean;
+  parent_item_id?: string | null;
+  variant_options?: Record<string, unknown> | Array<{ name: string; values: string[] }> | null;
 }
 
 export interface UpdateItemInput {
@@ -63,6 +66,9 @@ export interface UpdateItemInput {
   shop_description?: string | null;
   show_in_store?: boolean;
   store_sort?: number;
+  is_variant_parent?: boolean;
+  parent_item_id?: string | null;
+  variant_options?: Record<string, unknown> | Array<{ name: string; values: string[] }> | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -220,15 +226,18 @@ export async function createAccountingItemInTx(
     throw new ItemError("Reorder level cannot be negative", 400);
   }
 
-  const trackStock = d.track_stock ?? false;
+  const isVariantParent = d.is_variant_parent === true;
+  const trackStock = isVariantParent ? false : (d.track_stock ?? false);
+  const variantOptionsJson = d.variant_options ? JSON.stringify(d.variant_options) : null;
   const res = await client.query(
     `INSERT INTO accounting_items (
        user_id, name, description, type, unit, sale_price,
        purchase_price, wholesale_price, opening_unit_cost, gst_rate, hsn_code, barcode, sku, bin_location,
        track_stock, stock_qty, reorder_level, is_active,
-       image_url, image_urls, shop_description, show_in_store, store_sort
+       image_url, image_urls, shop_description, show_in_store, store_sort,
+       is_variant_parent, parent_item_id, variant_options
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb)
      RETURNING *`,
     [
       userId,
@@ -253,6 +262,9 @@ export async function createAccountingItemInTx(
       d.shop_description?.trim() || null,
       showInStore,
       d.store_sort ?? 0,
+      isVariantParent,
+      d.parent_item_id ?? null,
+      variantOptionsJson,
     ]
   );
   const created = res.rows[0];
@@ -309,6 +321,116 @@ export async function createAccountingItem(params: {
   return {
     item: result.item,
     duplicateNameWarning: result.duplicateNameWarning,
+  };
+}
+
+export interface VariantChildInput {
+  options: Record<string, string>;
+  sku?: string | null;
+  barcode?: string | null;
+  bin_location?: string | null;
+  sale_price: number | string;
+  purchase_price?: number | string | null;
+  wholesale_price?: number | string | null;
+  track_stock?: boolean;
+  stock_qty?: number | string;
+  opening_unit_cost?: number | string;
+  reorder_level?: number | string | null;
+}
+
+export interface CreateProductWithVariantsInput {
+  parent: Omit<CreateItemInput, "is_variant_parent" | "parent_item_id" | "track_stock" | "stock_qty">;
+  optionDefinitions: Array<{ name: string; values: string[] }>;
+  variants: VariantChildInput[];
+}
+
+export async function createProductWithVariants(params: {
+  userId: string;
+  actorId: string;
+  audit: AuditContext | null;
+  data: CreateProductWithVariantsInput;
+}) {
+  const { userId, actorId, audit, data } = params;
+  if (!Array.isArray(data.variants) || data.variants.length === 0) {
+    throw new ItemError("At least one variant is required.", 400);
+  }
+  if (data.variants.length > 50) {
+    throw new ItemError("At most 50 variants can be created at once.", 400);
+  }
+
+  const txResult = await withTransaction(async (client) => {
+    const parentRes = await createAccountingItemInTx(client, {
+      userId,
+      actorId,
+      audit,
+      data: {
+        ...data.parent,
+        is_variant_parent: true,
+        parent_item_id: null,
+        track_stock: false,
+        stock_qty: 0,
+        variant_options: data.optionDefinitions,
+      },
+    });
+    const parentRec = parentRes.item as Record<string, unknown>;
+    const parentId = String(parentRec.id);
+    const parentName = String(parentRec.name);
+
+    const children = [];
+    for (const v of data.variants) {
+      const label = Object.values(v.options)
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .join(" / ");
+      const childName = label ? `${parentName} — ${label}` : parentName;
+      const childRes = await createAccountingItemInTx(client, {
+        userId,
+        actorId,
+        audit,
+        data: {
+          name: childName,
+          description: data.parent.description ?? null,
+          type: data.parent.type ?? "product",
+          unit: data.parent.unit ?? "pcs",
+          sale_price: v.sale_price,
+          purchase_price: v.purchase_price ?? data.parent.purchase_price ?? null,
+          wholesale_price: v.wholesale_price ?? data.parent.wholesale_price ?? null,
+          opening_unit_cost: v.opening_unit_cost ?? 0,
+          gst_rate: data.parent.gst_rate ?? 18,
+          hsn_code: data.parent.hsn_code ?? null,
+          sku: v.sku ?? null,
+          barcode: v.barcode ?? null,
+          bin_location: v.bin_location ?? null,
+          track_stock: v.track_stock ?? true,
+          stock_qty: v.stock_qty ?? 0,
+          reorder_level: v.reorder_level ?? null,
+          is_active: data.parent.is_active ?? true,
+          image_url: data.parent.image_url ?? null,
+          image_urls: data.parent.image_urls ?? null,
+          shop_description: data.parent.shop_description ?? null,
+          show_in_store: data.parent.show_in_store ?? false,
+          store_sort: data.parent.store_sort ?? 0,
+          is_variant_parent: false,
+          parent_item_id: parentId,
+          variant_options: v.options,
+        },
+      });
+      children.push(childRes.item);
+    }
+
+    return {
+      parent: parentRes.item,
+      variants: children,
+      duplicateNameWarning: parentRes.duplicateNameWarning,
+      storeSlug: parentRes.storeSlug,
+    };
+  });
+
+  safeRevalidateStore(txResult.storeSlug);
+  return {
+    parent: txResult.parent,
+    variants: txResult.variants,
+    duplicateNameWarning: txResult.duplicateNameWarning,
   };
 }
 

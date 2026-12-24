@@ -264,10 +264,17 @@ export async function placePublicStoreOrder(
       stock_qty: string | number;
       is_active: boolean;
       show_in_store: boolean;
+      is_variant_parent: boolean;
+      parent_item_id: string | null;
+      parent_is_active: boolean | null;
+      parent_show_in_store: boolean | null;
     }>(
-      `SELECT id, name, unit, sale_price, track_stock, stock_qty, is_active, show_in_store
-       FROM accounting_items
-       WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
+      `SELECT i.id, i.name, i.unit, i.sale_price, i.track_stock, i.stock_qty,
+              i.is_active, i.show_in_store, i.is_variant_parent, i.parent_item_id,
+              p.is_active AS parent_is_active, p.show_in_store AS parent_show_in_store
+       FROM accounting_items i
+       LEFT JOIN accounting_items p ON p.id = i.parent_item_id AND p.deleted_at IS NULL
+       WHERE i.id = ANY($1::uuid[]) AND i.user_id = $2 AND i.deleted_at IS NULL`,
       [uniqueIds, store.user_id]
     );
     const itemMap = new Map(itemsRes.rows.map((r) => [r.id, r]));
@@ -275,7 +282,13 @@ export async function placePublicStoreOrder(
     const mathInputs = [];
     for (const [itemId, qty] of mergedMap.entries()) {
       const item = itemMap.get(itemId);
-      if (!item || !item.is_active || !item.show_in_store) {
+      if (!item || !item.is_active || item.is_variant_parent) {
+        throw new StoreOrderError("One or more selected items are not available in this store.", 400);
+      }
+      const isVisible =
+        item.show_in_store ||
+        (Boolean(item.parent_item_id) && Boolean(item.parent_is_active) && Boolean(item.parent_show_in_store));
+      if (!isVisible) {
         throw new StoreOrderError("One or more selected items are not available in this store.", 400);
       }
       if (item.track_stock) {

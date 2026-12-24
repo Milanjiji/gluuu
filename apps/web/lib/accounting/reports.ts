@@ -5,7 +5,7 @@ import {
   VOUCHER_TYPES,
   type VoucherType,
 } from "@/lib/accounting/ledger";
-import { fromPaise, sumPaise, toPaise } from "@/lib/accounting/money";
+import { fromPaise, mulPaise, sumPaise, toPaise } from "@/lib/accounting/money";
 import { fromMilliQty } from "@/lib/accounting/stock";
 import {
   replayMovements,
@@ -1112,5 +1112,150 @@ export async function getInventoryValuation(
     differencePaise,
     difference: fromPaise(differencePaise),
     matches: differencePaise === 0,
+  };
+}
+
+export type DeadStockBucket = "0-29" | "30-59" | "60-89" | "90+";
+
+export interface DeadStockRow {
+  itemId: string;
+  name: string;
+  sku: string | null;
+  binLocation: string | null;
+  unit: string;
+  stockQty: number;
+  salePrice: string;
+  avgCostPaise: number;
+  avgCost: string;
+  lockedValuePaise: number;
+  lockedValue: string;
+  lastSoldDate: string | null;
+  firstReceivedDate: string;
+  daysUnsold: number;
+  bucket: DeadStockBucket;
+}
+
+export interface DeadStockResult {
+  asof: string;
+  minDays: number;
+  rows: DeadStockRow[];
+  totalItems: number;
+  totalLockedValuePaise: number;
+  totalLockedValue: string;
+  critical90Count: number;
+  critical90ValuePaise: number;
+  critical90Value: string;
+}
+
+export async function getDeadStockReport(
+  userId: string,
+  options?: { asOf?: string; minDays?: number }
+): Promise<DeadStockResult> {
+  const asof = parseValidDate(options?.asOf || todayIsoDate(), "asOf date");
+  const minDays = Math.max(0, Math.min(3650, Math.floor(options?.minDays ?? 30)));
+
+  const res = await query<{
+    item_id: string;
+    name: string;
+    sku: string | null;
+    bin_location: string | null;
+    unit: string;
+    stock_qty: string | number;
+    sale_price: string | number;
+    average_cost: string | number | null;
+    opening_unit_cost: string | number | null;
+    purchase_price: string | number | null;
+    last_sold_date: string | null;
+    first_received_date: string;
+    days_unsold: number;
+  }>(
+    `WITH movement_dates AS (
+       SELECT
+         item_id,
+         MAX(CASE WHEN source_type = 'invoice' AND qty_change < 0 THEN movement_date END)::text AS last_sold_date,
+         MIN(CASE WHEN qty_change > 0 THEN movement_date END)::text AS first_received_date
+       FROM accounting_stock_movements
+       WHERE user_id = $1
+         AND reversed_at IS NULL
+         AND movement_date <= $2::date
+       GROUP BY item_id
+     )
+     SELECT
+       i.id AS item_id,
+       i.name,
+       i.sku,
+       i.bin_location,
+       i.unit,
+       i.stock_qty,
+       i.sale_price,
+       i.average_cost,
+       i.opening_unit_cost,
+       i.purchase_price,
+       md.last_sold_date,
+       COALESCE(md.first_received_date, i.created_at::date::text) AS first_received_date,
+       GREATEST(
+         0,
+         ($2::date - COALESCE(md.last_sold_date::date, md.first_received_date::date, i.created_at::date))
+       )::int AS days_unsold
+     FROM accounting_items i
+     LEFT JOIN movement_dates md ON md.item_id = i.id
+     WHERE i.user_id = $1
+       AND i.deleted_at IS NULL
+       AND i.is_active = TRUE
+       AND i.track_stock = TRUE
+       AND COALESCE(i.is_variant_parent, FALSE) = FALSE
+       AND i.stock_qty > 0
+       AND GREATEST(
+         0,
+         ($2::date - COALESCE(md.last_sold_date::date, md.first_received_date::date, i.created_at::date))
+       ) >= $3
+     ORDER BY days_unsold DESC, i.name ASC`,
+    [userId, asof, minDays]
+  );
+
+  const rows: DeadStockRow[] = res.rows.map((r) => {
+    const days = Number(r.days_unsold ?? 0);
+    const bucket: DeadStockBucket =
+      days >= 90 ? "90+" : days >= 60 ? "60-89" : days >= 30 ? "30-59" : "0-29";
+    const avgCostPaise = toPaise(
+      r.average_cost ?? r.opening_unit_cost ?? r.purchase_price ?? 0
+    );
+    const qtyNum = Number(r.stock_qty ?? 0);
+    const lockedValuePaise = mulPaise(avgCostPaise, qtyNum, 3);
+    const salePricePaise = toPaise(r.sale_price ?? 0);
+
+    return {
+      itemId: r.item_id,
+      name: r.name,
+      sku: r.sku ?? null,
+      binLocation: r.bin_location ?? null,
+      unit: r.unit || "pcs",
+      stockQty: qtyNum,
+      salePrice: fromPaise(salePricePaise),
+      avgCostPaise,
+      avgCost: fromPaise(avgCostPaise),
+      lockedValuePaise,
+      lockedValue: fromPaise(lockedValuePaise),
+      lastSoldDate: r.last_sold_date ?? null,
+      firstReceivedDate: r.first_received_date,
+      daysUnsold: days,
+      bucket,
+    };
+  });
+
+  const totalLockedValuePaise = sumPaise(rows.map((r) => r.lockedValuePaise));
+  const criticalRows = rows.filter((r) => r.daysUnsold >= 90);
+  const critical90ValuePaise = sumPaise(criticalRows.map((r) => r.lockedValuePaise));
+
+  return {
+    asof,
+    minDays,
+    rows,
+    totalItems: rows.length,
+    totalLockedValuePaise,
+    totalLockedValue: fromPaise(totalLockedValuePaise),
+    critical90Count: criticalRows.length,
+    critical90ValuePaise,
+    critical90Value: fromPaise(critical90ValuePaise),
   };
 }
