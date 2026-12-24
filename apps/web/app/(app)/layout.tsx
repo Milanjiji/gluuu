@@ -15,7 +15,7 @@ export default function AppShellLayout({
         </Suspense>
       </div>
       <div className="flex-1 min-h-0 flex flex-col md:flex-row print:block">
-        <div className="print:hidden">
+        <div className="shrink-0 md:flex md:h-full print:hidden">
           <Suspense fallback={null}>
             <AppSidebar />
           </Suspense>
