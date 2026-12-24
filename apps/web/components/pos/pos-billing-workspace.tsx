@@ -10,9 +10,11 @@ import {
   FileText,
   History,
   Loader2,
+  Lock,
   MessageCircle,
   Minus,
   PauseCircle,
+  Pencil,
   Plus,
   Printer,
   Receipt,
@@ -177,6 +179,14 @@ export function PosBillingWorkspace() {
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Price override with Manager MPIN
+  const [verifiedMpin, setVerifiedMpin] = useState<string | null>(null);
+  const [overrideTarget, setOverrideTarget] = useState<CartLine | null>(null);
+  const [overridePriceStr, setOverridePriceStr] = useState("");
+  const [overrideMpinInput, setOverrideMpinInput] = useState("");
+  const [overrideBusy, setOverrideBusy] = useState(false);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
 
   const barcodeRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -412,6 +422,7 @@ export function PosBillingWorkspace() {
       unitPricePaise: c.unitPricePaise,
     }));
     try {
+      const hasOverride = cart.some((c) => c.unitPricePaise !== c.item.sale_price_paise);
       const res = await fetch("/api/pos/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -420,13 +431,14 @@ export function PosBillingWorkspace() {
           lines: cart.map((c) => ({
             itemId: c.item.id,
             quantity: c.quantity,
-            unitPricePaise: canDiscountOrPrice ? c.unitPricePaise : undefined,
+            unitPricePaise: c.unitPricePaise,
           })),
           discount: canDiscountOrPrice ? Math.max(0, Number(discountStr) || 0) : 0,
           discountType,
           customerContactId: selectedCustomer?.id ?? null,
           payments: parsedTenders.tenders,
           idempotencyKey,
+          overrideMpin: hasOverride ? verifiedMpin : undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -826,10 +838,30 @@ export function PosBillingWorkspace() {
             >
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-[var(--text-main)] truncate">{c.item.name}</p>
-                <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                  ₹{fromPaise(c.unitPricePaise)} × {c.quantity} {c.item.unit}
-                  {c.item.gst_rate > 0 ? ` (${c.item.gst_rate}% GST)` : ""}
-                </p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                    ₹{fromPaise(c.unitPricePaise)} × {c.quantity} {c.item.unit}
+                    {c.item.gst_rate > 0 ? ` (${c.item.gst_rate}% GST)` : ""}
+                  </p>
+                  {c.unitPricePaise !== c.item.sale_price_paise && (
+                    <span className="px-1.5 py-0.5 rounded-[2px] bg-[#FEF9EC] border border-[#F2C14E] text-[#28282E] font-mono text-[10px]">
+                      Override (was ₹{fromPaise(c.item.sale_price_paise)})
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    title="Override price with Manager MPIN"
+                    onClick={() => {
+                      setOverrideTarget(c);
+                      setOverridePriceStr(fromPaise(c.unitPricePaise));
+                      setOverrideMpinInput(verifiedMpin || "");
+                      setOverrideError(null);
+                    }}
+                    className="p-0.5 rounded-[2px] text-[var(--text-muted)] hover:text-[#6B5B7B] cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                </div>
                 {c.item.track_stock && c.quantity > Math.max(0, c.item.stock_qty) ? (
                   <p className="text-[10px] text-[#B8891B] font-medium flex items-center gap-1 mt-0.5">
                     <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -2125,6 +2157,137 @@ export function PosBillingWorkspace() {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Manager MPIN Price Override Modal */}
+      {overrideTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#6B5B7B]" />
+                <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                  Override Price (MPIN Required)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverrideTarget(null)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setOverrideError(null);
+                const parsedPrice = Number(overridePriceStr);
+                if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+                  setOverrideError("Enter a valid non-negative price.");
+                  return;
+                }
+                if (!/^\d{4}$/.test(overrideMpinInput)) {
+                  setOverrideError("Enter the 4-digit Manager MPIN.");
+                  return;
+                }
+                setOverrideBusy(true);
+                try {
+                  const res = await fetch("/api/pos/verify-mpin", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mpin: overrideMpinInput }),
+                  });
+                  const d = (await res.json().catch(() => ({}))) as {
+                    success?: boolean;
+                    error?: string;
+                  };
+                  if (!res.ok || !d.success) {
+                    setOverrideError(d.error || "Invalid Manager MPIN");
+                    return;
+                  }
+                  const nextPaise = toPaise(parsedPrice);
+                  setVerifiedMpin(overrideMpinInput);
+                  setCart((prev) =>
+                    prev.map((x) =>
+                      x.item.id === overrideTarget.item.id
+                        ? { ...x, unitPricePaise: nextPaise }
+                        : x
+                    )
+                  );
+                  showToast(
+                    `Price updated: ${overrideTarget.item.name} → ₹${fromPaise(nextPaise)}`
+                  );
+                  setOverrideTarget(null);
+                } finally {
+                  setOverrideBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="p-2.5 rounded-[2px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs space-y-0.5">
+                <p className="font-semibold text-[var(--text-main)] truncate">
+                  {overrideTarget.item.name}
+                </p>
+                <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                  Original price: ₹{fromPaise(overrideTarget.item.sale_price_paise)}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  New Selling Price (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={overridePriceStr}
+                  onChange={(e) => setOverridePriceStr(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-[var(--text-main)]">
+                  Manager MPIN (4 digits)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  required
+                  value={overrideMpinInput}
+                  onChange={(e) => setOverrideMpinInput(e.target.value.replace(/\D/g, ""))}
+                  placeholder="••••"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+
+              {overrideError && <p className="text-xs text-rose-600">{overrideError}</p>}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOverrideTarget(null)}
+                  className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={overrideBusy}
+                  className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {overrideBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Verify &amp; Apply Price</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       ) : null}

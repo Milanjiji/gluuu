@@ -35,6 +35,7 @@ const completeSaleSchema = z.object({
   placeOfSupply: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
   idempotencyKey: z.string().trim().min(8).max(128).nullable().optional(),
+  overrideMpin: z.string().trim().regex(/^\d{4}$/).nullable().optional(),
 });
 
 export async function GET(request: Request) {

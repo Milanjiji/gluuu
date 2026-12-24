@@ -4,6 +4,7 @@ import { normalizeStateCode } from "@/lib/accounting/indian-states";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import { cancelInvoiceInTx, createInvoiceInTx } from "@/lib/accounting/invoices";
 import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
+import { verifyMpinHash } from "@/lib/accounting/mpin";
 import { createPaymentInTx, deletePaymentInTx } from "@/lib/accounting/payments";
 import {
   computeCashDifferencePaise,
@@ -62,6 +63,7 @@ export interface CompletePosSaleInput {
   placeOfSupply?: string | null;
   notes?: string | null;
   idempotencyKey?: string | null;
+  overrideMpin?: string | null;
 }
 
 export async function ensureWalkInCustomerInTx(
@@ -472,16 +474,15 @@ export async function completePosSale(params: {
       business_state: string | null;
       pos_allow_price_override: boolean;
       pos_max_sale_paise: string | number | null;
+      pos_mpin_hash: string | null;
     }>(
-      `SELECT timezone, business_state, pos_allow_price_override, pos_max_sale_paise
+      `SELECT timezone, business_state, pos_allow_price_override, pos_max_sale_paise, pos_mpin_hash
        FROM accounting_settings
        WHERE user_id = $1
        FOR UPDATE`,
       [userId]
     );
     const settings = settingsRes.rows[0];
-    const canOverridePrice =
-      role === "owner" || role === "accountant" || Boolean(settings?.pos_allow_price_override);
 
     // Verify open POS session
     const sessRes = await client.query<{ id: string; opened_by: string | null; status: string }>(
@@ -517,6 +518,13 @@ export async function completePosSale(params: {
     const itemMap = new Map(itemsRes.rows.map((r) => [r.id, r]));
 
     const invoiceItemsInput = [];
+    const priceOverrides: Array<{
+      item_id: string;
+      item_name: string;
+      original_price_paise: number;
+      new_price_paise: number;
+      quantity: number;
+    }> = [];
     for (const reqLine of input.lines) {
       const item = itemMap.get(reqLine.itemId);
       if (!item) {
@@ -526,14 +534,30 @@ export async function completePosSale(params: {
         throw new PosError(`Item "${item.name}" is inactive.`, 400);
       }
       const serverPricePaise = toPaise(item.sale_price);
-      const effectivePricePaise =
-        canOverridePrice &&
+      const hasCustomPrice =
         reqLine.unitPricePaise !== undefined &&
         reqLine.unitPricePaise !== null &&
         Number.isSafeInteger(reqLine.unitPricePaise) &&
-        reqLine.unitPricePaise >= 0
-          ? reqLine.unitPricePaise
-          : serverPricePaise;
+        reqLine.unitPricePaise >= 0 &&
+        reqLine.unitPricePaise !== serverPricePaise;
+
+      if (hasCustomPrice) {
+        if (!verifyMpinHash(input.overrideMpin || "", settings?.pos_mpin_hash)) {
+          throw new PosError(
+            "Valid 4-digit Manager MPIN is required to override item price.",
+            403
+          );
+        }
+        priceOverrides.push({
+          item_id: item.id,
+          item_name: item.name,
+          original_price_paise: serverPricePaise,
+          new_price_paise: reqLine.unitPricePaise!,
+          quantity: reqLine.quantity,
+        });
+      }
+
+      const effectivePricePaise = hasCustomPrice ? reqLine.unitPricePaise! : serverPricePaise;
 
       invoiceItemsInput.push({
         item_id: item.id,
@@ -606,6 +630,17 @@ export async function completePosSale(params: {
 
     const issueDate = todayInTimezone(settings?.timezone || "Asia/Kolkata");
 
+    const overrideSummaryNote =
+      priceOverrides.length > 0
+        ? priceOverrides
+            .map(
+              (o) =>
+                `Price override (${o.item_name}: ₹${fromPaise(o.original_price_paise)} → ₹${fromPaise(o.new_price_paise)})`
+            )
+            .join("; ")
+        : null;
+    const finalNotes = [input.notes?.trim(), overrideSummaryNote].filter(Boolean).join(" | ") || null;
+
     // 1. Create the invoice via shared createInvoiceInTx
     const invResult = await createInvoiceInTx(client, {
       userId,
@@ -622,7 +657,7 @@ export async function completePosSale(params: {
         discount_type: discountType,
         is_inter_state: isInterState,
         place_of_supply: placeOfSupply,
-        notes: input.notes ?? null,
+        notes: finalNotes,
         items: invoiceItemsInput,
       },
     });
@@ -674,8 +709,26 @@ export async function completePosSale(params: {
         pos_session_id: session.id,
         total_paise: computedPreview.total_paise,
         change_due_paise: tenderCheck.data.changeDuePaise,
+        price_overrides: priceOverrides.length > 0 ? priceOverrides : undefined,
       },
     });
+
+    if (priceOverrides.length > 0) {
+      await recordAudit(client, {
+        userId,
+        actor: audit,
+        action: "pos_sale.price_override",
+        entityType: "invoice",
+        entityId: invResult.invoice.id,
+        entityLabel: invNumber,
+        summary: `MPIN price override on ${invNumber}: ${overrideSummaryNote}`,
+        after: {
+          invoice_id: invResult.invoice.id,
+          pos_session_id: session.id,
+          overrides: priceOverrides,
+        },
+      });
+    }
 
     if (afterWriteHook) {
       await afterWriteHook(client, invResult.invoice.id);

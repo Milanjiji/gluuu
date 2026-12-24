@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
-import { AlertTriangle, ImagePlus, Loader2, RotateCcw, Save, Shield, X } from "lucide-react";
+import { AlertTriangle, ImagePlus, KeyRound, Loader2, RotateCcw, Save, Shield, X } from "lucide-react";
 import { useToast } from "@/components/ui/toast-provider";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import { GSTIN_REGEX } from "@/components/accounting/format";
@@ -130,6 +130,12 @@ export function AccountingSettingsManager() {
   const [logoUploadProgress, setLogoUploadProgress] = useState(0);
   const [logoLoadError, setLogoLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [mpinStep, setMpinStep] = useState<"idle" | "otp_sent">("idle");
+  const [mpinMaskedEmail, setMpinMaskedEmail] = useState("");
+  const [mpinOtp, setMpinOtp] = useState("");
+  const [newMpin, setNewMpin] = useState("");
+  const [confirmMpin, setConfirmMpin] = useState("");
+  const [mpinBusy, setMpinBusy] = useState(false);
   const [shake, setShake] = useState(false);
 
   const [savedSnapshot, setSavedSnapshot] =
@@ -1099,6 +1105,179 @@ export function AccountingSettingsManager() {
               owner: everything · accountant: create &amp; edit, no deletes or
               settings · staff: view only
             </p>
+          </section>
+
+          {/* Counter Billing Manager MPIN */}
+          <section className="p-5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-main)] flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#6B5B7B]" />
+                  <span>Counter Billing Manager MPIN</span>
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Required in Counter Billing whenever someone changes an item&apos;s price at checkout.
+                  Default MPIN is <code className="font-mono font-semibold text-[var(--text-main)]">0000</code> until changed.
+                </p>
+              </div>
+              {role === "owner" && mpinStep === "idle" && (
+                <button
+                  type="button"
+                  disabled={mpinBusy}
+                  onClick={async () => {
+                    setMpinBusy(true);
+                    try {
+                      const res = await fetch("/api/accounting/settings/mpin/otp", {
+                        method: "POST",
+                      });
+                      const d = (await res.json().catch(() => ({}))) as {
+                        success?: boolean;
+                        maskedEmail?: string;
+                        error?: string;
+                      };
+                      if (!res.ok || !d.success) {
+                        toast.show({
+                          title: d.error || "Failed to send OTP",
+                          variant: "error",
+                        });
+                        return;
+                      }
+                      setMpinMaskedEmail(d.maskedEmail || "your email");
+                      setMpinStep("otp_sent");
+                      toast.show({
+                        title: `Verification code sent to ${d.maskedEmail || "your email"}`,
+                      });
+                    } finally {
+                      setMpinBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-[2px] border border-[#6B5B7B] bg-[#F4F0F7] dark:bg-[#2C2535] text-[#6B5B7B] dark:text-[#C5B3D9] hover:bg-[#6B5B7B] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {mpinBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Change MPIN via Email OTP</span>
+                </button>
+              )}
+            </div>
+
+            {role !== "owner" && (
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Only the business owner can change the Manager MPIN.
+              </p>
+            )}
+
+            {role === "owner" && mpinStep === "otp_sent" && (
+              <div className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-3">
+                <p className="text-xs text-[var(--text-main)]">
+                  Enter the 6-digit OTP sent to <strong>{mpinMaskedEmail}</strong> and choose your new 4-digit MPIN.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-[var(--text-muted)]">
+                      Email OTP (6 digits)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={mpinOtp}
+                      onChange={(e) => setMpinOtp(e.target.value.replace(/\D/g, ""))}
+                      placeholder="123456"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-[var(--text-muted)]">
+                      New MPIN (4 digits)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={newMpin}
+                      onChange={(e) => setNewMpin(e.target.value.replace(/\D/g, ""))}
+                      placeholder="••••"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-[var(--text-muted)]">
+                      Confirm MPIN
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={confirmMpin}
+                      onChange={(e) => setConfirmMpin(e.target.value.replace(/\D/g, ""))}
+                      placeholder="••••"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={mpinBusy}
+                    onClick={async () => {
+                      if (!/^\d{6}$/.test(mpinOtp)) {
+                        toast.show({ title: "Enter the 6-digit email OTP", variant: "error" });
+                        return;
+                      }
+                      if (!/^\d{4}$/.test(newMpin)) {
+                        toast.show({ title: "MPIN must be 4 digits", variant: "error" });
+                        return;
+                      }
+                      if (newMpin !== confirmMpin) {
+                        toast.show({ title: "MPINs do not match", variant: "error" });
+                        return;
+                      }
+                      setMpinBusy(true);
+                      try {
+                        const res = await fetch("/api/accounting/settings/mpin", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ otp: mpinOtp, newMpin }),
+                        });
+                        const d = (await res.json().catch(() => ({}))) as {
+                          success?: boolean;
+                          error?: string;
+                        };
+                        if (!res.ok || !d.success) {
+                          toast.show({
+                            title: d.error || "Could not update MPIN",
+                            variant: "error",
+                          });
+                          return;
+                        }
+                        toast.show({ title: "Manager MPIN updated successfully." });
+                        setMpinStep("idle");
+                        setMpinOtp("");
+                        setNewMpin("");
+                        setConfirmMpin("");
+                      } finally {
+                        setMpinBusy(false);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {mpinBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Verify &amp; Save MPIN</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMpinStep("idle");
+                      setMpinOtp("");
+                      setNewMpin("");
+                      setConfirmMpin("");
+                    }}
+                    className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Sticky Bottom Action Row */}
