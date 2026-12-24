@@ -22,6 +22,7 @@ import {
   ShoppingCart,
   Trash2,
   UserPlus,
+  Wallet,
   X,
 } from "lucide-react";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
@@ -187,6 +188,40 @@ export function PosBillingWorkspace() {
   const [overrideMpinInput, setOverrideMpinInput] = useState("");
   const [overrideBusy, setOverrideBusy] = useState(false);
   const [overrideError, setOverrideError] = useState<string | null>(null);
+
+  // Staff-pocket change reimbursement
+  const [changeSource, setChangeSource] = useState<"drawer" | "staff">("drawer");
+  const [changeStaffName, setChangeStaffName] = useState("");
+  const [staffChangeOpen, setStaffChangeOpen] = useState(false);
+  const [staffChanges, setStaffChanges] = useState<
+    Array<{
+      id: string;
+      invoice_number: string | null;
+      staff_name: string;
+      amount_paise: number;
+      amount_formatted: string;
+      status: string;
+      settled_method: string | null;
+      created_at: string;
+    }>
+  >([]);
+  const [staffChangeLoading, setStaffChangeLoading] = useState(false);
+  const [settlingId, setSettlingId] = useState<string | null>(null);
+
+  const loadStaffChanges = useCallback(async () => {
+    try {
+      const res = await fetch("/api/pos/staff-change?status=all", { cache: "no-store" });
+      if (res.ok) {
+        const d = (await res.json()) as { items?: typeof staffChanges };
+        setStaffChanges(d.items ?? []);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => void loadStaffChanges(), 0);
+    return () => window.clearTimeout(t);
+  }, [loadStaffChanges]);
 
   const barcodeRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -423,6 +458,13 @@ export function PosBillingWorkspace() {
     }));
     try {
       const hasOverride = cart.some((c) => c.unitPricePaise !== c.item.sale_price_paise);
+      const staffPocketPayload =
+        changeSource === "staff" && tenderValidation.data.changeDuePaise > 0
+          ? {
+              amountPaise: tenderValidation.data.changeDuePaise,
+              staffName: changeStaffName.trim() || null,
+            }
+          : null;
       const res = await fetch("/api/pos/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -439,6 +481,7 @@ export function PosBillingWorkspace() {
           payments: parsedTenders.tenders,
           idempotencyKey,
           overrideMpin: hasOverride ? verifiedMpin : undefined,
+          staffChangePocket: staffPocketPayload,
         }),
       });
       const data = (await res.json()) as {
@@ -466,7 +509,11 @@ export function PosBillingWorkspace() {
       setCart([]);
       setSelectedCustomer(null);
       setDiscountStr("0");
+      setChangeSource("drawer");
+      setChangeStaffName("");
+      setVerifiedMpin(null);
       void loadItems(searchQuery);
+      void loadStaffChanges();
     } catch {
       setErrorMsg("Network error completing sale.");
     } finally {
@@ -1014,6 +1061,23 @@ export function PosBillingWorkspace() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              setStaffChangeOpen(true);
+              setStaffChangeLoading(true);
+              void loadStaffChanges().finally(() => setStaffChangeLoading(false));
+            }}
+            className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Wallet className="w-3.5 h-3.5 text-[#6B5B7B]" />
+            <span>Staff Change</span>
+            {staffChanges.filter((s) => s.status === "pending").length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-[2px] bg-[#F2C14E] text-[#28282E] font-mono text-[10px] font-semibold">
+                {staffChanges.filter((s) => s.status === "pending").length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => void openHoldsDrawer()}
             className="px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -1523,13 +1587,62 @@ export function PosBillingWorkspace() {
                 <div className="flex items-center justify-between font-semibold text-[#28282E]">
                   <span>
                     {tenderValidation.data.changeDuePaise > 0
-                      ? "Return change from counter"
+                      ? "Return change"
                       : "Change due"}
                   </span>
                   <span className="font-mono text-sm">
                     ₹{fromPaise(tenderValidation.data.changeDuePaise)}
                   </span>
                 </div>
+                {tenderValidation.data.changeDuePaise > 0 && (
+                  <div className="pt-2 mt-1 border-t border-[#F2C14E]/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[#28282E]">
+                        Change given from:
+                      </span>
+                      <div className="inline-flex border border-[#28282E]/25 rounded-[2px] bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setChangeSource("drawer")}
+                          className={`px-2 py-0.5 text-[11px] rounded-[2px] cursor-pointer ${
+                            changeSource === "drawer"
+                              ? "bg-[#28282E] text-white font-medium"
+                              : "text-[#28282E]"
+                          }`}
+                        >
+                          Cash Drawer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChangeSource("staff")}
+                          className={`px-2 py-0.5 text-[11px] rounded-[2px] cursor-pointer ${
+                            changeSource === "staff"
+                              ? "bg-[#6B5B7B] text-white font-medium"
+                              : "text-[#28282E]"
+                          }`}
+                        >
+                          Staff Pocket
+                        </button>
+                      </div>
+                    </div>
+                    {changeSource === "staff" && (
+                      <div className="space-y-1.5">
+                        <input
+                          type="text"
+                          value={changeStaffName}
+                          onChange={(e) => setChangeStaffName(e.target.value)}
+                          placeholder="Staff name (leave blank for yourself)"
+                          className="w-full px-2.5 py-1.5 rounded-[2px] border border-[#28282E]/25 bg-white text-xs text-[#28282E] outline-none focus:border-[#6B5B7B]"
+                        />
+                        <p className="text-[10px] text-[#555562]">
+                          Drawer keeps full cash tendered; ₹
+                          {fromPaise(tenderValidation.data.changeDuePaise)} will be logged as owed
+                          to staff so you can pay them back anytime.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="p-3 rounded-[2px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
@@ -2157,6 +2270,123 @@ export function PosBillingWorkspace() {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Staff Change Reimbursements Modal */}
+      {staffChangeOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-[#6B5B7B]" />
+                <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                  Staff Change Reimbursements
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStaffChangeOpen(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {staffChangeLoading ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading reimbursements...</span>
+                </div>
+              ) : staffChanges.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  No staff pocket change records yet.
+                </p>
+              ) : (
+                staffChanges.map((sc) => (
+                  <div
+                    key={sc.id}
+                    className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="text-xs space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[var(--text-main)]">
+                          {sc.staff_name}
+                        </span>
+                        <span className="font-mono font-bold text-[var(--text-main)]">
+                          ₹{sc.amount_formatted}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-[2px] text-[10px] font-mono uppercase ${
+                            sc.status === "settled"
+                              ? "bg-emerald-500/10 text-emerald-600"
+                              : "bg-[#FEF9EC] text-[#28282E] border border-[#F2C14E]"
+                          }`}
+                        >
+                          {sc.status === "settled"
+                            ? `Paid (${sc.settled_method || "cash"})`
+                            : "Pending"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {sc.invoice_number ? `Bill ${sc.invoice_number} · ` : ""}
+                        {new Date(sc.created_at).toLocaleString()}
+                      </p>
+                    </div>
+
+                    {sc.status === "pending" && (
+                      <div className="flex items-center gap-1.5">
+                        {(
+                          [
+                            { id: "cash", label: "Pay Cash" },
+                            { id: "upi", label: "UPI" },
+                            { id: "bank", label: "Bank" },
+                          ] as const
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={settlingId === sc.id}
+                            onClick={async () => {
+                              setSettlingId(sc.id);
+                              try {
+                                const res = await fetch(`/api/pos/staff-change/${sc.id}/settle`, {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    method: m.id,
+                                    sessionId: session?.id ?? null,
+                                  }),
+                                });
+                                const d = (await res.json().catch(() => ({}))) as {
+                                  success?: boolean;
+                                  error?: string;
+                                };
+                                if (!res.ok || !d.success) {
+                                  showToast(d.error || "Failed to settle reimbursement");
+                                  return;
+                                }
+                                showToast(
+                                  `Reimbursed ₹${sc.amount_formatted} to ${sc.staff_name} via ${m.id}`
+                                );
+                                await loadStaffChanges();
+                              } finally {
+                                setSettlingId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-[2px] border border-[#6B5B7B] text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       ) : null}

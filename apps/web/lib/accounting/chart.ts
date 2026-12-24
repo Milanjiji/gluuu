@@ -61,6 +61,7 @@ export const SYSTEM_KEYS = {
   GST_OUTPUT_IGST: "gst_output_igst",
   TDS_PAYABLE: "tds_payable",
   CUSTOMER_ADVANCES: "customer_advances",
+  STAFF_CHANGE_PAYABLE: "staff_change_payable",
   OWNER_CAPITAL: "owner_capital",
   OWNER_DRAWINGS: "owner_drawings",
   OPENING_BALANCE_EQUITY: "opening_balance_equity",
@@ -113,6 +114,7 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccountSeed[] = [
   { code: "2120", name: "GST Output IGST", type: "liability", subtype: "tax", system_key: SYSTEM_KEYS.GST_OUTPUT_IGST },
   { code: "2200", name: "TDS Payable", type: "liability", subtype: "tax", system_key: SYSTEM_KEYS.TDS_PAYABLE },
   { code: "2300", name: "Customer Advances", type: "liability", subtype: "advance", system_key: SYSTEM_KEYS.CUSTOMER_ADVANCES },
+  { code: "2350", name: "Staff Change Payable", type: "liability", subtype: "other", system_key: SYSTEM_KEYS.STAFF_CHANGE_PAYABLE },
   // Equity
   { code: "3000", name: "Owner's Capital", type: "equity", subtype: "capital", system_key: SYSTEM_KEYS.OWNER_CAPITAL },
   { code: "3100", name: "Owner's Drawings", type: "equity", subtype: "drawings", system_key: SYSTEM_KEYS.OWNER_DRAWINGS },

@@ -36,6 +36,13 @@ const completeSaleSchema = z.object({
   notes: z.string().trim().max(500).nullable().optional(),
   idempotencyKey: z.string().trim().min(8).max(128).nullable().optional(),
   overrideMpin: z.string().trim().regex(/^\d{4}$/).nullable().optional(),
+  staffChangePocket: z
+    .object({
+      amountPaise: z.number().int().positive("Staff change amount must be positive"),
+      staffName: z.string().trim().max(120).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export async function GET(request: Request) {

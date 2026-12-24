@@ -1,8 +1,14 @@
 import type { PoolClient } from "pg";
 import { recordAudit, type AuditContext } from "@/lib/accounting/audit";
+import {
+  ensureDefaultAccounts,
+  getAccountBySystemKey,
+  SYSTEM_KEYS,
+} from "@/lib/accounting/chart";
 import { normalizeStateCode } from "@/lib/accounting/indian-states";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import { cancelInvoiceInTx, createInvoiceInTx } from "@/lib/accounting/invoices";
+import { postEntry } from "@/lib/accounting/ledger";
 import { fromPaise, fromPaiseNumber, toPaise } from "@/lib/accounting/money";
 import { verifyMpinHash } from "@/lib/accounting/mpin";
 import { createPaymentInTx, deletePaymentInTx } from "@/lib/accounting/payments";
@@ -64,6 +70,10 @@ export interface CompletePosSaleInput {
   notes?: string | null;
   idempotencyKey?: string | null;
   overrideMpin?: string | null;
+  staffChangePocket?: {
+    amountPaise: number;
+    staffName?: string | null;
+  } | null;
 }
 
 export async function ensureWalkInCustomerInTx(
@@ -239,11 +249,49 @@ async function computeSessionReportInClient(
     [userId, sessionId]
   );
   const invStats = invRes.rows[0];
+  const staffChangeRes = await run<{
+    cash_in_paise: string;
+    cash_out_paise: string;
+  }>(
+    `SELECT
+       COALESCE(SUM(amount_paise) FILTER (WHERE pos_session_id = $2 AND status <> 'cancelled'), 0)::text AS cash_in_paise,
+       COALESCE(SUM(amount_paise) FILTER (WHERE settled_session_id = $2 AND settled_method = 'cash' AND status = 'settled'), 0)::text AS cash_out_paise
+     FROM accounting_pos_staff_change
+     WHERE user_id = $1`,
+    [userId, sessionId]
+  );
+  const staffChangeInPaise = Number(staffChangeRes.rows[0]?.cash_in_paise ?? 0);
+  const staffChangeOutCashPaise = Number(staffChangeRes.rows[0]?.cash_out_paise ?? 0);
+
+  const pendingStaffRes = await run<{
+    id: string;
+    staff_name: string;
+    amount_paise: string | number;
+    created_at: string;
+  }>(
+    `SELECT id, staff_name, amount_paise, created_at
+     FROM accounting_pos_staff_change
+     WHERE user_id = $1 AND status = 'pending'
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+  const pendingStaffChanges = pendingStaffRes.rows.map((r) => ({
+    id: r.id,
+    staff_name: r.staff_name,
+    amount_paise: Number(r.amount_paise),
+    amount_formatted: fromPaise(Number(r.amount_paise)),
+    created_at: r.created_at,
+  }));
+  const pendingStaffChangeTotalPaise = pendingStaffChanges.reduce(
+    (s, r) => s + r.amount_paise,
+    0
+  );
+
   const openingCashPaise = Number(s.opening_cash_paise);
   const expectedCashPaise = computeExpectedCashPaise({
     openingCashPaise,
-    cashPaymentsPaise: cashReceivedPaise,
-    cashRefundsPaise,
+    cashPaymentsPaise: cashReceivedPaise + staffChangeInPaise,
+    cashRefundsPaise: cashRefundsPaise + staffChangeOutCashPaise,
   });
 
   return {
@@ -264,6 +312,9 @@ async function computeSessionReportInClient(
       card_paise: cardTotalPaise,
       card_formatted: fromPaise(cardTotalPaise),
     },
+    pendingStaffChanges,
+    pendingStaffChangeTotalPaise,
+    pendingStaffChangeTotalFormatted: fromPaise(pendingStaffChangeTotalPaise),
     salesCount: invStats?.sales_count ?? 0,
     voidCount: invStats?.void_count ?? 0,
     totalSalesPaise: toPaise(invStats?.total_sales ?? "0"),
@@ -695,6 +746,91 @@ export async function completePosSale(params: {
     const invNumber = String(
       (invResult.invoice as unknown as { invoice_number?: string }).invoice_number ?? ""
     );
+
+    // 3. Record staff-pocket change loan if customer's full cash note stayed in drawer
+    if (input.staffChangePocket && input.staffChangePocket.amountPaise > 0) {
+      const pocketPaise = input.staffChangePocket.amountPaise;
+      const staffName =
+        input.staffChangePocket.staffName?.trim() ||
+        audit?.actorLabel ||
+        "Staff";
+      let cashAcct = await getAccountBySystemKey(userId, SYSTEM_KEYS.CASH, client);
+      let payableAcct = await getAccountBySystemKey(
+        userId,
+        SYSTEM_KEYS.STAFF_CHANGE_PAYABLE,
+        client
+      );
+      if (!cashAcct || !payableAcct) {
+        await ensureDefaultAccounts(userId, client);
+        cashAcct = await getAccountBySystemKey(userId, SYSTEM_KEYS.CASH, client);
+        payableAcct = await getAccountBySystemKey(
+          userId,
+          SYSTEM_KEYS.STAFF_CHANGE_PAYABLE,
+          client
+        );
+      }
+      if (!cashAcct || !payableAcct) {
+        throw new PosError("Cash or Staff Change Payable account is missing.", 500);
+      }
+
+      const ledgerEntryId = await postEntry(client, {
+        userId,
+        entryDate: issueDate,
+        narration: `Staff pocket change for ${invNumber} (${staffName})`,
+        sourceType: "pos_staff_change",
+        voucherType: "receipt",
+        sourceId: invResult.invoice.id,
+        createdBy: actorId,
+        lines: [
+          {
+            accountId: cashAcct.id,
+            debitPaise: pocketPaise,
+            creditPaise: 0,
+            narration: `Customer cash kept in drawer (${invNumber})`,
+          },
+          {
+            accountId: payableAcct.id,
+            debitPaise: 0,
+            creditPaise: pocketPaise,
+            narration: `Change paid from pocket by ${staffName}`,
+          },
+        ],
+      });
+
+      const scRes = await client.query<{ id: string }>(
+        `INSERT INTO accounting_pos_staff_change (
+           user_id, pos_session_id, invoice_id, staff_user_id, staff_name,
+           amount_paise, status, created_entry_id, notes
+         ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)
+         RETURNING id`,
+        [
+          userId,
+          session.id,
+          invResult.invoice.id,
+          actorId,
+          staffName,
+          pocketPaise,
+          ledgerEntryId,
+          `Change for ${invNumber}`,
+        ]
+      );
+
+      await recordAudit(client, {
+        userId,
+        actor: audit,
+        action: "pos_staff_change.create",
+        entityType: "pos_staff_change",
+        entityId: scRes.rows[0].id,
+        entityLabel: staffName,
+        summary: `Staff pocket change ₹${fromPaise(pocketPaise)} by ${staffName} on ${invNumber}`,
+        after: {
+          staff_name: staffName,
+          amount_paise: pocketPaise,
+          invoice_id: invResult.invoice.id,
+          pos_session_id: session.id,
+        },
+      });
+    }
 
     await recordAudit(client, {
       userId,
@@ -1229,6 +1365,195 @@ export async function deletePosHold(params: {
     });
 
     return true;
+  });
+}
+
+export async function listStaffChanges(
+  userId: string,
+  opts: { status?: "pending" | "settled" | "all" } = {}
+) {
+  const status = opts.status ?? "pending";
+  const conds = [`sc.user_id = $1`, `sc.status <> 'cancelled'`];
+  const params: unknown[] = [userId];
+  if (status !== "all") {
+    params.push(status);
+    conds.push(`sc.status = $${params.length}`);
+  }
+  const res = await query<{
+    id: string;
+    pos_session_id: string;
+    invoice_id: string | null;
+    invoice_number: string | null;
+    staff_name: string;
+    amount_paise: string | number;
+    status: string;
+    settled_at: string | null;
+    settled_method: string | null;
+    notes: string | null;
+    created_at: string;
+  }>(
+    `SELECT sc.id, sc.pos_session_id, sc.invoice_id, i.invoice_number,
+            sc.staff_name, sc.amount_paise, sc.status, sc.settled_at,
+            sc.settled_method, sc.notes, sc.created_at
+     FROM accounting_pos_staff_change sc
+     LEFT JOIN accounting_invoices i ON i.id = sc.invoice_id
+     WHERE ${conds.join(" AND ")}
+     ORDER BY sc.status ASC, sc.created_at DESC
+     LIMIT 100`,
+    params
+  );
+
+  return res.rows.map((r) => ({
+    ...r,
+    amount_paise: Number(r.amount_paise),
+    amount_formatted: fromPaise(Number(r.amount_paise)),
+  }));
+}
+
+export async function settleStaffChange(params: {
+  userId: string;
+  actorId: string;
+  staffChangeId: string;
+  method: "cash" | "bank" | "upi";
+  sessionId?: string | null;
+  audit: AuditContext | null;
+}) {
+  const { userId, actorId, staffChangeId, method, sessionId, audit } = params;
+
+  return withTransaction(async (client) => {
+    const scRes = await client.query<{
+      id: string;
+      staff_name: string;
+      amount_paise: string | number;
+      status: string;
+      notes: string | null;
+    }>(
+      `SELECT id, staff_name, amount_paise, status, notes
+       FROM accounting_pos_staff_change
+       WHERE id = $1 AND user_id = $2
+       FOR UPDATE`,
+      [staffChangeId, userId]
+    );
+    const sc = scRes.rows[0];
+    if (!sc) throw new PosError("Staff change record not found.", 404);
+    if (sc.status !== "pending") {
+      throw new PosError("This staff change reimbursement is already settled.", 409);
+    }
+
+    const amountPaise = Number(sc.amount_paise);
+
+    // If paying back from the cash drawer, attach to an open POS session so expected cash drops accurately
+    let settledSessionId: string | null = null;
+    if (method === "cash") {
+      const openSessRes = sessionId
+        ? await client.query<{ id: string }>(
+            `SELECT id FROM accounting_pos_sessions
+             WHERE id = $1 AND user_id = $2 AND status = 'open'
+             LIMIT 1`,
+            [sessionId, userId]
+          )
+        : await client.query<{ id: string }>(
+            `SELECT id FROM accounting_pos_sessions
+             WHERE user_id = $1 AND status = 'open'
+             ORDER BY opened_at DESC
+             LIMIT 1`,
+            [userId]
+          );
+      settledSessionId = openSessRes.rows[0]?.id ?? null;
+    }
+
+    const settingsRes = await client.query<{ timezone: string | null }>(
+      `SELECT timezone FROM accounting_settings WHERE user_id = $1 LIMIT 1`,
+      [userId]
+    );
+    const entryDate = todayInTimezone(settingsRes.rows[0]?.timezone || "Asia/Kolkata");
+
+    const creditKey =
+      method === "cash"
+        ? SYSTEM_KEYS.CASH
+        : method === "upi"
+          ? SYSTEM_KEYS.UPI
+          : SYSTEM_KEYS.BANK;
+
+    let payableAcct = await getAccountBySystemKey(
+      userId,
+      SYSTEM_KEYS.STAFF_CHANGE_PAYABLE,
+      client
+    );
+    let payFromAcct = await getAccountBySystemKey(userId, creditKey, client);
+    if (!payableAcct || !payFromAcct) {
+      await ensureDefaultAccounts(userId, client);
+      payableAcct = await getAccountBySystemKey(
+        userId,
+        SYSTEM_KEYS.STAFF_CHANGE_PAYABLE,
+        client
+      );
+      payFromAcct = await getAccountBySystemKey(userId, creditKey, client);
+    }
+    if (!payableAcct || !payFromAcct) {
+      throw new PosError("Required ledger account is missing.", 500);
+    }
+
+    const entryId = await postEntry(client, {
+      userId,
+      entryDate,
+      narration: `Reimbursed staff change to ${sc.staff_name} via ${method}`,
+      sourceType: "pos_staff_change",
+      voucherType: "payment",
+      sourceId: sc.id,
+      createdBy: actorId,
+      lines: [
+        {
+          accountId: payableAcct.id,
+          debitPaise: amountPaise,
+          creditPaise: 0,
+          narration: `Settled staff pocket change (${sc.staff_name})`,
+        },
+        {
+          accountId: payFromAcct.id,
+          debitPaise: 0,
+          creditPaise: amountPaise,
+          narration: `Paid back via ${method}`,
+        },
+      ],
+    });
+
+    await client.query(
+      `UPDATE accounting_pos_staff_change
+       SET status = 'settled',
+           settled_at = now(),
+           settled_by = $3,
+           settled_method = $4,
+           settled_session_id = $5,
+           settled_entry_id = $6
+       WHERE id = $1 AND user_id = $2`,
+      [sc.id, userId, actorId, method, settledSessionId, entryId]
+    );
+
+    await recordAudit(client, {
+      userId,
+      actor: audit,
+      action: "pos_staff_change.settle",
+      entityType: "pos_staff_change",
+      entityId: sc.id,
+      entityLabel: sc.staff_name,
+      summary: `Reimbursed ₹${fromPaise(amountPaise)} to ${sc.staff_name} via ${method}`,
+      after: {
+        status: "settled",
+        settled_method: method,
+        settled_session_id: settledSessionId,
+        amount_paise: amountPaise,
+      },
+    });
+
+    return {
+      id: sc.id,
+      status: "settled",
+      settled_method: method,
+      settled_session_id: settledSessionId,
+      amount_paise: amountPaise,
+      amount_formatted: fromPaise(amountPaise),
+    };
   });
 }
 
