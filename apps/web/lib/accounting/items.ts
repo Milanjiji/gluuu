@@ -41,6 +41,12 @@ export interface CreateItemInput {
   is_variant_parent?: boolean;
   parent_item_id?: string | null;
   variant_options?: Record<string, unknown> | Array<{ name: string; values: string[] }> | null;
+  mrp?: number | string | null;
+  apparel_brand?: string | null;
+  apparel_season?: string | null;
+  apparel_gender?: string | null;
+  apparel_fabric?: string | null;
+  apparel_style_code?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -69,6 +75,12 @@ export interface UpdateItemInput {
   is_variant_parent?: boolean;
   parent_item_id?: string | null;
   variant_options?: Record<string, unknown> | Array<{ name: string; values: string[] }> | null;
+  mrp?: number | string | null;
+  apparel_brand?: string | null;
+  apparel_season?: string | null;
+  apparel_gender?: string | null;
+  apparel_fabric?: string | null;
+  apparel_style_code?: string | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -226,6 +238,14 @@ export async function createAccountingItemInTx(
     throw new ItemError("Reorder level cannot be negative", 400);
   }
 
+  const mrpNum =
+    d.mrp !== undefined && d.mrp !== null && String(d.mrp).trim() !== ""
+      ? Number(d.mrp)
+      : null;
+  if (mrpNum !== null && (!Number.isFinite(mrpNum) || mrpNum < 0)) {
+    throw new ItemError("MRP cannot be negative", 400);
+  }
+
   const isVariantParent = d.is_variant_parent === true;
   const trackStock = isVariantParent ? false : (d.track_stock ?? false);
   const variantOptionsJson = d.variant_options ? JSON.stringify(d.variant_options) : null;
@@ -235,9 +255,10 @@ export async function createAccountingItemInTx(
        purchase_price, wholesale_price, opening_unit_cost, gst_rate, hsn_code, barcode, sku, bin_location,
        track_stock, stock_qty, reorder_level, is_active,
        image_url, image_urls, shop_description, show_in_store, store_sort,
-       is_variant_parent, parent_item_id, variant_options
+       is_variant_parent, parent_item_id, variant_options,
+       mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31)
      RETURNING *`,
     [
       userId,
@@ -265,6 +286,12 @@ export async function createAccountingItemInTx(
       isVariantParent,
       d.parent_item_id ?? null,
       variantOptionsJson,
+      mrpNum,
+      d.apparel_brand?.trim() || null,
+      d.apparel_season?.trim() || null,
+      d.apparel_gender?.trim() || null,
+      d.apparel_fabric?.trim() || null,
+      d.apparel_style_code?.trim() || null,
     ]
   );
   const created = res.rows[0];
@@ -578,6 +605,19 @@ export async function updateAccountingItemInTx(
       pushField("show_in_store", nextShowInStore);
     }
     if (d.store_sort !== undefined) pushField("store_sort", d.store_sort);
+    if (d.mrp !== undefined) {
+      const mrpVal =
+        d.mrp === null || String(d.mrp).trim() === "" ? null : Number(d.mrp);
+      if (mrpVal !== null && (!Number.isFinite(mrpVal) || mrpVal < 0)) {
+        throw new ItemError("MRP cannot be negative", 400);
+      }
+      pushField("mrp", mrpVal, "::numeric");
+    }
+    if (d.apparel_brand !== undefined) pushField("apparel_brand", d.apparel_brand?.trim() || null);
+    if (d.apparel_season !== undefined) pushField("apparel_season", d.apparel_season?.trim() || null);
+    if (d.apparel_gender !== undefined) pushField("apparel_gender", d.apparel_gender?.trim() || null);
+    if (d.apparel_fabric !== undefined) pushField("apparel_fabric", d.apparel_fabric?.trim() || null);
+    if (d.apparel_style_code !== undefined) pushField("apparel_style_code", d.apparel_style_code?.trim() || null);
   } catch (err: unknown) {
     if (err instanceof ItemError) throw err;
     throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);

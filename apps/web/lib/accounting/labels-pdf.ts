@@ -18,6 +18,7 @@ export interface PdfLabelItem {
   barcode?: string | null;
   bin_location?: string | null;
   sale_price: number;
+  mrp?: number | null;
 }
 
 export interface PdfLabelsLayout {
@@ -31,6 +32,7 @@ export interface PdfLabelsLayout {
   gapXMm: number;
   gapYMm: number;
   showPrice: boolean;
+  showMrp?: boolean;
   showSku: boolean;
   showBin: boolean;
 }
@@ -137,7 +139,14 @@ export function buildLabelsPdfBlob(
         );
       }
       if (layout.showPrice) {
-        const priceText = `Rs.${Number(item.sale_price).toFixed(2)}`;
+        const hasMrp =
+          layout.showMrp &&
+          item.mrp !== null &&
+          item.mrp !== undefined &&
+          Number(item.mrp) > Number(item.sale_price);
+        const priceText = hasMrp
+          ? `MRP ${Number(item.mrp).toFixed(0)} / Rs.${Number(item.sale_price).toFixed(2)}`
+          : `Rs.${Number(item.sale_price).toFixed(2)}`;
         const estWidth = priceText.length * footerSize * 0.52;
         const priceX = Math.max(boxX + padPt, boxX + boxW - padPt - estWidth);
         cmds.push(

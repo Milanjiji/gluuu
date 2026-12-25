@@ -51,6 +51,9 @@ export interface PosItemSummary {
   stock_qty: number;
   gst_rate: number;
   image_url: string | null;
+  mrp_paise?: number | null;
+  apparel_brand?: string | null;
+  apparel_season?: string | null;
 }
 
 export interface PosSaleLineInput {
@@ -70,6 +73,7 @@ export interface CompletePosSaleInput {
   notes?: string | null;
   idempotencyKey?: string | null;
   overrideMpin?: string | null;
+  salespersonName?: string | null;
   staffChangePocket?: {
     amountPaise: number;
     staffName?: string | null;
@@ -716,6 +720,14 @@ export async function completePosSale(params: {
       throw new PosError(invResult.error, invResult.status);
     }
 
+    const salesperson = input.salespersonName?.trim() || null;
+    if (salesperson) {
+      await client.query(
+        `UPDATE accounting_invoices SET salesperson_name = $1 WHERE id = $2`,
+        [salesperson, invResult.invoice.id]
+      );
+    }
+
     // 2. Record each applied tender via shared createPaymentInTx
     const createdPayments: Array<{ id: string; method: string; amount_paise: number }> = [];
     for (const p of tenderCheck.data.appliedPayments) {
@@ -1029,8 +1041,11 @@ export async function lookupPosItems(
     track_stock: boolean;
     stock_qty: string | number;
     image_url: string | null;
+    mrp: string | number | null;
+    apparel_brand: string | null;
+    apparel_season: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season
      FROM accounting_items
      WHERE ${conds.join(" AND ")}
      ${orderClause}
@@ -1055,6 +1070,9 @@ export async function lookupPosItems(
       stock_qty: stockQty,
       gst_rate: Number(r.gst_rate ?? 0),
       image_url: r.image_url ?? null,
+      mrp_paise: r.mrp !== null && r.mrp !== undefined ? toPaise(r.mrp) : null,
+      apparel_brand: r.apparel_brand ?? null,
+      apparel_season: r.apparel_season ?? null,
     };
   });
 }

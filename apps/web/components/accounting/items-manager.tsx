@@ -44,6 +44,7 @@ interface AccountingItem {
   type: ItemType;
   unit: string;
   sale_price: number;
+  mrp?: number | null;
   purchase_price: number | null;
   wholesale_price?: number | null;
   gst_rate: number;
@@ -51,6 +52,11 @@ interface AccountingItem {
   barcode?: string | null;
   sku?: string | null;
   bin_location?: string | null;
+  apparel_brand?: string | null;
+  apparel_season?: string | null;
+  apparel_gender?: string | null;
+  apparel_fabric?: string | null;
+  apparel_style_code?: string | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -60,6 +66,7 @@ interface AccountingItem {
   show_in_store?: boolean;
   is_variant_parent?: boolean;
   parent_item_id?: string | null;
+  variant_options?: Array<{ name: string; values: string[] }> | Record<string, string> | null;
 }
 
 interface StockMovementRow {
@@ -94,6 +101,7 @@ interface ItemFormState {
   type: ItemType;
   unit: string;
   sale_price: string;
+  mrp: string;
   purchase_price: string;
   wholesale_price: string;
   gst_rate: "0" | "5" | "12" | "18" | "28";
@@ -101,6 +109,11 @@ interface ItemFormState {
   barcode: string;
   sku: string;
   bin_location: string;
+  apparel_brand: string;
+  apparel_season: string;
+  apparel_gender: string;
+  apparel_fabric: string;
+  apparel_style_code: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -112,6 +125,7 @@ const EMPTY_FORM: ItemFormState = {
   type: "product",
   unit: "pcs",
   sale_price: "0",
+  mrp: "",
   purchase_price: "",
   wholesale_price: "",
   gst_rate: "18",
@@ -119,6 +133,11 @@ const EMPTY_FORM: ItemFormState = {
   barcode: "",
   sku: "",
   bin_location: "",
+  apparel_brand: "",
+  apparel_season: "",
+  apparel_gender: "",
+  apparel_fabric: "",
+  apparel_style_code: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -184,9 +203,12 @@ function StockBadge({ item }: { item: AccountingItem }) {
 export function ItemsManager() {
   const router = useRouter();
   const toast = useToast();
-  const { role } = useActiveBusinessRole();
+  const { role, storeType } = useActiveBusinessRole();
+  const isApparel = storeType === "apparel";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
+
+  const [matrixParent, setMatrixParent] = useState<AccountingItem | null>(null);
 
   const [items, setItems] = useState<AccountingItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -429,11 +451,17 @@ export function ItemsManager() {
         item.wholesale_price !== null && item.wholesale_price !== undefined
           ? String(item.wholesale_price)
           : "",
+      mrp: item.mrp !== null && item.mrp !== undefined ? String(item.mrp) : "",
       gst_rate: safeRate,
       hsn_code: item.hsn_code || "",
       barcode: item.barcode || "",
       sku: item.sku || "",
       bin_location: item.bin_location || "",
+      apparel_brand: item.apparel_brand || "",
+      apparel_season: item.apparel_season || "",
+      apparel_gender: item.apparel_gender || "",
+      apparel_fabric: item.apparel_fabric || "",
+      apparel_style_code: item.apparel_style_code || "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -572,6 +600,7 @@ export function ItemsManager() {
         type: form.type,
         unit: form.unit.trim() || "pcs",
         sale_price: salePrice,
+        mrp: isApparel && form.mrp.trim() !== "" ? Number(form.mrp) : null,
         purchase_price: purchasePrice,
         wholesale_price:
           form.wholesale_price.trim() === "" ? null : Number(form.wholesale_price),
@@ -580,6 +609,15 @@ export function ItemsManager() {
         barcode: form.barcode.trim() || null,
         sku: form.sku.trim() || null,
         bin_location: form.bin_location.trim() || null,
+        ...(isApparel
+          ? {
+              apparel_brand: form.apparel_brand.trim() || null,
+              apparel_season: form.apparel_season.trim() || null,
+              apparel_gender: form.apparel_gender.trim() || null,
+              apparel_fabric: form.apparel_fabric.trim() || null,
+              apparel_style_code: form.apparel_style_code.trim() || null,
+            }
+          : {}),
         reorder_level: form.track_stock && form.reorder_level.trim() !== "" ? form.reorder_level.trim() : null,
         track_stock: form.track_stock,
         stock_qty: stockQty,
@@ -931,6 +969,16 @@ export function ItemsManager() {
                                   title="Stock history & adjust"
                                 >
                                   <History className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isApparel && item.is_variant_parent && childList.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setMatrixParent(item)}
+                                  className="px-2 py-1.5 text-xs rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white font-medium whitespace-nowrap cursor-pointer transition-colors"
+                                  title="View Size × Color Stock Matrix"
+                                >
+                                  Matrix
                                 </button>
                               )}
                               {!item.is_variant_parent && (
@@ -1345,6 +1393,90 @@ export function ItemsManager() {
                 </div>
               </div>
 
+              {isApparel && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-3">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Apparel & Hangtag Details
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        MRP (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={form.mrp}
+                        onChange={(e) => setForm({ ...form, mrp: e.target.value })}
+                        placeholder="e.g. 1499"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Style Code
+                      </label>
+                      <input
+                        type="text"
+                        value={form.apparel_style_code}
+                        onChange={(e) => setForm({ ...form, apparel_style_code: e.target.value })}
+                        placeholder="e.g. ST-2026-POLO"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Brand
+                      </label>
+                      <input
+                        type="text"
+                        value={form.apparel_brand}
+                        onChange={(e) => setForm({ ...form, apparel_brand: e.target.value })}
+                        placeholder="e.g. Gluuu Studio"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Season / Collection
+                      </label>
+                      <input
+                        type="text"
+                        value={form.apparel_season}
+                        onChange={(e) => setForm({ ...form, apparel_season: e.target.value })}
+                        placeholder="e.g. Summer 26"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Gender / Dept
+                      </label>
+                      <input
+                        type="text"
+                        value={form.apparel_gender}
+                        onChange={(e) => setForm({ ...form, apparel_gender: e.target.value })}
+                        placeholder="e.g. Men / Women / Kids"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Fabric / Material
+                      </label>
+                      <input
+                        type="text"
+                        value={form.apparel_fabric}
+                        onChange={(e) => setForm({ ...form, apparel_fabric: e.target.value })}
+                        placeholder="e.g. 100% Cotton"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-medium text-[var(--text-main)]">
@@ -1733,6 +1865,106 @@ export function ItemsManager() {
           </div>
         </div>
       )}
+      {matrixParent && (() => {
+        const children = items.filter((c) => c.parent_item_id === matrixParent.id);
+        const rowSet = new Set<string>();
+        const colSet = new Set<string>();
+        const cellMap = new Map<string, AccountingItem>();
+
+        for (const ch of children) {
+          const suffix = ch.name.includes(" — ") ? ch.name.split(" — ").slice(1).join(" — ") : ch.name;
+          const parts = suffix.split(" / ").map((p) => p.trim()).filter(Boolean);
+          const rowKey = parts[0] || "Standard";
+          const colKey = parts.slice(1).join(" / ") || "Default";
+          rowSet.add(rowKey);
+          colSet.add(colKey);
+          cellMap.set(`${rowKey}|||${colKey}`, ch);
+        }
+        const rows = Array.from(rowSet);
+        const cols = Array.from(colSet);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                    Size × Color Stock Matrix — {matrixParent.name}
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {children.length} variants across {rows.length} group{rows.length === 1 ? "" : "s"} × {cols.length} size{cols.length === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMatrixParent(null)}
+                  className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 overflow-x-auto max-h-[70vh]">
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)]">
+                      <th className="py-2 pr-3 text-left font-mono uppercase text-[10px] text-[var(--text-muted)]">
+                        Color / Option
+                      </th>
+                      {cols.map((col) => (
+                        <th
+                          key={col}
+                          className="py-2 px-2.5 text-center font-mono uppercase text-[10px] text-[var(--text-muted)]"
+                        >
+                          {col}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row) => (
+                      <tr key={row} className="border-b border-[var(--border-subtle)]/60">
+                        <td className="py-2.5 pr-3 font-medium text-[var(--text-main)] whitespace-nowrap">
+                          {row}
+                        </td>
+                        {cols.map((col) => {
+                          const cell = cellMap.get(`${row}|||${col}`);
+                          if (!cell) {
+                            return (
+                              <td key={col} className="py-2 px-2.5 text-center text-[var(--text-faint)]">
+                                —
+                              </td>
+                            );
+                          }
+                          return (
+                            <td key={col} className="py-2 px-2.5 text-center">
+                              <div
+                                className={`inline-flex flex-col items-center px-2.5 py-1 rounded-[2px] border ${
+                                  cell.stock_qty > 0
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                    : "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                                }`}
+                              >
+                                <span className="font-mono font-bold text-xs">
+                                  {cell.stock_qty} {cell.unit}
+                                </span>
+                                {cell.sku && (
+                                  <span className="text-[9px] font-mono opacity-75">
+                                    {cell.sku}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </main>
   );
 }

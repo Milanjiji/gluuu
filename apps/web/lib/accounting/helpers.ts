@@ -141,6 +141,7 @@ export function serializeItem(row: Record<string, unknown>) {
   return {
     ...row,
     sale_price: paiseNum(row.sale_price),
+    mrp: nullablePaiseNum(row.mrp),
     purchase_price: nullablePaiseNum(row.purchase_price),
     wholesale_price: nullablePaiseNum(row.wholesale_price),
     last_purchase_price: nullablePaiseNum(row.last_purchase_price),

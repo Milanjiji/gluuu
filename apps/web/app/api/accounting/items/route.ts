@@ -40,6 +40,12 @@ const createItemSchema = z.object({
   image_url: z.string().trim().max(500).nullable().optional(),
   image_urls: z.array(z.string().trim().max(500)).max(5).nullable().optional(),
   is_active: z.boolean().optional().default(true),
+  mrp: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
+  apparel_brand: z.string().trim().max(80).nullable().optional(),
+  apparel_season: z.string().trim().max(80).nullable().optional(),
+  apparel_gender: z.string().trim().max(40).nullable().optional(),
+  apparel_fabric: z.string().trim().max(80).nullable().optional(),
+  apparel_style_code: z.string().trim().max(64).nullable().optional(),
 });
 
 export async function GET(request: Request) {

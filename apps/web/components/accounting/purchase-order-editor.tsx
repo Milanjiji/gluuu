@@ -11,6 +11,7 @@ import {
   BusinessDetailsWarningBanner,
   type PoBusinessSettings,
 } from "@/components/accounting/purchase-orders-shared";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { useToast } from "@/components/ui/toast-provider";
 import { computeInvoicePaise } from "@/lib/accounting/invoice-math";
 import { fromPaise } from "@/lib/accounting/money";
@@ -31,6 +32,8 @@ interface ItemOption {
   sale_price: number;
   gst_rate: number;
   is_active: boolean;
+  is_variant_parent?: boolean;
+  parent_item_id?: string | null;
 }
 
 interface PoLineDraft {
@@ -75,7 +78,13 @@ const PAYMENT_TERM_CHIPS = [
 export function PurchaseOrderEditor({ orderId }: { orderId?: string }) {
   const router = useRouter();
   const toast = useToast();
+  const { storeType } = useActiveBusinessRole();
+  const isApparel = storeType === "apparel";
   const isEdit = Boolean(orderId);
+
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [matrixParentId, setMatrixParentId] = useState("");
+  const [matrixQty, setMatrixQty] = useState<Record<string, string>>({});
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -526,14 +535,30 @@ export function PurchaseOrderEditor({ orderId }: { orderId?: string }) {
             <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Order Items
             </h2>
-            <button
-              type="button"
-              onClick={() => setLines((prev) => [...prev, { ...DEFAULT_LINE }])}
-              className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add item</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {isApparel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstParent = items.find((i) => i.is_variant_parent);
+                    setMatrixParentId(firstParent?.id || "");
+                    setMatrixQty({});
+                    setMatrixOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  Size × Color Matrix
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setLines((prev) => [...prev, { ...DEFAULT_LINE }])}
+                className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add item</span>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -1114,6 +1139,174 @@ export function PurchaseOrderEditor({ orderId }: { orderId?: string }) {
           </div>
         </div>
       )}
+
+      {matrixOpen && (() => {
+        const parentItems = items.filter((i) => i.is_variant_parent);
+        const children = items.filter((i) => i.parent_item_id === matrixParentId);
+        const rowSet = new Set<string>();
+        const colSet = new Set<string>();
+        const cellMap = new Map<string, ItemOption>();
+        for (const ch of children) {
+          const suffix = ch.name.includes(" — ") ? ch.name.split(" — ").slice(1).join(" — ") : ch.name;
+          const parts = suffix.split(" / ").map((p) => p.trim()).filter(Boolean);
+          const rowKey = parts[0] || "Standard";
+          const colKey = parts.slice(1).join(" / ") || "Default";
+          rowSet.add(rowKey);
+          colSet.add(colKey);
+          cellMap.set(`${rowKey}|||${colKey}`, ch);
+        }
+        const rows = Array.from(rowSet);
+        const cols = Array.from(colSet);
+
+        const applyMatrix = () => {
+          const added: PoLineDraft[] = [];
+          for (const ch of children) {
+            const q = Number(matrixQty[ch.id] || "0");
+            if (!Number.isFinite(q) || q <= 0) continue;
+            added.push({
+              item_id: ch.id,
+              description: ch.name,
+              hsn_code: ch.hsn_code || "",
+              quantity: String(q),
+              unit_price: String(ch.purchase_price ?? ch.sale_price ?? 0),
+              gst_rate: String(ch.gst_rate ?? 18),
+              itc_eligible: true,
+            });
+          }
+          if (added.length === 0) {
+            toast.show({ title: "Enter quantity for at least one size/color cell.", variant: "error" });
+            return;
+          }
+          setLines((prev) => {
+            const nonEmpty = prev.filter((l) => l.item_id || l.description.trim());
+            return [...nonEmpty, ...added];
+          });
+          setMatrixOpen(false);
+          toast.show({ title: `Added ${added.length} variant line${added.length === 1 ? "" : "s"} to PO.` });
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[2px] shadow-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                    Apparel Size × Color PO Entry
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Select a parent style and enter quantities across sizes & colors.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMatrixOpen(false)}
+                  className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-main)] mb-1">
+                    Parent Style / Product
+                  </label>
+                  <AccountingSelect
+                    ariaLabel="Parent Style"
+                    value={matrixParentId}
+                    onChange={(val) => {
+                      setMatrixParentId(val);
+                      setMatrixQty({});
+                    }}
+                    options={
+                      parentItems.length > 0
+                        ? parentItems.map((p) => ({ value: p.id, label: p.name }))
+                        : [{ value: "", label: "No variant products found" }]
+                    }
+                  />
+                </div>
+
+                {children.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border-subtle)]">
+                          <th className="py-2 pr-3 text-left font-mono uppercase text-[10px] text-[var(--text-muted)]">
+                            Color / Option
+                          </th>
+                          {cols.map((col) => (
+                            <th
+                              key={col}
+                              className="py-2 px-2 text-center font-mono uppercase text-[10px] text-[var(--text-muted)]"
+                            >
+                              {col}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row) => (
+                          <tr key={row} className="border-b border-[var(--border-subtle)]/60">
+                            <td className="py-2 pr-3 font-medium text-[var(--text-main)] whitespace-nowrap">
+                              {row}
+                            </td>
+                            {cols.map((col) => {
+                              const cell = cellMap.get(`${row}|||${col}`);
+                              if (!cell) {
+                                return (
+                                  <td key={col} className="py-2 px-2 text-center text-[var(--text-faint)]">
+                                    —
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td key={col} className="py-2 px-2 text-center">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={1}
+                                    value={matrixQty[cell.id] ?? ""}
+                                    onChange={(e) =>
+                                      setMatrixQty((prev) => ({ ...prev, [cell.id]: e.target.value }))
+                                    }
+                                    placeholder="0"
+                                    className="w-16 px-2 py-1 text-center font-mono text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                                  />
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-xs text-[var(--text-muted)] py-4 text-center">
+                    Create a product with variants (e.g. Color × Size) first to use Matrix PO entry.
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => setMatrixOpen(false)}
+                    className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={applyMatrix}
+                    disabled={children.length === 0}
+                    className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    Add Matrix to PO
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

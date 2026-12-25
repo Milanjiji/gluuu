@@ -239,7 +239,14 @@ export default function AppSidebar() {
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
-  const activeItems = NAV_ITEMS.filter((item) => {
+  const apparelNav: NavItem[] =
+    activeStoreType === "apparel"
+      ? [{ href: "/apparel", label: "Apparel Hub", icon: Shirt }]
+      : [];
+  const activeItems: NavItem[] = [
+    ...NAV_ITEMS,
+    ...apparelNav,
+  ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
     }

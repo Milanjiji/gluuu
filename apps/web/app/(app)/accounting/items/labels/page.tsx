@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Download, Loader2, Plus, Printer, RefreshCw, Sliders, Trash2, X, Zap } from "lucide-react";
 import { encodeCode128B, suggestSkuFromName } from "@/lib/accounting/barcode";
 import { buildLabelsPdfBlob } from "@/lib/accounting/labels-pdf";
+import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 import { qzClient } from "@/lib/accounting/qz-tray";
 import { buildTsplLabels, buildZplLabels } from "@/lib/accounting/thermal-print";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
@@ -15,6 +16,7 @@ interface LabelItem {
   id: string;
   name: string;
   sale_price: number;
+  mrp?: number | null;
   barcode: string | null;
   sku?: string | null;
   bin_location?: string | null;
@@ -188,6 +190,7 @@ function LabelStickerCard({
   heightMm,
   compact,
   showPrice,
+  showMrp,
   showSku,
   showBin,
 }: {
@@ -196,6 +199,7 @@ function LabelStickerCard({
   heightMm: number;
   compact?: boolean;
   showPrice: boolean;
+  showMrp?: boolean;
   showSku: boolean;
   showBin: boolean;
 }) {
@@ -233,6 +237,11 @@ function LabelStickerCard({
         </span>
         {showPrice && (
           <span className="font-semibold text-[#28282E] shrink-0">
+            {showMrp && item.mrp && Number(item.mrp) > Number(item.sale_price) && (
+              <span className="line-through text-[#7A7587] mr-1 font-normal">
+                ₹{Number(item.mrp).toFixed(0)}
+              </span>
+            )}
             ₹{Number(item.sale_price).toFixed(2)}
           </span>
         )}
@@ -243,6 +252,9 @@ function LabelStickerCard({
 
 function LabelsContent() {
   const toast = useToast();
+  const { storeType } = useActiveBusinessRole();
+  const isApparel = storeType === "apparel";
+  const [showMrp, setShowMrp] = useState(true);
   const searchParams = useSearchParams();
   const grnId = searchParams.get("grnId");
   const singleItemId = searchParams.get("itemId");
@@ -490,6 +502,7 @@ function LabelsContent() {
         gapXMm: gapX,
         gapYMm: gapY,
         showPrice,
+        showMrp: isApparel && showMrp,
         showSku,
         showBin,
       },
@@ -730,6 +743,17 @@ function LabelsContent() {
               />
               <span>Show Price</span>
             </label>
+            {isApparel && showPrice && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showMrp}
+                  onChange={(e) => setShowMrp(e.target.checked)}
+                  className="accent-[#6B5B7B]"
+                />
+                <span>Hangtag MRP</span>
+              </label>
+            )}
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -1050,6 +1074,7 @@ function LabelsContent() {
                     heightMm={activePreset.heightMm}
                     compact={activePreset.compact}
                     showPrice={showPrice}
+                    showMrp={isApparel && showMrp}
                     showSku={showSku}
                     showBin={showBin}
                   />
@@ -1082,6 +1107,7 @@ function LabelsContent() {
                   heightMm={activePreset.heightMm}
                   compact={activePreset.compact}
                   showPrice={showPrice}
+                  showMrp={isApparel && showMrp}
                   showSku={showSku}
                   showBin={showBin}
                 />

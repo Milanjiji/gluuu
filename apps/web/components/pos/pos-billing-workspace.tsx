@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Barcode,
   CheckCircle2,
   CreditCard,
@@ -18,8 +19,10 @@ import {
   Plus,
   Printer,
   Receipt,
+  Scissors,
   Search,
   ShoppingCart,
+  Tag,
   Trash2,
   UserPlus,
   Wallet,
@@ -104,9 +107,50 @@ interface CompletedSaleReceipt {
 }
 
 export function PosBillingWorkspace() {
-  const { role } = useActiveBusinessRole();
+  const { role, storeType } = useActiveBusinessRole();
+  const isApparel = storeType === "apparel";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
+
+  const [salespersonName, setSalespersonName] = useState("");
+  const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [exReturnedId, setExReturnedId] = useState("");
+  const [exReplacementId, setExReplacementId] = useState("");
+  const [exQty, setExQty] = useState("1");
+  const [exNote, setExNote] = useState("");
+  const [exSaving, setExSaving] = useState(false);
+  const [exMessage, setExMessage] = useState<string | null>(null);
+
+  const [alterationsOpen, setAlterationsOpen] = useState(false);
+  const [alterations, setAlterations] = useState<
+    Array<{
+      id: string;
+      slip_number: string;
+      customer_name: string;
+      customer_phone: string | null;
+      item_name: string;
+      instructions: string;
+      due_date: string | null;
+      status: "pending" | "ready" | "delivered";
+    }>
+  >([]);
+  const [altCustomer, setAltCustomer] = useState("");
+  const [altPhone, setAltPhone] = useState("");
+  const [altItem, setAltItem] = useState("");
+  const [altInstructions, setAltInstructions] = useState("");
+  const [altDueDate, setAltDueDate] = useState("");
+  const [altSaving, setAltSaving] = useState(false);
+
+  const [apparelPromos, setApparelPromos] = useState<
+    Array<{
+      id: string;
+      name: string;
+      promo_type: "percent_off" | "buy_x_get_y";
+      discount_percent: number;
+      buy_qty: number;
+      get_qty: number;
+    }>
+  >([]);
 
   const [session, setSession] = useState<PosSession | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
@@ -481,6 +525,7 @@ export function PosBillingWorkspace() {
           payments: parsedTenders.tenders,
           idempotencyKey,
           overrideMpin: hasOverride ? verifiedMpin : undefined,
+          salespersonName: isApparel ? salespersonName.trim() || null : undefined,
           staffChangePocket: staffPocketPayload,
         }),
       });
@@ -1076,6 +1121,36 @@ export function PosBillingWorkspace() {
               </span>
             )}
           </button>
+          {isApparel && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setExMessage(null);
+                  setExchangeOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10 text-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#6B5B7B] hover:text-white transition-colors"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>Size Exchange</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAlterationsOpen(true);
+                  void fetch("/api/accounting/apparel/alterations", { cache: "no-store" })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((d) => {
+                      if (d?.alterations) setAlterations(d.alterations);
+                    });
+                }}
+                className="px-2.5 py-1.5 rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10 text-[#6B5B7B] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#6B5B7B] hover:text-white transition-colors"
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span>Alterations</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => void openHoldsDrawer()}
@@ -1249,6 +1324,70 @@ export function PosBillingWorkspace() {
 
             {/* Optional Customer Lookup / Quick Add */}
             <div className="space-y-2">
+              {isApparel && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[var(--text-main)] mb-1">
+                      Floor Salesperson (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={salespersonName}
+                      onChange={(e) => setSalespersonName(e.target.value)}
+                      placeholder="e.g. Rahul"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Apparel Promos
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void fetch("/api/accounting/apparel/promos?active=true", { cache: "no-store" })
+                            .then((r) => (r.ok ? r.json() : null))
+                            .then((d) => {
+                              if (d?.promos) setApparelPromos(d.promos);
+                            });
+                        }}
+                        className="text-[10px] text-[#6B5B7B] hover:underline cursor-pointer"
+                      >
+                        Load promos
+                      </button>
+                    </div>
+                    {apparelPromos.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {apparelPromos.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              if (p.promo_type === "percent_off") {
+                                setDiscountType("percent");
+                                setDiscountStr(String(p.discount_percent));
+                              } else {
+                                const freePct = Math.round((p.get_qty / (p.buy_qty + p.get_qty)) * 100);
+                                setDiscountType("percent");
+                                setDiscountStr(String(freePct));
+                              }
+                            }}
+                            className="px-2 py-1 text-[10px] font-medium rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10 text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Tag className="w-2.5 h-2.5" />
+                            <span>{p.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-[var(--text-muted)] pt-1">
+                        Click &quot;Load promos&quot; to apply active offers
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-[var(--text-main)]">
                   Customer (optional — Walk-in by default)
@@ -2521,6 +2660,302 @@ export function PosBillingWorkspace() {
           </div>
         </div>
       ) : null}
+
+      {/* Apparel 1-Click Size Exchange Modal */}
+      {isApparel && exchangeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-sm font-semibold">1-Click Size Exchange</h3>
+              <button
+                type="button"
+                onClick={() => setExchangeOpen(false)}
+                className="p-1 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setExMessage(null);
+                if (!exReturnedId || !exReplacementId || exReturnedId === exReplacementId) {
+                  setExMessage("Pick two different variants (Returned vs Replacement).");
+                  return;
+                }
+                setExSaving(true);
+                try {
+                  const res = await fetch("/api/accounting/apparel/exchanges", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      returnedItemId: exReturnedId,
+                      replacementItemId: exReplacementId,
+                      qty: Math.max(1, Number(exQty) || 1),
+                      note: exNote.trim() || null,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok || !d.success) {
+                    setExMessage(d.error || "Exchange failed.");
+                  } else {
+                    const diff = Number(d.exchange?.price_difference || 0);
+                    setExMessage(
+                      `Exchanged! Stock updated.${diff === 0 ? " Price difference: ₹0." : ` Price difference: ₹${diff.toFixed(2)}`}`
+                    );
+                    setExNote("");
+                  }
+                } finally {
+                  setExSaving(false);
+                }
+              }}
+              className="p-4 space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-medium mb-1">Returned Item / Size (Back into stock)</label>
+                <select
+                  value={exReturnedId}
+                  onChange={(e) => setExReturnedId(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                >
+                  <option value="">Select returned item…</option>
+                  {items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({it.stock_qty} left)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Replacement Item / Size (Deducted from stock)</label>
+                <select
+                  value={exReplacementId}
+                  onChange={(e) => setExReplacementId(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                >
+                  <option value="">Select replacement item…</option>
+                  {items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({it.stock_qty} left)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Qty</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={exQty}
+                    onChange={(e) => setExQty(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium mb-1">Reason / Note (optional)</label>
+                  <input
+                    type="text"
+                    value={exNote}
+                    onChange={(e) => setExNote(e.target.value)}
+                    placeholder="e.g. Size M tight, swapped for L"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+              </div>
+              {exMessage && (
+                <div className="p-2 text-xs rounded-[2px] border border-[#6B5B7B]/40 bg-[#6B5B7B]/10">
+                  {exMessage}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setExchangeOpen(false)}
+                  className="px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={exSaving}
+                  className="px-4 py-1.5 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] cursor-pointer disabled:opacity-50"
+                >
+                  {exSaving ? "Processing…" : "Complete Size Exchange"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Apparel Alteration Slips Modal */}
+      {isApparel && alterationsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Tailoring &amp; Alteration Slips</h3>
+              <button
+                type="button"
+                onClick={() => setAlterationsOpen(false)}
+                className="p-1 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!altCustomer.trim() || !altItem.trim() || !altInstructions.trim()) return;
+                  setAltSaving(true);
+                  try {
+                    const res = await fetch("/api/accounting/apparel/alterations", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        customerName: altCustomer.trim(),
+                        customerPhone: altPhone.trim() || null,
+                        itemName: altItem.trim(),
+                        instructions: altInstructions.trim(),
+                        dueDate: altDueDate || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.alteration) {
+                      setAlterations((prev) => [d.alteration, ...prev]);
+                      setAltCustomer("");
+                      setAltPhone("");
+                      setAltItem("");
+                      setAltInstructions("");
+                      setAltDueDate("");
+                    }
+                  } finally {
+                    setAltSaving(false);
+                  }
+                }}
+                className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 space-y-2.5"
+              >
+                <div className="text-xs font-semibold">New Alteration Slip</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={altCustomer}
+                    onChange={(e) => setAltCustomer(e.target.value)}
+                    placeholder="Customer Name *"
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                  <input
+                    type="text"
+                    value={altPhone}
+                    onChange={(e) => setAltPhone(e.target.value)}
+                    placeholder="Phone"
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                  <input
+                    type="date"
+                    value={altDueDate}
+                    onChange={(e) => setAltDueDate(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={altItem}
+                    onChange={(e) => setAltItem(e.target.value)}
+                    placeholder="Garment / Item (e.g. Navy Chinos 32) *"
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={altInstructions}
+                    onChange={(e) => setAltInstructions(e.target.value)}
+                    placeholder="Instructions (e.g. Hem 1.5 inch) *"
+                    className="px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={altSaving}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] cursor-pointer disabled:opacity-50"
+                  >
+                    {altSaving ? "Creating…" : "Create Alteration Slip"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2">
+                {alterations.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)] text-center py-4">
+                    No alteration slips yet.
+                  </p>
+                ) : (
+                  alterations.map((al) => (
+                    <div
+                      key={al.id}
+                      className="p-3 rounded-[2px] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#6B5B7B]">
+                            {al.slip_number}
+                          </span>
+                          <span className="text-xs font-medium">{al.customer_name}</span>
+                          {al.customer_phone && (
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              ({al.customer_phone})
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[var(--text-main)] mt-0.5">
+                          {al.item_name} — <span className="text-[var(--text-muted)]">{al.instructions}</span>
+                        </p>
+                        {al.due_date && (
+                          <p className="text-[10px] text-[var(--text-muted)] mt-0.5">
+                            Pickup: {al.due_date.slice(0, 10)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(["pending", "ready", "delivered"] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={async () => {
+                              const res = await fetch("/api/accounting/apparel/alterations", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ id: al.id, status: st }),
+                              });
+                              if (res.ok) {
+                                setAlterations((prev) =>
+                                  prev.map((row) => (row.id === al.id ? { ...row, status: st } : row))
+                                );
+                              }
+                            }}
+                            className={`px-2 py-1 text-[10px] uppercase font-mono rounded-[2px] border cursor-pointer ${
+                              al.status === st
+                                ? "bg-[#6B5B7B] text-white border-[#6B5B7B]"
+                                : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[#6B5B7B]"
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
