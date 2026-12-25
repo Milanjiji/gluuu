@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { UserRole } from "@/auth";
+import type { StoreType } from "@/lib/accounting/store-types";
 
 export interface ActiveBusinessSummary {
   id: string;
@@ -20,6 +21,7 @@ export interface AccessibleBusinessOption {
 interface MePayload {
   activeBusiness?: ActiveBusinessSummary;
   businesses?: AccessibleBusinessOption[];
+  storeType?: StoreType;
 }
 
 let cachedMe: MePayload | null = null;
@@ -52,6 +54,7 @@ export function useActiveBusinessRole(): {
   role: UserRole;
   activeBusiness: ActiveBusinessSummary | null;
   businesses: AccessibleBusinessOption[];
+  storeType: StoreType;
   loaded: boolean;
 } {
   const [me, setMe] = useState<MePayload | null>(cachedMe);
@@ -73,6 +76,7 @@ export function useActiveBusinessRole(): {
     role: me?.activeBusiness?.role ?? "staff",
     activeBusiness: me?.activeBusiness ?? null,
     businesses: me?.businesses ?? [],
+    storeType: me?.storeType ?? "general",
     loaded,
   };
 }

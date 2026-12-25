@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import Header from "@/components/header";
 import AppSidebar from "@/components/app-sidebar";
+import { OnboardingGate } from "@/components/accounting/onboarding-gate";
 
 export default function AppShellLayout({
   children,
@@ -9,6 +10,7 @@ export default function AppShellLayout({
 }>) {
   return (
     <div className="h-screen print:h-auto bg-[var(--bg-page)] text-[var(--text-main)] transition-colors duration-200 flex flex-col print:block overflow-hidden print:overflow-visible">
+      <OnboardingGate />
       <div className="print:hidden">
         <Suspense fallback={<div className="h-16 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]" />}>
           <Header />

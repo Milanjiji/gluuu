@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Home,
   MessageSquare,
@@ -19,9 +19,19 @@ import {
   Menu,
   X,
   ChevronDown,
+  Check,
+  Shirt,
 } from "lucide-react";
 
-import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
+import {
+  invalidateActiveBusinessCache,
+  useActiveBusinessRole,
+} from "@/components/accounting/use-active-business-role";
+import {
+  getStoreTypeMeta,
+  STORE_TYPES,
+  type StoreType,
+} from "@/lib/accounting/store-types";
 
 const STORAGE_KEY = "gluuu_sidebar_collapsed";
 const STORAGE_EVENT = "gluuu:sidebar-collapsed";
@@ -93,7 +103,8 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function AppSidebar() {
   const pathname = usePathname();
-  const { role } = useActiveBusinessRole();
+  const router = useRouter();
+  const { role, storeType: remoteStoreType } = useActiveBusinessRole();
   const isCollapsed = useSyncExternalStore(
     subscribeCollapsed,
     getCollapsedSnapshot,
@@ -101,9 +112,60 @@ export default function AppSidebar() {
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountingExpanded, setAccountingExpanded] = useState(true);
+  const [storeTypeOpen, setStoreTypeOpen] = useState(false);
+  const [storeTypeOverride, setStoreTypeOverride] = useState<StoreType | null>(null);
+  const [switchingStoreType, setSwitchingStoreType] = useState(false);
+  const storeTypeRef = useRef<HTMLDivElement>(null);
   const [newOrdersCount, setNewOrdersCount] = useState<number>(0);
   const [pendingInvitesCount, setPendingInvitesCount] = useState<number>(0);
   const [lowStockCount, setLowStockCount] = useState<number>(0);
+
+  const activeStoreType = storeTypeOverride ?? remoteStoreType;
+  const activeStoreMeta = getStoreTypeMeta(activeStoreType);
+  const canSwitchStoreType = role === "owner";
+
+  useEffect(() => {
+    if (!storeTypeOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (storeTypeRef.current && !storeTypeRef.current.contains(e.target as Node)) {
+        setStoreTypeOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStoreTypeOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [storeTypeOpen]);
+
+  const handleSelectStoreType = async (nextType: StoreType) => {
+    setStoreTypeOpen(false);
+    if (!canSwitchStoreType || nextType === activeStoreType || switchingStoreType) return;
+    setStoreTypeOverride(nextType);
+    setSwitchingStoreType(true);
+    try {
+      const res = await fetch("/api/accounting/settings/store-type", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storeType: nextType }),
+      });
+      if (!res.ok) {
+        setStoreTypeOverride(null);
+        return;
+      }
+      invalidateActiveBusinessCache();
+      window.dispatchEvent(new CustomEvent("gluuu:store-type-changed", { detail: nextType }));
+      router.refresh();
+    } catch {
+      setStoreTypeOverride(null);
+    } finally {
+      setSwitchingStoreType(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -190,6 +252,105 @@ export default function AppSidebar() {
   const isChildActive = (href: string) => {
     if (href === "/accounting") return pathname === "/accounting";
     return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  const renderStoreTypeSelector = (collapsed: boolean) => {
+    const ActiveIcon = activeStoreType === "apparel" ? Shirt : Store;
+    if (collapsed) {
+      return (
+        <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            title={`Store Type: ${activeStoreMeta.label}`}
+            aria-label={`Store Type: ${activeStoreMeta.label}`}
+            className="w-9 h-8 flex items-center justify-center rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[#6B5B7B] text-[#6B5B7B] transition-colors cursor-pointer"
+          >
+            <ActiveIcon className="w-4 h-4" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        ref={storeTypeRef}
+        className="px-2.5 py-2 border-b border-[var(--border-subtle)] relative"
+      >
+        <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+          Store Type
+        </div>
+        <button
+          type="button"
+          onClick={() => canSwitchStoreType && setStoreTypeOpen((v) => !v)}
+          disabled={!canSwitchStoreType || switchingStoreType}
+          aria-expanded={storeTypeOpen}
+          aria-label="Select store type"
+          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left transition-colors ${
+            canSwitchStoreType
+              ? "hover:border-[#6B5B7B] cursor-pointer"
+              : "opacity-85 cursor-default"
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <ActiveIcon className="w-3.5 h-3.5 text-[#6B5B7B] shrink-0" />
+            <span className="text-xs font-medium text-[var(--text-main)] truncate">
+              {activeStoreMeta.label}
+            </span>
+          </span>
+          {canSwitchStoreType && (
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                storeTypeOpen ? "rotate-180" : ""
+              }`}
+            />
+          )}
+        </button>
+
+        {storeTypeOpen && canSwitchStoreType && (
+          <div className="absolute left-2.5 right-2.5 top-[calc(100%-4px)] z-50 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5">
+            {STORE_TYPES.map((st) => {
+              const Icon = st.id === "apparel" ? Shirt : Store;
+              const isSelected = st.id === activeStoreType;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => void handleSelectStoreType(st.id)}
+                  className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-[2px] text-left transition-colors cursor-pointer ${
+                    isSelected
+                      ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                      : "text-[var(--text-main)] hover:bg-[#6B5B7B]/10 hover:text-[#6B5B7B]"
+                  }`}
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <Icon className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium truncate">{st.label}</span>
+                        <span
+                          className={`px-1 py-0.2 text-[9px] font-mono uppercase rounded-[2px] ${
+                            st.id === "general"
+                              ? "bg-[#F2C14E]/25 text-[#28282E] dark:text-[#F2C14E]"
+                              : "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                          }`}
+                        >
+                          {st.badge}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">
+                        {st.description}
+                      </p>
+                    </div>
+                  </div>
+                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const renderNavLinks = (collapsed: boolean, onNavigate?: () => void) => (
@@ -352,6 +513,7 @@ export default function AppSidebar() {
           </button>
         </div>
 
+        {renderStoreTypeSelector(isCollapsed)}
         {renderNavLinks(isCollapsed)}
       </aside>
 
@@ -376,6 +538,7 @@ export default function AppSidebar() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {renderStoreTypeSelector(false)}
             {renderNavLinks(false, () => setMobileOpen(false))}
           </aside>
         </div>

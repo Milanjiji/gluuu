@@ -4,6 +4,7 @@ import {
   resolveBusinessContext,
 } from "@/lib/accounting/business-context";
 import { listUserBusinesses } from "@/lib/accounting/team";
+import { normalizeStoreType } from "@/lib/accounting/store-types";
 import { MAX_WHATSAPP_ACCOUNTS_PER_USER } from "@/lib/auth/constants";
 import { query } from "@/lib/db";
 
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const [userRes, accountsRes, businesses] = await Promise.all([
+  const [userRes, accountsRes, settingsRes, businesses] = await Promise.all([
     query<{
       id: string;
       email: string;
@@ -32,6 +33,10 @@ export async function GET(request: Request) {
       `SELECT COUNT(*)::int AS count FROM accounts WHERE user_id = $1`,
       [ctx.actorId]
     ).catch(() => ({ rows: [{ count: 0 }] })),
+    query<{ onboarding_completed: boolean; business_sector: string | null }>(
+      `SELECT onboarding_completed, business_sector FROM accounting_settings WHERE user_id = $1 LIMIT 1`,
+      [ctx.businessId]
+    ).catch(() => ({ rows: [] as Array<{ onboarding_completed: boolean; business_sector: string | null }> })),
     listUserBusinesses(ctx.actorId),
   ]);
 
@@ -40,6 +45,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const onboardingCompleted = Boolean(settingsRes.rows[0]?.onboarding_completed);
+  const storeType = normalizeStoreType(settingsRes.rows[0]?.business_sector);
+  const needsSetup =
+    ctx.role === "owner" && ctx.businessId === ctx.actorId && !onboardingCompleted;
+
   const res = NextResponse.json({
     id: user.id,
     email: user.email,
@@ -47,6 +57,8 @@ export async function GET(request: Request) {
     image: user.image,
     emailVerified: Boolean(user.email_verified_at),
     hasPassword: Boolean(user.has_password),
+    needsSetup,
+    storeType,
     accountsUsed: Number(accountsRes.rows[0]?.count || 0),
     accountsLimit: MAX_WHATSAPP_ACCOUNTS_PER_USER,
     activeBusiness: {
