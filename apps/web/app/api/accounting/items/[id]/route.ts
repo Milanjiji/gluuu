@@ -52,6 +52,9 @@ const updateItemSchema = z
     apparel_gender: z.string().trim().max(40).nullable().optional(),
     apparel_fabric: z.string().trim().max(80).nullable().optional(),
     apparel_style_code: z.string().trim().max(64).nullable().optional(),
+    is_loose_item: z.boolean().optional(),
+    pack_unit: z.string().trim().max(30).nullable().optional(),
+    pack_size: z.union([z.number().finite().positive(), z.string().trim().min(1)]).nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {
     message: "At least one field is required to update",

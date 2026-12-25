@@ -34,6 +34,8 @@ interface ItemOption {
   is_active: boolean;
   is_variant_parent?: boolean;
   parent_item_id?: string | null;
+  pack_unit?: string | null;
+  pack_size?: number | null;
 }
 
 interface PoLineDraft {
@@ -80,6 +82,7 @@ export function PurchaseOrderEditor({ orderId }: { orderId?: string }) {
   const toast = useToast();
   const { storeType } = useActiveBusinessRole();
   const isApparel = storeType === "apparel";
+  const isGrocery = storeType === "grocery";
   const isEdit = Boolean(orderId);
 
   const [matrixOpen, setMatrixOpen] = useState(false);
@@ -627,9 +630,37 @@ export function PurchaseOrderEditor({ orderId }: { orderId?: string }) {
 
                 <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
                   <div className="sm:col-span-3 space-y-1">
-                    <label className="block text-[11px] font-medium text-[var(--text-muted)]">
-                      Qty *
-                    </label>
+                    <div className="flex items-center justify-between gap-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-muted)]">
+                        Qty *
+                      </label>
+                      {isGrocery && (() => {
+                        const matched = items.find((it) => it.id === line.item_id);
+                        if (!matched?.pack_unit || !matched.pack_size || matched.pack_size <= 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLines((prev) =>
+                                prev.map((l, i) =>
+                                  i === idx
+                                    ? {
+                                        ...l,
+                                        quantity: String(
+                                          Number(((Number(l.quantity) || 0) + matched.pack_size!).toFixed(3))
+                                        ),
+                                      }
+                                    : l
+                                )
+                              )
+                            }
+                            className="text-[10px] font-mono text-[#6B5B7B] hover:underline cursor-pointer"
+                          >
+                            +1 {matched.pack_unit} ({matched.pack_size})
+                          </button>
+                        );
+                      })()}
+                    </div>
                     <input
                       type="number"
                       step="0.001"

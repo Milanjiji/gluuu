@@ -21,6 +21,7 @@ import {
   ChevronDown,
   Check,
   Shirt,
+  ShoppingBasket,
 } from "lucide-react";
 
 import {
@@ -262,7 +263,12 @@ export default function AppSidebar() {
   };
 
   const renderStoreTypeSelector = (collapsed: boolean) => {
-    const ActiveIcon = activeStoreType === "apparel" ? Shirt : Store;
+    const ActiveIcon =
+      activeStoreType === "apparel"
+        ? Shirt
+        : activeStoreType === "grocery"
+          ? ShoppingBasket
+          : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -317,7 +323,12 @@ export default function AppSidebar() {
         {storeTypeOpen && canSwitchStoreType && (
           <div className="absolute left-2.5 right-2.5 top-[calc(100%-4px)] z-50 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5">
             {STORE_TYPES.map((st) => {
-              const Icon = st.id === "apparel" ? Shirt : Store;
+              const Icon =
+                st.id === "apparel"
+                  ? Shirt
+                  : st.id === "grocery"
+                    ? ShoppingBasket
+                    : Store;
               const isSelected = st.id === activeStoreType;
               return (
                 <button

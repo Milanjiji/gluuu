@@ -149,6 +149,11 @@ export function serializeItem(row: Record<string, unknown>) {
     average_cost: nullablePaiseNum(row.average_cost),
     gst_rate: paiseNum(row.gst_rate),
     stock_qty: Number.isFinite(stockNum) ? stockNum : 0,
+    is_loose_item: Boolean(row.is_loose_item ?? false),
+    pack_size:
+      row.pack_size !== null && row.pack_size !== undefined
+        ? Number(row.pack_size)
+        : null,
     is_active: Boolean(row.is_active ?? true),
     image_urls: Array.isArray(row.image_urls)
       ? row.image_urls

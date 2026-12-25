@@ -22,6 +22,7 @@ interface SettingsPayload {
   business_name: string;
   business_address: string;
   business_gstin: string;
+  fssai_number: string;
   business_logo_url: string;
   business_phone: string;
   business_email: string;
@@ -50,6 +51,7 @@ const DEFAULT_FORM: SettingsPayload = {
   business_name: "",
   business_address: "",
   business_gstin: "",
+  fssai_number: "",
   business_logo_url: "",
   business_phone: "",
   business_email: "",
@@ -122,7 +124,7 @@ export function AccountingSettingsManager() {
   useEffect(() => {
     toastRef.current = toast;
   }, [toast]);
-  const { role, loaded: roleLoaded } = useActiveBusinessRole();
+  const { role, storeType, loaded: roleLoaded } = useActiveBusinessRole();
   const [forbiddenLocked, setForbiddenLocked] = useState(false);
 
   const [loading, setLoading] = useState(true);
@@ -160,6 +162,7 @@ export function AccountingSettingsManager() {
             business_name: string | null;
             business_address: string | null;
             business_gstin: string | null;
+            fssai_number?: string | null;
             business_logo_url?: string | null;
             business_phone: string | null;
             business_email: string | null;
@@ -203,6 +206,7 @@ export function AccountingSettingsManager() {
             business_name: s.business_name || "",
             business_address: s.business_address || "",
             business_gstin: s.business_gstin || "",
+            fssai_number: s.fssai_number || "",
             business_logo_url: s.business_logo_url || "",
             business_phone: s.business_phone || "",
             business_email: s.business_email || "",
@@ -326,6 +330,9 @@ export function AccountingSettingsManager() {
         business_gstin: form.business_gstin.trim()
           ? form.business_gstin.trim().toUpperCase()
           : null,
+        ...(storeType === "grocery"
+          ? { fssai_number: form.fssai_number.trim() || null }
+          : {}),
         business_logo_url: form.business_logo_url.trim() || null,
         business_phone: form.business_phone.trim() || null,
         business_email: trimmedEmail || null,
@@ -634,6 +641,21 @@ export function AccountingSettingsManager() {
                   </p>
                 )}
               </div>
+              {storeType === "grocery" && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--text-main)]">
+                    FSSAI License No. (Grocery Receipts)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={form.fssai_number}
+                    onChange={(e) => setForm({ ...form, fssai_number: e.target.value })}
+                    placeholder="e.g. 11223344556677"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-[#6B5B7B]"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[var(--text-main)]">

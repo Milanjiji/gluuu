@@ -54,6 +54,9 @@ export interface PosItemSummary {
   mrp_paise?: number | null;
   apparel_brand?: string | null;
   apparel_season?: string | null;
+  is_loose_item?: boolean;
+  pack_unit?: string | null;
+  pack_size?: number | null;
 }
 
 export interface PosSaleLineInput {
@@ -527,11 +530,12 @@ export async function completePosSale(params: {
     const settingsRes = await client.query<{
       timezone: string | null;
       business_state: string | null;
+      business_sector: string | null;
       pos_allow_price_override: boolean;
       pos_max_sale_paise: string | number | null;
       pos_mpin_hash: string | null;
     }>(
-      `SELECT timezone, business_state, pos_allow_price_override, pos_max_sale_paise, pos_mpin_hash
+      `SELECT timezone, business_state, business_sector, pos_allow_price_override, pos_max_sale_paise, pos_mpin_hash
        FROM accounting_settings
        WHERE user_id = $1
        FOR UPDATE`,
@@ -561,11 +565,12 @@ export async function completePosSale(params: {
       id: string;
       name: string;
       sale_price: string | number;
+      mrp: string | number | null;
       gst_rate: string | number;
       hsn_code: string | null;
       is_active: boolean;
     }>(
-      `SELECT id, name, sale_price, gst_rate, hsn_code, is_active
+      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active
        FROM accounting_items
        WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
       [itemIds, userId]
@@ -597,6 +602,18 @@ export async function completePosSale(params: {
         reqLine.unitPricePaise !== serverPricePaise;
 
       if (hasCustomPrice) {
+        if (
+          settings?.business_sector === "grocery" &&
+          item.mrp !== null &&
+          item.mrp !== undefined &&
+          toPaise(item.mrp) > 0 &&
+          (reqLine.unitPricePaise ?? 0) > toPaise(item.mrp)
+        ) {
+          throw new PosError(
+            `Selling price for "${item.name}" cannot exceed MRP (₹${Number(item.mrp).toFixed(2)}).`,
+            400
+          );
+        }
         if (!verifyMpinHash(input.overrideMpin || "", settings?.pos_mpin_hash)) {
           throw new PosError(
             "Valid 4-digit Manager MPIN is required to override item price.",
@@ -1094,8 +1111,11 @@ export async function lookupPosItems(
     mrp: string | number | null;
     apparel_brand: string | null;
     apparel_season: string | null;
+    is_loose_item: boolean;
+    pack_unit: string | null;
+    pack_size: string | number | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size
      FROM accounting_items
      WHERE ${conds.join(" AND ")}
      ${orderClause}
@@ -1123,6 +1143,9 @@ export async function lookupPosItems(
       mrp_paise: r.mrp !== null && r.mrp !== undefined ? toPaise(r.mrp) : null,
       apparel_brand: r.apparel_brand ?? null,
       apparel_season: r.apparel_season ?? null,
+      is_loose_item: Boolean(r.is_loose_item ?? false),
+      pack_unit: r.pack_unit ?? null,
+      pack_size: r.pack_size !== null && r.pack_size !== undefined ? Number(r.pack_size) : null,
     };
   });
 }

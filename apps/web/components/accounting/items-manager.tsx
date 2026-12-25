@@ -57,6 +57,9 @@ interface AccountingItem {
   apparel_gender?: string | null;
   apparel_fabric?: string | null;
   apparel_style_code?: string | null;
+  is_loose_item?: boolean;
+  pack_unit?: string | null;
+  pack_size?: number | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -114,6 +117,9 @@ interface ItemFormState {
   apparel_gender: string;
   apparel_fabric: string;
   apparel_style_code: string;
+  is_loose_item: boolean;
+  pack_unit: string;
+  pack_size: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -138,6 +144,9 @@ const EMPTY_FORM: ItemFormState = {
   apparel_gender: "",
   apparel_fabric: "",
   apparel_style_code: "",
+  is_loose_item: false,
+  pack_unit: "",
+  pack_size: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -205,6 +214,7 @@ export function ItemsManager() {
   const toast = useToast();
   const { role, storeType } = useActiveBusinessRole();
   const isApparel = storeType === "apparel";
+  const isGrocery = storeType === "grocery";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 
@@ -462,6 +472,9 @@ export function ItemsManager() {
       apparel_gender: item.apparel_gender || "",
       apparel_fabric: item.apparel_fabric || "",
       apparel_style_code: item.apparel_style_code || "",
+      is_loose_item: Boolean(item.is_loose_item ?? false),
+      pack_unit: item.pack_unit || "",
+      pack_size: item.pack_size !== null && item.pack_size !== undefined ? String(item.pack_size) : "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -600,7 +613,7 @@ export function ItemsManager() {
         type: form.type,
         unit: form.unit.trim() || "pcs",
         sale_price: salePrice,
-        mrp: isApparel && form.mrp.trim() !== "" ? Number(form.mrp) : null,
+        mrp: (isApparel || isGrocery) && form.mrp.trim() !== "" ? Number(form.mrp) : null,
         purchase_price: purchasePrice,
         wholesale_price:
           form.wholesale_price.trim() === "" ? null : Number(form.wholesale_price),
@@ -609,6 +622,13 @@ export function ItemsManager() {
         barcode: form.barcode.trim() || null,
         sku: form.sku.trim() || null,
         bin_location: form.bin_location.trim() || null,
+        ...(isGrocery
+          ? {
+              is_loose_item: form.is_loose_item,
+              pack_unit: form.pack_unit.trim() || null,
+              pack_size: form.pack_size.trim() !== "" ? Number(form.pack_size) : null,
+            }
+          : {}),
         ...(isApparel
           ? {
               apparel_brand: form.apparel_brand.trim() || null,
@@ -1393,6 +1413,65 @@ export function ItemsManager() {
                   />
                 </div>
               </div>
+
+              {isGrocery && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-3">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Grocery &amp; Bulk Pack Details
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        MRP (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={form.mrp}
+                        onChange={(e) => setForm({ ...form, mrp: e.target.value })}
+                        placeholder="Max Retail Price"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Bulk Pack Unit (PO)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.pack_unit}
+                        onChange={(e) => setForm({ ...form, pack_unit: e.target.value })}
+                        placeholder="e.g. Sack, Carton"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                        Units per Pack
+                      </label>
+                      <input
+                        type="number"
+                        min={0.001}
+                        step="0.001"
+                        value={form.pack_size}
+                        onChange={(e) => setForm({ ...form, pack_size: e.target.value })}
+                        placeholder="e.g. 50"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                      />
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--text-main)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.is_loose_item}
+                      onChange={(e) => setForm({ ...form, is_loose_item: e.target.checked })}
+                      className="accent-[#6B5B7B]"
+                    />
+                    <span>Loose / Counter Quick-Tap Item (e.g. Onions, Loose Rice)</span>
+                  </label>
+                </div>
+              )}
 
               {isApparel && form.type === "product" && (
                 <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-3">

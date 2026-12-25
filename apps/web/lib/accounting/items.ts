@@ -47,6 +47,9 @@ export interface CreateItemInput {
   apparel_gender?: string | null;
   apparel_fabric?: string | null;
   apparel_style_code?: string | null;
+  is_loose_item?: boolean;
+  pack_unit?: string | null;
+  pack_size?: number | string | null;
 }
 
 export interface UpdateItemInput {
@@ -81,6 +84,9 @@ export interface UpdateItemInput {
   apparel_gender?: string | null;
   apparel_fabric?: string | null;
   apparel_style_code?: string | null;
+  is_loose_item?: boolean;
+  pack_unit?: string | null;
+  pack_size?: number | string | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -246,6 +252,14 @@ export async function createAccountingItemInTx(
     throw new ItemError("MRP cannot be negative", 400);
   }
 
+  const packSizeNum =
+    d.pack_size !== undefined && d.pack_size !== null && String(d.pack_size).trim() !== ""
+      ? Number(d.pack_size)
+      : null;
+  if (packSizeNum !== null && (!Number.isFinite(packSizeNum) || packSizeNum <= 0)) {
+    throw new ItemError("Pack size must be greater than 0", 400);
+  }
+
   const isVariantParent = d.is_variant_parent === true;
   const trackStock = isVariantParent ? false : (d.track_stock ?? false);
   const variantOptionsJson = d.variant_options ? JSON.stringify(d.variant_options) : null;
@@ -256,9 +270,10 @@ export async function createAccountingItemInTx(
        track_stock, stock_qty, reorder_level, is_active,
        image_url, image_urls, shop_description, show_in_store, store_sort,
        is_variant_parent, parent_item_id, variant_options,
-       mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code
+       mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code,
+       is_loose_item, pack_unit, pack_size
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric)
      RETURNING *`,
     [
       userId,
@@ -292,6 +307,9 @@ export async function createAccountingItemInTx(
       d.apparel_gender?.trim() || null,
       d.apparel_fabric?.trim() || null,
       d.apparel_style_code?.trim() || null,
+      Boolean(d.is_loose_item ?? false),
+      d.pack_unit?.trim() || null,
+      packSizeNum,
     ]
   );
   const created = res.rows[0];
@@ -618,6 +636,16 @@ export async function updateAccountingItemInTx(
     if (d.apparel_gender !== undefined) pushField("apparel_gender", d.apparel_gender?.trim() || null);
     if (d.apparel_fabric !== undefined) pushField("apparel_fabric", d.apparel_fabric?.trim() || null);
     if (d.apparel_style_code !== undefined) pushField("apparel_style_code", d.apparel_style_code?.trim() || null);
+    if (d.is_loose_item !== undefined) pushField("is_loose_item", Boolean(d.is_loose_item));
+    if (d.pack_unit !== undefined) pushField("pack_unit", d.pack_unit?.trim() || null);
+    if (d.pack_size !== undefined) {
+      const psVal =
+        d.pack_size === null || String(d.pack_size).trim() === "" ? null : Number(d.pack_size);
+      if (psVal !== null && (!Number.isFinite(psVal) || psVal <= 0)) {
+        throw new ItemError("Pack size must be greater than 0", 400);
+      }
+      pushField("pack_size", psVal, "::numeric");
+    }
   } catch (err: unknown) {
     if (err instanceof ItemError) throw err;
     throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);

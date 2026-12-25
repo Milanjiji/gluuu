@@ -1,4 +1,4 @@
-export type StoreType = "general" | "apparel";
+export type StoreType = "general" | "apparel" | "grocery";
 
 export interface StoreTypeDefinition {
   id: StoreType;
@@ -21,12 +21,20 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     label: "Apparel & Footwear",
     shortLabel: "Apparel",
     description: "Size/color matrix, exchanges & fashion tags",
+    badge: "Active",
+  },
+  {
+    id: "grocery",
+    label: "Grocery & Kirana",
+    shortLabel: "Grocery",
+    description: "Loose weights, MRP cap, batch/expiry & khata",
     badge: "Building",
   },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "apparel") return "apparel";
+  if (sector === "grocery") return "grocery";
   return "general";
 }
 

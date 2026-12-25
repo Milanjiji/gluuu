@@ -12,6 +12,7 @@ import {
   Lock,
   Package,
   Shirt,
+  ShoppingBasket,
   Store,
   UtensilsCrossed,
   Wrench,
@@ -20,7 +21,7 @@ import { AccountingSelect, type SelectOption } from "@/components/accounting/acc
 import { invalidateActiveBusinessCache } from "@/components/accounting/use-active-business-role";
 import { INDIAN_STATES } from "@/lib/accounting/indian-states";
 
-type BusinessSector = "general" | "apparel" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
+type BusinessSector = "general" | "apparel" | "grocery" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
 
 const COUNTRY_CODES: SelectOption<string>[] = [
   { value: "+91", label: "🇮🇳 +91" },
@@ -55,6 +56,12 @@ const SECTORS: {
     title: "Apparel & Footwear",
     subtitle: "Clothing, shoes, fashion variants & sizing",
     icon: Shirt,
+  },
+  {
+    id: "grocery",
+    title: "Grocery & Kirana",
+    subtitle: "Supermarket, loose weights, expiry & khata",
+    icon: ShoppingBasket,
   },
   {
     id: "wholesale",

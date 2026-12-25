@@ -6,7 +6,7 @@ import { badRequest, requireAuthUser } from "@/lib/accounting/helpers";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 
 const storeTypeSchema = z.object({
-  storeType: z.enum(["general", "apparel"]),
+  storeType: z.enum(["general", "apparel", "grocery"]),
 });
 
 export async function PATCH(request: Request) {

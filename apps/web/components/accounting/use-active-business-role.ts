@@ -22,6 +22,7 @@ interface MePayload {
   activeBusiness?: ActiveBusinessSummary;
   businesses?: AccessibleBusinessOption[];
   storeType?: StoreType;
+  fssaiNumber?: string | null;
 }
 
 let cachedMe: MePayload | null = null;
@@ -55,6 +56,7 @@ export function useActiveBusinessRole(): {
   activeBusiness: ActiveBusinessSummary | null;
   businesses: AccessibleBusinessOption[];
   storeType: StoreType;
+  fssaiNumber: string | null;
   loaded: boolean;
 } {
   const [me, setMe] = useState<MePayload | null>(cachedMe);
@@ -77,6 +79,7 @@ export function useActiveBusinessRole(): {
     activeBusiness: me?.activeBusiness ?? null,
     businesses: me?.businesses ?? [],
     storeType: me?.storeType ?? "general",
+    fssaiNumber: me?.fssaiNumber ?? null,
     loaded,
   };
 }

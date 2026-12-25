@@ -107,8 +107,9 @@ interface CompletedSaleReceipt {
 }
 
 export function PosBillingWorkspace() {
-  const { role, storeType } = useActiveBusinessRole();
+  const { role, storeType, fssaiNumber } = useActiveBusinessRole();
   const isApparel = storeType === "apparel";
+  const isGrocery = storeType === "grocery";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -345,9 +346,46 @@ export function PosBillingWorkspace() {
         cache: "no-store",
       });
       const data = (await res.json()) as { items?: PosItemSummary[] };
-      const match = data.items?.[0];
+      let match = data.items?.[0];
+      let scaleWeightQty: number | null = null;
+
+      if (!match && isGrocery) {
+        const scaleMatch = code.match(/^(20|21)(\d{5})(\d{5})\d$/);
+        if (scaleMatch) {
+          const pluCode = scaleMatch[2];
+          const grams = Number(scaleMatch[3]);
+          if (grams > 0) {
+            const pluRes = await fetch(`/api/pos/items?q=${encodeURIComponent(pluCode)}`, {
+              cache: "no-store",
+            });
+            const pluData = (await pluRes.json()) as { items?: PosItemSummary[] };
+            match = pluData.items?.[0];
+            if (match) {
+              scaleWeightQty = Number((grams / 1000).toFixed(3));
+            }
+          }
+        }
+      }
+
       if (!match) {
         showToast(`No item found for barcode "${code}".`);
+      } else if (scaleWeightQty !== null) {
+        const matchedItem = match;
+        setCart((prev) => {
+          const existing = prev.find((c) => c.item.id === matchedItem.id);
+          if (existing) {
+            return prev.map((c) =>
+              c.item.id === matchedItem.id
+                ? { ...c, quantity: Number((c.quantity + scaleWeightQty!).toFixed(3)) }
+                : c
+            );
+          }
+          return [
+            ...prev,
+            { item: matchedItem, quantity: scaleWeightQty!, unitPricePaise: matchedItem.sale_price_paise },
+          ];
+        });
+        showToast(`Added ${matchedItem.name} (${scaleWeightQty} ${matchedItem.unit})`);
       } else {
         addToCart(match);
       }
@@ -1215,6 +1253,63 @@ export function PosBillingWorkspace() {
             </div>
           </div>
 
+          {isGrocery && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                  Quick Loose &amp; Weight Chips
+                </span>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: "250g", qty: 0.25 },
+                    { label: "500g", qty: 0.5 },
+                    { label: "1kg", qty: 1 },
+                  ].map((w) => (
+                    <button
+                      key={w.label}
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => {
+                        if (cart.length === 0) return;
+                        const last = cart[cart.length - 1];
+                        setCart((prev) =>
+                          prev.map((c, idx) =>
+                            idx === prev.length - 1 ? { ...c, quantity: w.qty } : c
+                          )
+                        );
+                        showToast(`Set ${last.item.name} → ${w.qty} ${last.item.unit}`);
+                      }}
+                      className="px-2 py-0.5 text-[11px] font-mono rounded-[2px] border border-[#6B5B7B]/40 bg-[var(--bg-surface)] text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white cursor-pointer disabled:opacity-40"
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {items.some((i) => i.is_loose_item) ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {items
+                    .filter((i) => i.is_loose_item)
+                    .slice(0, 10)
+                    .map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => addToCart(it)}
+                        className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] cursor-pointer"
+                      >
+                        {it.name} · ₹{fromPaise(it.sale_price_paise)}/{it.unit}
+                      </button>
+                    ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Mark items as &quot;Loose / Counter Quick-Tap&quot; in Items &amp; Stock to pin them here.
+                </p>
+              )}
+            </div>
+          )}
+
           {loadingItems ? (
             <div className="py-10 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1860,6 +1955,11 @@ export function PosBillingWorkspace() {
                     {receipt.businessName}
                   </p>
                 ) : null}
+                {isGrocery && fssaiNumber ? (
+                  <p className="text-[10px] font-mono text-[#555562]">
+                    FSSAI: {fssaiNumber}
+                  </p>
+                ) : null}
                 <p className="font-semibold text-sm">{receipt.invoice.invoice_number}</p>
                 <p className="text-[11px] text-[#555562]">
                   {receipt.createdAt ? new Date(receipt.createdAt).toLocaleString("en-IN") : ""}
@@ -1891,6 +1991,20 @@ export function PosBillingWorkspace() {
                   <span>Total</span>
                   <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
                 </div>
+                {isGrocery && (() => {
+                  const savedPaise = receipt.linesSnapshot.reduce((acc, l) => {
+                    const matched = items.find((i) => i.name === l.name);
+                    if (matched?.mrp_paise && matched.mrp_paise > l.unitPricePaise) {
+                      return acc + Math.round((matched.mrp_paise - l.unitPricePaise) * l.quantity);
+                    }
+                    return acc;
+                  }, 0);
+                  return savedPaise > 0 ? (
+                    <div className="text-[11px] font-medium text-emerald-700 text-center pt-0.5">
+                      You saved ₹{fromPaise(savedPaise)} on MRP!
+                    </div>
+                  ) : null;
+                })()}
                 {receipt.payments.length > 0 ? (
                   <div className="pt-1.5 border-t border-dashed border-[#E3E0E8] space-y-0.5 text-[11px] text-[#555562]">
                     {receipt.payments.map((p) => (
@@ -2557,6 +2671,17 @@ export function PosBillingWorkspace() {
                 const parsedPrice = Number(overridePriceStr);
                 if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
                   setOverrideError("Enter a valid non-negative price.");
+                  return;
+                }
+                if (
+                  isGrocery &&
+                  overrideTarget.item.mrp_paise &&
+                  overrideTarget.item.mrp_paise > 0 &&
+                  toPaise(parsedPrice) > overrideTarget.item.mrp_paise
+                ) {
+                  setOverrideError(
+                    `Selling price cannot exceed MRP (₹${fromPaise(overrideTarget.item.mrp_paise)}).`
+                  );
                   return;
                 }
                 if (!/^\d{4}$/.test(overrideMpinInput)) {

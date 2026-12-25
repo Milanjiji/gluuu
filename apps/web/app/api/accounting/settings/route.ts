@@ -31,6 +31,7 @@ const settingsSchema = z.object({
   business_name: optionalTrimmedString,
   business_address: optionalTrimmedString,
   business_gstin: optionalGstinSchema,
+  fssai_number: z.string().trim().max(30).nullable().optional(),
   business_logo_url: z
     .string()
     .trim()
@@ -397,7 +398,13 @@ export async function PUT(request: Request) {
         ]
       );
 
-      const saved = res.rows[0];
+      if (d.fssai_number !== undefined) {
+        await client.query(
+          `UPDATE accounting_settings SET fssai_number = $1 WHERE user_id = $2`,
+          [d.fssai_number?.trim() || null, userId]
+        );
+      }
+      const saved = d.fssai_number !== undefined ? { ...res.rows[0], fssai_number: d.fssai_number?.trim() || null } : res.rows[0];
       const nextOpeningDate =
         d.opening_balance_date !== undefined
           ? d.opening_balance_date

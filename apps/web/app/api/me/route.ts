@@ -33,10 +33,10 @@ export async function GET(request: Request) {
       `SELECT COUNT(*)::int AS count FROM accounts WHERE user_id = $1`,
       [ctx.actorId]
     ).catch(() => ({ rows: [{ count: 0 }] })),
-    query<{ onboarding_completed: boolean; business_sector: string | null }>(
-      `SELECT onboarding_completed, business_sector FROM accounting_settings WHERE user_id = $1 LIMIT 1`,
+    query<{ onboarding_completed: boolean; business_sector: string | null; fssai_number: string | null }>(
+      `SELECT onboarding_completed, business_sector, fssai_number FROM accounting_settings WHERE user_id = $1 LIMIT 1`,
       [ctx.businessId]
-    ).catch(() => ({ rows: [] as Array<{ onboarding_completed: boolean; business_sector: string | null }> })),
+    ).catch(() => ({ rows: [] as Array<{ onboarding_completed: boolean; business_sector: string | null; fssai_number: string | null }> })),
     listUserBusinesses(ctx.actorId),
   ]);
 
@@ -47,6 +47,7 @@ export async function GET(request: Request) {
 
   const onboardingCompleted = Boolean(settingsRes.rows[0]?.onboarding_completed);
   const storeType = normalizeStoreType(settingsRes.rows[0]?.business_sector);
+  const fssaiNumber = settingsRes.rows[0]?.fssai_number ?? null;
   const needsSetup =
     ctx.role === "owner" && ctx.businessId === ctx.actorId && !onboardingCompleted;
 
@@ -59,6 +60,7 @@ export async function GET(request: Request) {
     hasPassword: Boolean(user.has_password),
     needsSetup,
     storeType,
+    fssaiNumber,
     accountsUsed: Number(accountsRes.rows[0]?.count || 0),
     accountsLimit: MAX_WHATSAPP_ACCOUNTS_PER_USER,
     activeBusiness: {
