@@ -47,6 +47,7 @@ export function VariantBuilder({
   onOptionsChange,
   variants,
   onVariantsChange,
+  isApparel = false,
 }: {
   productName: string;
   defaultPrice: string;
@@ -55,8 +56,10 @@ export function VariantBuilder({
   onOptionsChange: (next: VariantOptionDef[]) => void;
   variants: GeneratedVariantRow[];
   onVariantsChange: (next: GeneratedVariantRow[]) => void;
+  isApparel?: boolean;
 }) {
   const [draftValues, setDraftValues] = useState<Record<number, string>>({});
+  const [priceAdjustments, setPriceAdjustments] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const commitDraftValue = (idx: number, currentOptions = options): VariantOptionDef[] => {
@@ -121,6 +124,7 @@ export function VariantBuilder({
       return;
     }
 
+    const basePrice = Number(defaultPrice || "0") || 0;
     const basePrefix = toSkuCode(productName || "ITEM", 4) || "ITEM";
     const generated: GeneratedVariantRow[] = combos.map((combo, idx) => {
       const suffix = Object.values(combo)
@@ -128,11 +132,19 @@ export function VariantBuilder({
         .filter(Boolean)
         .join("-");
       const key = Object.values(combo).join(" / ");
+      let extraPrice = 0;
+      if (isApparel) {
+        for (const [optName, optVal] of Object.entries(combo)) {
+          const adj = Number(priceAdjustments[`${optName.toLowerCase()}:${optVal.toLowerCase()}`] || "0");
+          if (Number.isFinite(adj)) extraPrice += adj;
+        }
+      }
+      const finalPrice = Math.max(0, basePrice + extraPrice);
       return {
         key: `${key}-${idx}`,
         options: combo,
         sku: suffix ? `${basePrefix}-${suffix}` : `${basePrefix}-${idx + 1}`,
-        sale_price: defaultPrice || "0",
+        sale_price: String(finalPrice),
         stock_qty: "0",
         opening_unit_cost: defaultCost || "0",
         bin_location: "",
@@ -237,22 +249,37 @@ export function VariantBuilder({
 
               {chips.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {chips.map((val) => (
-                    <span
-                      key={val}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#F4F0F7] dark:bg-[#2C2535] border border-[#6B5B7B]/30 text-xs text-[#6B5B7B] dark:text-[#C5B3D9]"
-                    >
-                      <span>{val}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeValue(idx, val)}
-                        className="hover:text-rose-600 cursor-pointer"
-                        aria-label={`Remove ${val}`}
+                  {chips.map((val) => {
+                    const adjKey = `${opt.name.trim().toLowerCase()}:${val.toLowerCase()}`;
+                    return (
+                      <span
+                        key={val}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[2px] bg-[#F4F0F7] dark:bg-[#2C2535] border border-[#6B5B7B]/30 text-xs text-[#6B5B7B] dark:text-[#C5B3D9]"
                       >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
+                        <span>{val}</span>
+                        {isApparel && (
+                          <input
+                            type="number"
+                            value={priceAdjustments[adjKey] ?? ""}
+                            onChange={(e) =>
+                              setPriceAdjustments((prev) => ({ ...prev, [adjKey]: e.target.value }))
+                            }
+                            placeholder="+₹"
+                            title={`Extra price for ${val} (e.g. 100 for +₹100)`}
+                            className="w-12 ml-0.5 px-1 py-0 text-[10px] font-mono rounded-[2px] border border-[#6B5B7B]/30 bg-[var(--bg-surface)] text-[var(--text-main)]"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeValue(idx, val)}
+                          className="hover:text-rose-600 cursor-pointer"
+                          aria-label={`Remove ${val}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>

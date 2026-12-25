@@ -728,6 +728,56 @@ export async function completePosSale(params: {
       );
     }
 
+    // 1b. Deduct component stock for any sold Apparel Combo / Lookbook Sets
+    const soldItemIds = input.lines.map((l) => l.itemId);
+    const comboRows = await client.query<{
+      combo_item_id: string;
+      combo_name: string;
+      component_item_id: string;
+      comp_qty: string | number;
+      track_stock: boolean;
+      average_cost: string | number | null;
+      purchase_price: string | number | null;
+    }>(
+      `SELECT c.combo_item_id, c.name AS combo_name, ci.component_item_id, ci.qty AS comp_qty,
+              i.track_stock, i.average_cost, i.purchase_price
+       FROM accounting_apparel_combos c
+       JOIN accounting_apparel_combo_items ci ON ci.combo_id = c.id
+       JOIN accounting_items i ON i.id = ci.component_item_id
+       WHERE c.user_id = $1 AND c.combo_item_id = ANY($2::uuid[]) AND i.deleted_at IS NULL`,
+      [userId, soldItemIds]
+    );
+    for (const row of comboRows.rows) {
+      if (!row.track_stock) continue;
+      const lineQty = input.lines
+        .filter((l) => l.itemId === row.combo_item_id)
+        .reduce((sum, l) => sum + l.quantity, 0);
+      const deductQty = Number(row.comp_qty) * lineQty;
+      if (deductQty <= 0) continue;
+      await client.query(
+        `UPDATE accounting_items SET stock_qty = stock_qty - $1, updated_at = now() WHERE id = $2`,
+        [deductQty, row.component_item_id]
+      );
+      const unitCostPaise = Math.round(
+        Number(row.average_cost ?? row.purchase_price ?? 0) * 100
+      );
+      await client.query(
+        `INSERT INTO accounting_stock_movements
+           (user_id, item_id, qty_change, source_type, source_id, movement_date, note, value_paise, unit_cost_paise)
+         VALUES ($1, $2, $3, 'invoice', $4, $5::date, $6, $7, $8)`,
+        [
+          userId,
+          row.component_item_id,
+          -deductQty,
+          invResult.invoice.id,
+          issueDate,
+          `Combo set sale: ${row.combo_name}`,
+          -Math.round(unitCostPaise * deductQty),
+          unitCostPaise,
+        ]
+      );
+    }
+
     // 2. Record each applied tender via shared createPaymentInTx
     const createdPayments: Array<{ id: string; method: string; amount_paise: number }> = [];
     for (const p of tenderCheck.data.appliedPayments) {

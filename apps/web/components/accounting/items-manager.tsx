@@ -1348,6 +1348,7 @@ export function ItemsManager() {
                   onOptionsChange={setVariantOptions}
                   variants={generatedVariants}
                   onVariantsChange={setGeneratedVariants}
+                  isApparel={isApparel}
                 />
               ) : (
                 <>

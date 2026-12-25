@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, BarChart3, Plus, Scissors, Tag, Trash2 } from "lucide-react";
+import { AlertTriangle, BarChart3, Layers, Plus, Scissors, Tag, Trash2 } from "lucide-react";
 import { formatINR } from "@/components/accounting/format";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
 
@@ -51,9 +51,27 @@ interface ExchangeRow {
   created_at: string;
 }
 
+interface ComboRow {
+  id: string;
+  name: string;
+  combo_item_id: string;
+  sale_price: number;
+  sku: string | null;
+  components: Array<{ itemId: string; name: string; sku: string | null; qty: number; stockQty: number }>;
+}
+
+interface SimpleItemOption {
+  id: string;
+  name: string;
+  sku: string | null;
+  sale_price: number;
+  stock_qty: number;
+  is_variant_parent?: boolean;
+}
+
 export default function ApparelHubPage() {
   const { storeType } = useActiveBusinessRole();
-  const [tab, setTab] = useState<"reports" | "promos" | "exchanges">("reports");
+  const [tab, setTab] = useState<"reports" | "promos" | "exchanges" | "combos">("reports");
   const [loading, setLoading] = useState(true);
 
   const [brokenSizes, setBrokenSizes] = useState<BrokenSizeRow[]>([]);
@@ -61,6 +79,15 @@ export default function ApparelHubPage() {
   const [salespersons, setSalespersons] = useState<SalespersonRow[]>([]);
   const [promos, setPromos] = useState<PromoRow[]>([]);
   const [exchanges, setExchanges] = useState<ExchangeRow[]>([]);
+  const [combos, setCombos] = useState<ComboRow[]>([]);
+  const [catalogItems, setCatalogItems] = useState<SimpleItemOption[]>([]);
+
+  const [comboName, setComboName] = useState("");
+  const [comboPrice, setComboPrice] = useState("");
+  const [comboSku, setComboSku] = useState("");
+  const [comboComp1, setComboComp1] = useState("");
+  const [comboComp2, setComboComp2] = useState("");
+  const [savingCombo, setSavingCombo] = useState(false);
 
   const [promoName, setPromoName] = useState("");
   const [promoType, setPromoType] = useState<"percent_off" | "buy_x_get_y">("percent_off");
@@ -78,8 +105,10 @@ export default function ApparelHubPage() {
         fetch("/api/accounting/apparel/reports", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
         fetch("/api/accounting/apparel/promos", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
         fetch("/api/accounting/apparel/exchanges", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/accounting/apparel/combos", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/accounting/items?type=product&active=true&limit=200", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
       ])
-        .then(([rep, pr, ex]) => {
+        .then(([rep, pr, ex, cb, itRes]) => {
           if (!active) return;
           if (rep?.success) {
             setBrokenSizes(rep.brokenSizes || []);
@@ -88,6 +117,10 @@ export default function ApparelHubPage() {
           }
           if (pr?.promos) setPromos(pr.promos);
           if (ex?.exchanges) setExchanges(ex.exchanges);
+          if (cb?.combos) setCombos(cb.combos);
+          if (Array.isArray(itRes?.items)) {
+            setCatalogItems(itRes.items.filter((i: SimpleItemOption) => !i.is_variant_parent));
+          }
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -123,6 +156,7 @@ export default function ApparelHubPage() {
           {[
             { id: "reports" as const, label: "Reports", icon: BarChart3 },
             { id: "promos" as const, label: "Promos", icon: Tag },
+            { id: "combos" as const, label: "Combo Sets", icon: Layers },
             { id: "exchanges" as const, label: "Size Exchanges", icon: Scissors },
           ].map((t) => {
             const Icon = t.icon;
@@ -394,6 +428,148 @@ export default function ApparelHubPage() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      ) : tab === "combos" ? (
+        <div className="space-y-5">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!comboName.trim() || !comboComp1 || !comboComp2 || comboComp1 === comboComp2) return;
+              setSavingCombo(true);
+              try {
+                const res = await fetch("/api/accounting/apparel/combos", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    name: comboName.trim(),
+                    salePrice: Number(comboPrice) || 0,
+                    sku: comboSku.trim() || null,
+                    components: [
+                      { itemId: comboComp1, qty: 1 },
+                      { itemId: comboComp2, qty: 1 },
+                    ],
+                  }),
+                });
+                if (res.ok) {
+                  const listRes = await fetch("/api/accounting/apparel/combos", { cache: "no-store" });
+                  const listData = await listRes.json();
+                  if (listData?.combos) setCombos(listData.combos);
+                  setComboName("");
+                  setComboPrice("");
+                  setComboSku("");
+                  setComboComp1("");
+                  setComboComp2("");
+                }
+              } finally {
+                setSavingCombo(false);
+              }
+            }}
+            className="p-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-3"
+          >
+            <div className="text-sm font-semibold">Create Combo / Lookbook Set</div>
+            <p className="text-xs text-[var(--text-muted)]">
+              Sell a 2-piece set (e.g. Kurta + Dupatta) at Counter Billing; stock is deducted from each piece automatically.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                value={comboName}
+                onChange={(e) => setComboName(e.target.value)}
+                placeholder="Set Name (e.g. Festive Kurta Set)"
+                className="px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+              />
+              <input
+                type="number"
+                required
+                min={0}
+                step="0.01"
+                value={comboPrice}
+                onChange={(e) => setComboPrice(e.target.value)}
+                placeholder="Set Sale Price (₹)"
+                className="px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+              />
+              <input
+                type="text"
+                value={comboSku}
+                onChange={(e) => setComboSku(e.target.value)}
+                placeholder="Set SKU (optional)"
+                className="px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select
+                required
+                value={comboComp1}
+                onChange={(e) => setComboComp1(e.target.value)}
+                className="px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+              >
+                <option value="">Select Piece 1…</option>
+                {catalogItems.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.name} ({it.stock_qty} left)
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={comboComp2}
+                onChange={(e) => setComboComp2(e.target.value)}
+                className="px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+              >
+                <option value="">Select Piece 2…</option>
+                {catalogItems.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.name} ({it.stock_qty} left)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingCombo}
+                className="px-4 py-2 text-xs font-semibold rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{savingCombo ? "Creating…" : "Create Combo Set"}</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-2">
+            {combos.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">No combo sets created yet.</p>
+            ) : (
+              combos.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-xs font-semibold">
+                      {c.name} <span className="font-mono text-[#6B5B7B] ml-1">{formatINR(c.sale_price)}</span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Includes: {c.components.map((cp) => `${cp.qty}× ${cp.name}`).join(" + ")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`/api/accounting/apparel/combos?id=${c.id}`, {
+                        method: "DELETE",
+                      });
+                      if (res.ok) setCombos((prev) => prev.filter((row) => row.id !== c.id));
+                    }}
+                    className="p-1.5 rounded-[2px] border border-[var(--border-subtle)] text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
       ) : (
