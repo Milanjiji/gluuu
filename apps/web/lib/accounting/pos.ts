@@ -795,6 +795,33 @@ export async function completePosSale(params: {
       );
     }
 
+    // 1c. FEFO batch deduction for Grocery mode
+    if (settings?.business_sector === "grocery") {
+      for (const reqLine of input.lines) {
+        let remainingToDeduct = reqLine.quantity;
+        const batchRows = await client.query<{ id: string; qty_remaining: string | number }>(
+          `SELECT id, qty_remaining
+           FROM accounting_item_batches
+           WHERE user_id = $1 AND item_id = $2 AND qty_remaining > 0
+           ORDER BY expiry_date ASC NULLS LAST, created_at ASC
+           FOR UPDATE`,
+          [userId, reqLine.itemId]
+        );
+        for (const b of batchRows.rows) {
+          if (remainingToDeduct <= 0) break;
+          const avail = Number(b.qty_remaining);
+          const take = Math.min(avail, remainingToDeduct);
+          await client.query(
+            `UPDATE accounting_item_batches
+             SET qty_remaining = qty_remaining - $1, updated_at = now()
+             WHERE id = $2`,
+            [take, b.id]
+          );
+          remainingToDeduct = Number((remainingToDeduct - take).toFixed(3));
+        }
+      }
+    }
+
     // 2. Record each applied tender via shared createPaymentInTx
     const createdPayments: Array<{ id: string; method: string; amount_paise: number }> = [];
     for (const p of tenderCheck.data.appliedPayments) {

@@ -244,9 +244,14 @@ export default function AppSidebar() {
     activeStoreType === "apparel"
       ? [{ href: "/apparel", label: "Apparel Hub", icon: Shirt }]
       : [];
+  const groceryNav: NavItem[] =
+    activeStoreType === "grocery"
+      ? [{ href: "/grocery", label: "Grocery Hub", icon: ShoppingBasket }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
+    ...groceryNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
