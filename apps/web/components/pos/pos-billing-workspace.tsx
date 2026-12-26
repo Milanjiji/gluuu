@@ -1342,15 +1342,38 @@ export function PosBillingWorkspace() {
                     <span className="text-xs font-mono font-semibold text-[#6B5B7B]">
                       ₹{item.sale_price_formatted}
                     </span>
-                    <span
-                      className={`px-1.5 py-0.5 text-[10px] rounded-[2px] ${
-                        item.in_stock
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-amber-50 text-amber-700"
-                      }`}
-                    >
-                      {item.in_stock ? "In stock" : "Low/0"}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {isGrocery && item.nearest_expiry_date && (() => {
+                        const target = new Date(`${item.nearest_expiry_date.slice(0, 10)}T00:00:00`);
+                        const today = new Date();
+                        today.setHours(0, 0, 0, 0);
+                        const days = Math.round((target.getTime() - today.getTime()) / 86400000);
+                        if (days < 0) {
+                          return (
+                            <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] bg-rose-500/15 text-rose-600 font-semibold">
+                              Expired
+                            </span>
+                          );
+                        }
+                        if (days <= 7) {
+                          return (
+                            <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] bg-amber-500/15 text-amber-700 font-semibold">
+                              Exp {days}d
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] rounded-[2px] ${
+                          item.in_stock
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-amber-50 text-amber-700"
+                        }`}
+                      >
+                        {item.in_stock ? "In stock" : "Low/0"}
+                      </span>
+                    </div>
                   </div>
                 </button>
               ))}
@@ -1627,6 +1650,28 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isGrocery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex items-center justify-between gap-2">
+                  <div className="text-[11px] text-[var(--text-main)]">
+                    <span className="font-semibold text-[#6B5B7B]">Kirana Khata:</span>{" "}
+                    {selectedCustomer && !selectedCustomer.is_walk_in
+                      ? `Bill to ${selectedCustomer.name}'s monthly credit account`
+                      : "Select a customer above to allow Khata credit"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!selectedCustomer || selectedCustomer.is_walk_in}
+                    onClick={() => {
+                      setTenders([{ method: "cash", amountRupees: "0", reference: "" }]);
+                      showToast("Set to ₹0 paid now — click Complete Sale to add to Khata.");
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    Add to Khata (₹0)
+                  </button>
+                </div>
+              )}
+
               {tenders.map((t, idx) => {
                 const parseRowPaise = (val: string) => {
                   try {

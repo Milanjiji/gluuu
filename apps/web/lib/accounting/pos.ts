@@ -57,6 +57,7 @@ export interface PosItemSummary {
   is_loose_item?: boolean;
   pack_unit?: string | null;
   pack_size?: number | null;
+  nearest_expiry_date?: string | null;
 }
 
 export interface PosSaleLineInput {
@@ -700,6 +701,35 @@ export async function completePosSale(params: {
       throw new PosError(tenderCheck.error, 400);
     }
 
+    // Check Kirana Khata credit limit for unpaid/credit portion in Grocery mode
+    if (
+      settings?.business_sector === "grocery" &&
+      !isWalkIn &&
+      tenderCheck.data.totalAppliedPaise < computedPreview.total_paise
+    ) {
+      const custLimitRes = await client.query<{ khata_credit_limit: string | number | null }>(
+        `SELECT khata_credit_limit FROM accounting_contacts WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [contactId, userId]
+      );
+      const limitVal = custLimitRes.rows[0]?.khata_credit_limit;
+      if (limitVal !== null && limitVal !== undefined && Number(limitVal) > 0) {
+        const unpaidRes = await client.query<{ unpaid: string | number }>(
+          `SELECT COALESCE(SUM(GREATEST(0, total - amount_paid - credits_applied)), 0)::numeric AS unpaid
+           FROM accounting_invoices
+           WHERE user_id = $1 AND contact_id = $2 AND deleted_at IS NULL AND status IN ('sent', 'partially_paid')`,
+          [userId, contactId]
+        );
+        const currentUnpaid = Number(unpaidRes.rows[0]?.unpaid ?? 0);
+        const newCredit = (computedPreview.total_paise - tenderCheck.data.totalAppliedPaise) / 100;
+        if (currentUnpaid + newCredit > Number(limitVal)) {
+          throw new PosError(
+            `Khata credit limit exceeded (Limit: ₹${Number(limitVal).toFixed(2)}, Current due: ₹${currentUnpaid.toFixed(2)}).`,
+            400
+          );
+        }
+      }
+    }
+
     const issueDate = todayInTimezone(settings?.timezone || "Asia/Kolkata");
 
     const overrideSummaryNote =
@@ -816,6 +846,11 @@ export async function completePosSale(params: {
              SET qty_remaining = qty_remaining - $1, updated_at = now()
              WHERE id = $2`,
             [take, b.id]
+          );
+          await client.query(
+            `INSERT INTO accounting_item_batch_deductions (user_id, invoice_id, batch_id, qty)
+             VALUES ($1, $2, $3, $4)`,
+            [userId, invResult.invoice.id, b.id, take]
           );
           remainingToDeduct = Number((remainingToDeduct - take).toFixed(3));
         }
@@ -1057,6 +1092,24 @@ export async function voidPosSale(params: {
     }
 
     // 1. Delete linked payments via shared deletePaymentInTx
+    const dedRes = await client.query<{ batch_id: string; qty: string | number }>(
+      `SELECT batch_id, qty FROM accounting_item_batch_deductions WHERE invoice_id = $1 AND user_id = $2`,
+      [invoiceId, userId]
+    );
+    for (const dRow of dedRes.rows) {
+      await client.query(
+        `UPDATE accounting_item_batches
+         SET qty_remaining = qty_remaining + $1, updated_at = now()
+         WHERE id = $2 AND user_id = $3`,
+        [Number(dRow.qty), dRow.batch_id, userId]
+      );
+    }
+    if (dedRes.rows.length > 0) {
+      await client.query(
+        `DELETE FROM accounting_item_batch_deductions WHERE invoice_id = $1 AND user_id = $2`,
+        [invoiceId, userId]
+      );
+    }
     const paysRes = await client.query<{ id: string }>(
       `SELECT id FROM accounting_payments
        WHERE invoice_id = $1 AND user_id = $2 AND deleted_at IS NULL
@@ -1141,8 +1194,15 @@ export async function lookupPosItems(
     is_loose_item: boolean;
     pack_unit: string | null;
     pack_size: string | number | null;
+    nearest_expiry_date: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size,
+            (SELECT MIN(b.expiry_date)::text
+             FROM accounting_item_batches b
+             WHERE b.user_id = accounting_items.user_id
+               AND b.item_id = accounting_items.id
+               AND b.qty_remaining > 0
+               AND b.expiry_date IS NOT NULL) AS nearest_expiry_date
      FROM accounting_items
      WHERE ${conds.join(" AND ")}
      ${orderClause}
@@ -1173,6 +1233,7 @@ export async function lookupPosItems(
       is_loose_item: Boolean(r.is_loose_item ?? false),
       pack_unit: r.pack_unit ?? null,
       pack_size: r.pack_size !== null && r.pack_size !== undefined ? Number(r.pack_size) : null,
+      nearest_expiry_date: r.nearest_expiry_date ?? null,
     };
   });
 }
