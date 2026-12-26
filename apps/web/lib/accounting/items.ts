@@ -53,6 +53,10 @@ export interface CreateItemInput {
   requires_serial?: boolean;
   warranty_months?: number | string | null;
   coverage_sqft_per_unit?: number | string | null;
+  jewellery_purity?: string | null;
+  net_weight_grams?: number | string | null;
+  making_charge_per_gram?: number | string | null;
+  huid_code?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -93,6 +97,10 @@ export interface UpdateItemInput {
   requires_serial?: boolean;
   warranty_months?: number | string | null;
   coverage_sqft_per_unit?: number | string | null;
+  jewellery_purity?: string | null;
+  net_weight_grams?: number | string | null;
+  making_charge_per_gram?: number | string | null;
+  huid_code?: string | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -278,6 +286,17 @@ export async function createAccountingItemInTx(
       ? Number(d.coverage_sqft_per_unit)
       : null;
 
+  const netWeightNum =
+    d.net_weight_grams !== undefined && d.net_weight_grams !== null && String(d.net_weight_grams).trim() !== ""
+      ? Number(d.net_weight_grams)
+      : null;
+  const makingChargeNum =
+    d.making_charge_per_gram !== undefined &&
+    d.making_charge_per_gram !== null &&
+    String(d.making_charge_per_gram).trim() !== ""
+      ? Number(d.making_charge_per_gram)
+      : null;
+
   const isVariantParent = d.is_variant_parent === true;
   const trackStock = isVariantParent ? false : (d.track_stock ?? false);
   const variantOptionsJson = d.variant_options ? JSON.stringify(d.variant_options) : null;
@@ -289,9 +308,10 @@ export async function createAccountingItemInTx(
        image_url, image_urls, shop_description, show_in_store, store_sort,
        is_variant_parent, parent_item_id, variant_options,
        mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code,
-       is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit
+       is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit,
+       jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric, $35, $36::int, $37::numeric)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric, $35, $36::int, $37::numeric, $38, $39::numeric, $40::numeric, $41)
      RETURNING *`,
     [
       userId,
@@ -331,6 +351,10 @@ export async function createAccountingItemInTx(
       Boolean(d.requires_serial ?? false),
       warrantyMonthsNum,
       coverageNum,
+      d.jewellery_purity?.trim() || null,
+      netWeightNum,
+      makingChargeNum,
+      d.huid_code?.trim() || null,
     ]
   );
   const created = res.rows[0];
@@ -682,6 +706,22 @@ export async function updateAccountingItemInTx(
           : Number(d.coverage_sqft_per_unit);
       pushField("coverage_sqft_per_unit", covVal, "::numeric");
     }
+    if (d.jewellery_purity !== undefined) pushField("jewellery_purity", d.jewellery_purity?.trim() || null);
+    if (d.net_weight_grams !== undefined) {
+      const nwVal =
+        d.net_weight_grams === null || String(d.net_weight_grams).trim() === ""
+          ? null
+          : Number(d.net_weight_grams);
+      pushField("net_weight_grams", nwVal, "::numeric");
+    }
+    if (d.making_charge_per_gram !== undefined) {
+      const mcVal =
+        d.making_charge_per_gram === null || String(d.making_charge_per_gram).trim() === ""
+          ? null
+          : Number(d.making_charge_per_gram);
+      pushField("making_charge_per_gram", mcVal, "::numeric");
+    }
+    if (d.huid_code !== undefined) pushField("huid_code", d.huid_code?.trim() || null);
   } catch (err: unknown) {
     if (err instanceof ItemError) throw err;
     throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);

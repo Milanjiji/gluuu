@@ -52,6 +52,10 @@ const createItemSchema = z.object({
   requires_serial: z.boolean().optional().default(false),
   warranty_months: z.union([z.number().int().min(0).max(120), z.string().trim().min(1)]).nullable().optional(),
   coverage_sqft_per_unit: z.union([z.number().finite().positive(), z.string().trim().min(1)]).nullable().optional(),
+  jewellery_purity: z.string().trim().max(20).nullable().optional(),
+  net_weight_grams: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
+  making_charge_per_gram: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
+  huid_code: z.string().trim().max(40).nullable().optional(),
 });
 
 export async function GET(request: Request) {

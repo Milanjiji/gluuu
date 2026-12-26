@@ -63,6 +63,10 @@ interface AccountingItem {
   requires_serial?: boolean;
   warranty_months?: number | null;
   coverage_sqft_per_unit?: number | null;
+  jewellery_purity?: string | null;
+  net_weight_grams?: number | null;
+  making_charge_per_gram?: number | null;
+  huid_code?: string | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -126,6 +130,10 @@ interface ItemFormState {
   requires_serial: boolean;
   warranty_months: string;
   coverage_sqft_per_unit: string;
+  jewellery_purity: string;
+  net_weight_grams: string;
+  making_charge_per_gram: string;
+  huid_code: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -156,6 +164,10 @@ const EMPTY_FORM: ItemFormState = {
   requires_serial: false,
   warranty_months: "",
   coverage_sqft_per_unit: "",
+  jewellery_purity: "22K",
+  net_weight_grams: "",
+  making_charge_per_gram: "",
+  huid_code: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -226,6 +238,7 @@ export function ItemsManager() {
   const isGrocery = storeType === "grocery";
   const isElectronics = storeType === "electronics";
   const isHardware = storeType === "hardware";
+  const isJewellery = storeType === "jewellery";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 
@@ -495,6 +508,16 @@ export function ItemsManager() {
         item.coverage_sqft_per_unit !== null && item.coverage_sqft_per_unit !== undefined
           ? String(item.coverage_sqft_per_unit)
           : "",
+      jewellery_purity: item.jewellery_purity || "22K",
+      net_weight_grams:
+        item.net_weight_grams !== null && item.net_weight_grams !== undefined
+          ? String(item.net_weight_grams)
+          : "",
+      making_charge_per_gram:
+        item.making_charge_per_gram !== null && item.making_charge_per_gram !== undefined
+          ? String(item.making_charge_per_gram)
+          : "",
+      huid_code: item.huid_code || "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -659,6 +682,16 @@ export function ItemsManager() {
           ? {
               coverage_sqft_per_unit:
                 form.coverage_sqft_per_unit.trim() !== "" ? Number(form.coverage_sqft_per_unit) : null,
+            }
+          : {}),
+        ...(isJewellery
+          ? {
+              jewellery_purity: form.jewellery_purity.trim() || null,
+              net_weight_grams:
+                form.net_weight_grams.trim() !== "" ? Number(form.net_weight_grams) : null,
+              making_charge_per_gram:
+                form.making_charge_per_gram.trim() !== "" ? Number(form.making_charge_per_gram) : null,
+              huid_code: form.huid_code.trim() || null,
             }
           : {}),
         ...(isApparel
@@ -1502,6 +1535,63 @@ export function ItemsManager() {
                     />
                     <span>Loose / Counter Quick-Tap Item (e.g. Onions, Loose Rice)</span>
                   </label>
+                </div>
+              )}
+
+              {isJewellery && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-3">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery Purity, Weight &amp; HUID
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Purity</label>
+                      <select
+                        value={form.jewellery_purity}
+                        onChange={(e) => setForm({ ...form, jewellery_purity: e.target.value })}
+                        className="w-full px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      >
+                        <option value="22K">22K Gold</option>
+                        <option value="24K">24K Gold</option>
+                        <option value="18K">18K Gold</option>
+                        <option value="Silver">Silver</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Net Weight (g)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.001"
+                        value={form.net_weight_grams}
+                        onChange={(e) => setForm({ ...form, net_weight_grams: e.target.value })}
+                        placeholder="e.g. 10.5"
+                        className="w-full px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Making (₹/g)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={form.making_charge_per_gram}
+                        onChange={(e) => setForm({ ...form, making_charge_per_gram: e.target.value })}
+                        placeholder="e.g. 450"
+                        className="w-full px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">HUID Code</label>
+                      <input
+                        type="text"
+                        value={form.huid_code}
+                        onChange={(e) => setForm({ ...form, huid_code: e.target.value.toUpperCase() })}
+                        placeholder="e.g. AB12CD"
+                        className="w-full px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 

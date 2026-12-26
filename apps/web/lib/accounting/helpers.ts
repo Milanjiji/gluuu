@@ -163,6 +163,14 @@ export function serializeItem(row: Record<string, unknown>) {
       row.coverage_sqft_per_unit !== null && row.coverage_sqft_per_unit !== undefined
         ? Number(row.coverage_sqft_per_unit)
         : null,
+    net_weight_grams:
+      row.net_weight_grams !== null && row.net_weight_grams !== undefined
+        ? Number(row.net_weight_grams)
+        : null,
+    making_charge_per_gram:
+      row.making_charge_per_gram !== null && row.making_charge_per_gram !== undefined
+        ? Number(row.making_charge_per_gram)
+        : null,
     is_active: Boolean(row.is_active ?? true),
     image_urls: Array.isArray(row.image_urls)
       ? row.image_urls

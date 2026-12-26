@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Briefcase,
   Check,
+  Gem,
   Hammer,
   HeartPulse,
   Lock,
@@ -23,7 +24,7 @@ import { AccountingSelect, type SelectOption } from "@/components/accounting/acc
 import { invalidateActiveBusinessCache } from "@/components/accounting/use-active-business-role";
 import { INDIAN_STATES } from "@/lib/accounting/indian-states";
 
-type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
+type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "jewellery" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
 
 const COUNTRY_CODES: SelectOption<string>[] = [
   { value: "+91", label: "🇮🇳 +91" },
@@ -76,6 +77,12 @@ const SECTORS: {
     title: "Hardware & Building",
     subtitle: "Box/sq.ft, contractors & site dispatch",
     icon: Hammer,
+  },
+  {
+    id: "jewellery",
+    title: "Jewellery & Gold",
+    subtitle: "Gold rates, making charges & old gold",
+    icon: Gem,
   },
   {
     id: "wholesale",

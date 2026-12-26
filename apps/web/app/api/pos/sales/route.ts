@@ -55,6 +55,15 @@ const completeSaleSchema = z.object({
     })
     .nullable()
     .optional(),
+  oldGold: z
+    .object({
+      description: z.string().trim().min(1).max(160),
+      weightGrams: z.number().min(0).max(100000),
+      purity: z.string().trim().max(20).nullable().optional(),
+      valueRupees: z.number().min(0).max(10000000),
+    })
+    .nullable()
+    .optional(),
   staffChangePocket: z
     .object({
       amountPaise: z.number().int().positive("Staff change amount must be positive"),

@@ -13,7 +13,7 @@ const setupSchema = z.object({
   phone: z.string().trim().min(6, "Enter a valid phone number").max(30),
   businessState: z.string().trim().max(80).nullable().optional(),
   businessSector: z
-    .enum(["general", "apparel", "grocery", "electronics", "hardware", "retail", "wholesale", "services", "food", "healthcare", "other"])
+    .enum(["general", "apparel", "grocery", "electronics", "hardware", "jewellery", "retail", "wholesale", "services", "food", "healthcare", "other"])
     .default("general"),
   mpin: z
     .string()
@@ -69,7 +69,7 @@ const setupDraftSchema = z.object({
   phone: z.string().trim().max(30).optional(),
   businessState: z.string().trim().max(80).nullable().optional(),
   businessSector: z
-    .enum(["general", "apparel", "grocery", "electronics", "hardware", "retail", "wholesale", "services", "food", "healthcare", "other"])
+    .enum(["general", "apparel", "grocery", "electronics", "hardware", "jewellery", "retail", "wholesale", "services", "food", "healthcare", "other"])
     .optional(),
 });
 

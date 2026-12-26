@@ -61,6 +61,10 @@ export interface PosItemSummary {
   requires_serial?: boolean;
   warranty_months?: number | null;
   coverage_sqft_per_unit?: number | null;
+  jewellery_purity?: string | null;
+  net_weight_grams?: number | null;
+  making_charge_per_gram?: number | null;
+  huid_code?: string | null;
 }
 
 export interface PosSaleLineInput {
@@ -91,6 +95,12 @@ export interface CompletePosSaleInput {
   tradeIn?: {
     deviceName: string;
     serialOrImei?: string | null;
+    valueRupees: number;
+  } | null;
+  oldGold?: {
+    description: string;
+    weightGrams: number;
+    purity?: string | null;
     valueRupees: number;
   } | null;
   staffChangePocket?: {
@@ -550,8 +560,13 @@ export async function completePosSale(params: {
       pos_allow_price_override: boolean;
       pos_max_sale_paise: string | number | null;
       pos_mpin_hash: string | null;
+      gold_rate_24k: string | number | null;
+      gold_rate_22k: string | number | null;
+      gold_rate_18k: string | number | null;
+      silver_rate_gram: string | number | null;
     }>(
-      `SELECT timezone, business_state, business_sector, pos_allow_price_override, pos_max_sale_paise, pos_mpin_hash
+      `SELECT timezone, business_state, business_sector, pos_allow_price_override, pos_max_sale_paise, pos_mpin_hash,
+              gold_rate_24k, gold_rate_22k, gold_rate_18k, silver_rate_gram
        FROM accounting_settings
        WHERE user_id = $1
        FOR UPDATE`,
@@ -587,8 +602,12 @@ export async function completePosSale(params: {
       is_active: boolean;
       requires_serial: boolean;
       warranty_months: number | null;
+      jewellery_purity: string | null;
+      net_weight_grams: string | number | null;
+      making_charge_per_gram: string | number | null;
     }>(
-      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months
+      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months,
+              jewellery_purity, net_weight_grams, making_charge_per_gram
        FROM accounting_items
        WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
       [itemIds, userId]
@@ -612,12 +631,37 @@ export async function completePosSale(params: {
         throw new PosError(`Item "${item.name}" is inactive.`, 400);
       }
       const serverPricePaise = toPaise(item.sale_price);
+      let liveJewelleryPaise: number | null = null;
+      if (settings?.business_sector === "jewellery" && item.net_weight_grams && Number(item.net_weight_grams) > 0) {
+        const purity = (item.jewellery_purity || "").toUpperCase();
+        const rateRaw =
+          purity === "24K"
+            ? settings.gold_rate_24k
+            : purity === "22K"
+              ? settings.gold_rate_22k
+              : purity === "18K"
+                ? settings.gold_rate_18k
+                : purity === "SILVER"
+                  ? settings.silver_rate_gram
+                  : null;
+        if (rateRaw !== null && rateRaw !== undefined && Number(rateRaw) > 0) {
+          const perGram = Number(rateRaw) + Number(item.making_charge_per_gram ?? 0);
+          liveJewelleryPaise = Math.round(perGram * Number(item.net_weight_grams) * 100);
+        }
+      }
+      const matchesLiveJewelleryRate =
+        liveJewelleryPaise !== null &&
+        reqLine.unitPricePaise !== undefined &&
+        reqLine.unitPricePaise !== null &&
+        Math.abs(reqLine.unitPricePaise - liveJewelleryPaise) <= 1;
+
       const hasCustomPrice =
         reqLine.unitPricePaise !== undefined &&
         reqLine.unitPricePaise !== null &&
         Number.isSafeInteger(reqLine.unitPricePaise) &&
         reqLine.unitPricePaise >= 0 &&
-        reqLine.unitPricePaise !== serverPricePaise;
+        reqLine.unitPricePaise !== serverPricePaise &&
+        !matchesLiveJewelleryRate;
 
       if (hasCustomPrice) {
         if (
@@ -697,20 +741,23 @@ export async function completePosSale(params: {
     if (customerStateCode === null) customerStateCode = posCode;
     const isInterState = Boolean(bizCode && posCode && bizCode !== posCode);
 
-    const discount =
+    const hasTradeInDiscount =
       settings?.business_sector === "electronics" &&
       input.tradeIn &&
       input.tradeIn.deviceName.trim() &&
-      input.tradeIn.valueRupees > 0
-        ? Math.max(input.discount ?? 0, input.tradeIn.valueRupees)
+      input.tradeIn.valueRupees > 0;
+    const hasOldGoldDiscount =
+      settings?.business_sector === "jewellery" &&
+      input.oldGold &&
+      input.oldGold.description.trim() &&
+      input.oldGold.valueRupees > 0;
+    const discount = hasTradeInDiscount
+      ? Math.max(input.discount ?? 0, input.tradeIn!.valueRupees)
+      : hasOldGoldDiscount
+        ? Math.max(input.discount ?? 0, input.oldGold!.valueRupees)
         : (input.discount ?? 0);
     const discountType =
-      settings?.business_sector === "electronics" &&
-      input.tradeIn &&
-      input.tradeIn.deviceName.trim() &&
-      input.tradeIn.valueRupees > 0
-        ? "flat"
-        : (input.discountType ?? "flat");
+      hasTradeInDiscount || hasOldGoldDiscount ? "flat" : (input.discountType ?? "flat");
 
     const computedPreview = computeInvoicePaise({
       items: invoiceItemsInput,
@@ -968,6 +1015,22 @@ export async function completePosSale(params: {
           input.tradeIn.deviceName.trim(),
           input.tradeIn.serialOrImei?.trim() || null,
           input.tradeIn.valueRupees,
+        ]
+      );
+    }
+
+    if (input.oldGold && input.oldGold.description.trim() && input.oldGold.valueRupees >= 0) {
+      await client.query(
+        `INSERT INTO accounting_jewellery_old_gold
+           (user_id, invoice_id, description, weight_grams, purity, exchange_value)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          userId,
+          invResult.invoice.id,
+          input.oldGold.description.trim(),
+          input.oldGold.weightGrams,
+          input.oldGold.purity?.trim() || null,
+          input.oldGold.valueRupees,
         ]
       );
     }
@@ -1319,8 +1382,12 @@ export async function lookupPosItems(
     requires_serial: boolean;
     warranty_months: number | null;
     coverage_sqft_per_unit: string | number | null;
+    jewellery_purity: string | null;
+    net_weight_grams: string | number | null;
+    making_charge_per_gram: string | number | null;
+    huid_code: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit,
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1364,6 +1431,16 @@ export async function lookupPosItems(
         r.coverage_sqft_per_unit !== null && r.coverage_sqft_per_unit !== undefined
           ? Number(r.coverage_sqft_per_unit)
           : null,
+      jewellery_purity: r.jewellery_purity ?? null,
+      net_weight_grams:
+        r.net_weight_grams !== null && r.net_weight_grams !== undefined
+          ? Number(r.net_weight_grams)
+          : null,
+      making_charge_per_gram:
+        r.making_charge_per_gram !== null && r.making_charge_per_gram !== undefined
+          ? Number(r.making_charge_per_gram)
+          : null,
+      huid_code: r.huid_code ?? null,
     };
   });
 }

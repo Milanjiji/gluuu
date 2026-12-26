@@ -105,11 +105,13 @@ interface CompletedSaleReceipt {
     mrpPaise?: number | null;
     serials?: string[];
     warrantyMonths?: number | null;
+    jewelleryMeta?: string | null;
   }>;
   customerPhone: string | null;
   customerName?: string | null;
   contractorName?: string | null;
   siteAddress?: string | null;
+  oldGoldSummary?: string | null;
   createdAt?: string;
   businessName?: string;
   isHistorical?: boolean;
@@ -121,6 +123,7 @@ export function PosBillingWorkspace() {
   const isGrocery = storeType === "grocery";
   const isElectronics = storeType === "electronics";
   const isHardware = storeType === "hardware";
+  const isJewellery = storeType === "jewellery";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -138,6 +141,16 @@ export function PosBillingWorkspace() {
   const [contractorCommPct, setContractorCommPct] = useState("2");
   const [siteAddress, setSiteAddress] = useState("");
   const [siteVehicle, setSiteVehicle] = useState("");
+  const [oldGoldDesc, setOldGoldDesc] = useState("");
+  const [oldGoldWeight, setOldGoldWeight] = useState("");
+  const [oldGoldPurity, setOldGoldPurity] = useState("22K");
+  const [oldGoldValue, setOldGoldValue] = useState("");
+  const [metalRates, setMetalRates] = useState<{
+    gold24k: number | null;
+    gold22k: number | null;
+    gold18k: number | null;
+    silverGram: number | null;
+  } | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [exReturnedId, setExReturnedId] = useState("");
   const [exReplacementId, setExReplacementId] = useState("");
@@ -342,9 +355,40 @@ export function PosBillingWorkspace() {
     return () => window.clearTimeout(t);
   }, [session, searchQuery, loadItems]);
 
+  useEffect(() => {
+    if (!isJewellery) return;
+    const t = window.setTimeout(() => {
+      void fetch("/api/accounting/jewellery/rates", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.rates) setMetalRates(d.rates);
+        });
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [isJewellery]);
+
   const addToCart = useCallback((item: PosItemSummary) => {
     if (isHardware && item.coverage_sqft_per_unit && item.coverage_sqft_per_unit > 0) {
       setCalcPerBox(String(item.coverage_sqft_per_unit));
+    }
+    let initialPricePaise = item.sale_price_paise;
+    if (isJewellery && metalRates && item.net_weight_grams && item.net_weight_grams > 0) {
+      const p = (item.jewellery_purity || "").toUpperCase();
+      const rate =
+        p === "24K"
+          ? metalRates.gold24k
+          : p === "22K"
+            ? metalRates.gold22k
+            : p === "18K"
+              ? metalRates.gold18k
+              : p === "SILVER"
+                ? metalRates.silverGram
+                : null;
+      if (rate && rate > 0) {
+        initialPricePaise = Math.round(
+          (rate + (item.making_charge_per_gram ?? 0)) * item.net_weight_grams * 100
+        );
+      }
     }
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.item.id === item.id);
@@ -360,9 +404,9 @@ export function PosBillingWorkspace() {
       if (idx >= 0) {
         return prev.map((c, i) => (i === idx ? { ...c, quantity: nextQty } : c));
       }
-      return [...prev, { item, quantity: 1, unitPricePaise: item.sale_price_paise }];
+      return [...prev, { item, quantity: 1, unitPricePaise: initialPricePaise }];
     });
-  }, [isHardware, showToast]);
+  }, [isHardware, isJewellery, metalRates, showToast]);
 
   const handleBarcodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -570,6 +614,15 @@ export function PosBillingWorkspace() {
         .map((s) => s.trim())
         .filter(Boolean),
       warrantyMonths: c.item.warranty_months ?? null,
+      jewelleryMeta: isJewellery
+        ? [
+            c.item.jewellery_purity,
+            c.item.net_weight_grams ? `${c.item.net_weight_grams}g` : null,
+            c.item.huid_code ? `HUID:${c.item.huid_code}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || null
+        : null,
     }));
     try {
       const hasOverride = cart.some((c) => c.unitPricePaise !== c.item.sale_price_paise);
@@ -595,7 +648,9 @@ export function PosBillingWorkspace() {
               .filter(Boolean),
           })),
           discount:
-            canDiscountOrPrice || (isElectronics && tradeInDevice.trim() && Number(tradeInValue) > 0)
+            canDiscountOrPrice ||
+            (isElectronics && tradeInDevice.trim() && Number(tradeInValue) > 0) ||
+            (isJewellery && oldGoldDesc.trim() && Number(oldGoldValue) > 0)
               ? Math.max(0, Number(discountStr) || 0)
               : 0,
           discountType,
@@ -617,6 +672,15 @@ export function PosBillingWorkspace() {
                   deviceName: tradeInDevice.trim(),
                   serialOrImei: tradeInSerial.trim() || null,
                   valueRupees: Math.max(0, Number(tradeInValue) || 0),
+                }
+              : null,
+          oldGold:
+            isJewellery && oldGoldDesc.trim()
+              ? {
+                  description: oldGoldDesc.trim(),
+                  weightGrams: Math.max(0, Number(oldGoldWeight) || 0),
+                  purity: oldGoldPurity.trim() || null,
+                  valueRupees: Math.max(0, Number(oldGoldValue) || 0),
                 }
               : null,
           staffChangePocket: staffPocketPayload,
@@ -643,6 +707,10 @@ export function PosBillingWorkspace() {
         customerPhone: selectedCustomer?.phone ?? null,
         contractorName: isHardware ? contractorName.trim() || null : null,
         siteAddress: isHardware ? siteAddress.trim() || null : null,
+        oldGoldSummary:
+          isJewellery && oldGoldDesc.trim() && Number(oldGoldValue) > 0
+            ? `${oldGoldDesc.trim()} (${oldGoldWeight || 0}g ${oldGoldPurity}) -₹${oldGoldValue}`
+            : null,
         createdAt: new Date().toISOString(),
       });
       setPayOpen(false);
@@ -654,6 +722,9 @@ export function PosBillingWorkspace() {
       setContractorName("");
       setSiteAddress("");
       setSiteVehicle("");
+      setOldGoldDesc("");
+      setOldGoldWeight("");
+      setOldGoldValue("");
       setSelectedCustomer(null);
       setDiscountStr("0");
       setChangeSource("drawer");
@@ -1317,6 +1388,20 @@ export function PosBillingWorkspace() {
             </div>
           </div>
 
+          {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
           {isHardware && (
             <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -1446,6 +1531,17 @@ export function PosBillingWorkspace() {
                         {item.barcode}
                       </p>
                     ) : null}
+                    {isJewellery && (item.jewellery_purity || item.net_weight_grams || item.huid_code) && (
+                      <p className="text-[10px] font-mono text-[#6B5B7B] mt-0.5">
+                        {[
+                          item.jewellery_purity,
+                          item.net_weight_grams ? `${item.net_weight_grams}g` : null,
+                          item.huid_code ? `HUID:${item.huid_code}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-mono font-semibold text-[#6B5B7B]">
@@ -1759,7 +1855,66 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
-              {isHardware && (
+              {isJewellery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery: Old Gold Exchange
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={oldGoldDesc}
+                      onChange={(e) => setOldGoldDesc(e.target.value)}
+                      placeholder="Old Gold Item"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.001"
+                      value={oldGoldWeight}
+                      onChange={(e) => setOldGoldWeight(e.target.value)}
+                      placeholder="Weight (g)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={oldGoldPurity}
+                      onChange={(e) => setOldGoldPurity(e.target.value)}
+                      placeholder="Purity (22K)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={oldGoldValue}
+                      onChange={(e) => {
+                        setOldGoldValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Exchange ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
+          {isHardware && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Hardware: Contractor &amp; Site Dispatch
@@ -1899,7 +2054,66 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isHardware && (
+              {isJewellery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery: Old Gold Exchange
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={oldGoldDesc}
+                      onChange={(e) => setOldGoldDesc(e.target.value)}
+                      placeholder="Old Gold Item"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.001"
+                      value={oldGoldWeight}
+                      onChange={(e) => setOldGoldWeight(e.target.value)}
+                      placeholder="Weight (g)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={oldGoldPurity}
+                      onChange={(e) => setOldGoldPurity(e.target.value)}
+                      placeholder="Purity (22K)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={oldGoldValue}
+                      onChange={(e) => {
+                        setOldGoldValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Exchange ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
+          {isHardware && (
             <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                 Box / Sq.Ft Calculator
@@ -2322,7 +2536,66 @@ export function PosBillingWorkspace() {
                       </span>
                       <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
                     </div>
-                    {isHardware && (
+                    {isJewellery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery: Old Gold Exchange
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={oldGoldDesc}
+                      onChange={(e) => setOldGoldDesc(e.target.value)}
+                      placeholder="Old Gold Item"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.001"
+                      value={oldGoldWeight}
+                      onChange={(e) => setOldGoldWeight(e.target.value)}
+                      placeholder="Weight (g)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={oldGoldPurity}
+                      onChange={(e) => setOldGoldPurity(e.target.value)}
+                      placeholder="Purity (22K)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={oldGoldValue}
+                      onChange={(e) => {
+                        setOldGoldValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Exchange ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
+          {isHardware && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Hardware: Contractor &amp; Site Dispatch
@@ -2372,6 +2645,9 @@ export function PosBillingWorkspace() {
                         {l.warrantyMonths ? `Warranty: ${l.warrantyMonths} mo` : ""}
                       </div>
                     )}
+                    {isJewellery && l.jewelleryMeta && (
+                      <div className="text-[10px] text-[#555562]">{l.jewelleryMeta}</div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2388,7 +2664,71 @@ export function PosBillingWorkspace() {
                   <span>Total</span>
                   <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
                 </div>
-                {isHardware && (
+                {isJewellery && receipt.oldGoldSummary && (
+                  <div className="text-[10px] text-[#6B5B7B] text-center pt-0.5">
+                    Old Gold Exchange: {receipt.oldGoldSummary}
+                  </div>
+                )}
+                {isJewellery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery: Old Gold Exchange
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={oldGoldDesc}
+                      onChange={(e) => setOldGoldDesc(e.target.value)}
+                      placeholder="Old Gold Item"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.001"
+                      value={oldGoldWeight}
+                      onChange={(e) => setOldGoldWeight(e.target.value)}
+                      placeholder="Weight (g)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={oldGoldPurity}
+                      onChange={(e) => setOldGoldPurity(e.target.value)}
+                      placeholder="Purity (22K)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={oldGoldValue}
+                      onChange={(e) => {
+                        setOldGoldValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Exchange ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
+          {isHardware && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Hardware: Contractor &amp; Site Dispatch
@@ -2528,7 +2868,66 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isHardware && (
+              {isJewellery && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Jewellery: Old Gold Exchange
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={oldGoldDesc}
+                      onChange={(e) => setOldGoldDesc(e.target.value)}
+                      placeholder="Old Gold Item"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.001"
+                      value={oldGoldWeight}
+                      onChange={(e) => setOldGoldWeight(e.target.value)}
+                      placeholder="Weight (g)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={oldGoldPurity}
+                      onChange={(e) => setOldGoldPurity(e.target.value)}
+                      placeholder="Purity (22K)"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={oldGoldValue}
+                      onChange={(e) => {
+                        setOldGoldValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Exchange ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && metalRates && (
+            <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
+                Today&apos;s Rates (/g):
+              </span>
+              <div className="flex flex-wrap gap-3">
+                {metalRates.gold24k ? <span>24K: ₹{metalRates.gold24k}</span> : null}
+                {metalRates.gold22k ? <span>22K: ₹{metalRates.gold22k}</span> : null}
+                {metalRates.gold18k ? <span>18K: ₹{metalRates.gold18k}</span> : null}
+                {metalRates.silverGram ? <span>Silver: ₹{metalRates.silverGram}</span> : null}
+              </div>
+            </div>
+          )}
+
+          {isHardware && (
             <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                 Box / Sq.Ft Calculator
