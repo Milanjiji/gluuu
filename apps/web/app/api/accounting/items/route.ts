@@ -51,6 +51,7 @@ const createItemSchema = z.object({
   pack_size: z.union([z.number().finite().positive(), z.string().trim().min(1)]).nullable().optional(),
   requires_serial: z.boolean().optional().default(false),
   warranty_months: z.union([z.number().int().min(0).max(120), z.string().trim().min(1)]).nullable().optional(),
+  coverage_sqft_per_unit: z.union([z.number().finite().positive(), z.string().trim().min(1)]).nullable().optional(),
 });
 
 export async function GET(request: Request) {

@@ -159,6 +159,10 @@ export function serializeItem(row: Record<string, unknown>) {
       row.warranty_months !== null && row.warranty_months !== undefined
         ? Number(row.warranty_months)
         : null,
+    coverage_sqft_per_unit:
+      row.coverage_sqft_per_unit !== null && row.coverage_sqft_per_unit !== undefined
+        ? Number(row.coverage_sqft_per_unit)
+        : null,
     is_active: Boolean(row.is_active ?? true),
     image_urls: Array.isArray(row.image_urls)
       ? row.image_urls

@@ -20,6 +20,7 @@ import {
   X,
   ChevronDown,
   Check,
+  Hammer,
   Shirt,
   ShoppingBasket,
   Smartphone,
@@ -253,11 +254,16 @@ export default function AppSidebar() {
     activeStoreType === "electronics"
       ? [{ href: "/electronics", label: "Electronics Hub", icon: Smartphone }]
       : [];
+  const hardwareNav: NavItem[] =
+    activeStoreType === "hardware"
+      ? [{ href: "/hardware", label: "Hardware Hub", icon: Hammer }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
     ...groceryNav,
     ...electronicsNav,
+    ...hardwareNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -281,7 +287,9 @@ export default function AppSidebar() {
           ? ShoppingBasket
           : activeStoreType === "electronics"
             ? Smartphone
-            : Store;
+            : activeStoreType === "hardware"
+              ? Hammer
+              : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -343,7 +351,9 @@ export default function AppSidebar() {
                     ? ShoppingBasket
                     : st.id === "electronics"
                       ? Smartphone
-                      : Store;
+                      : st.id === "hardware"
+                        ? Hammer
+                        : Store;
               const isSelected = st.id === activeStoreType;
               return (
                 <button

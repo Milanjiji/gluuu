@@ -108,6 +108,8 @@ interface CompletedSaleReceipt {
   }>;
   customerPhone: string | null;
   customerName?: string | null;
+  contractorName?: string | null;
+  siteAddress?: string | null;
   createdAt?: string;
   businessName?: string;
   isHistorical?: boolean;
@@ -118,6 +120,7 @@ export function PosBillingWorkspace() {
   const isApparel = storeType === "apparel";
   const isGrocery = storeType === "grocery";
   const isElectronics = storeType === "electronics";
+  const isHardware = storeType === "hardware";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -129,6 +132,12 @@ export function PosBillingWorkspace() {
   const [tradeInDevice, setTradeInDevice] = useState("");
   const [tradeInSerial, setTradeInSerial] = useState("");
   const [tradeInValue, setTradeInValue] = useState("");
+  const [calcSqft, setCalcSqft] = useState("");
+  const [calcPerBox, setCalcPerBox] = useState("16");
+  const [contractorName, setContractorName] = useState("");
+  const [contractorCommPct, setContractorCommPct] = useState("2");
+  const [siteAddress, setSiteAddress] = useState("");
+  const [siteVehicle, setSiteVehicle] = useState("");
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [exReturnedId, setExReturnedId] = useState("");
   const [exReplacementId, setExReplacementId] = useState("");
@@ -334,6 +343,9 @@ export function PosBillingWorkspace() {
   }, [session, searchQuery, loadItems]);
 
   const addToCart = useCallback((item: PosItemSummary) => {
+    if (isHardware && item.coverage_sqft_per_unit && item.coverage_sqft_per_unit > 0) {
+      setCalcPerBox(String(item.coverage_sqft_per_unit));
+    }
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.item.id === item.id);
       const currentQty = idx >= 0 ? prev[idx].quantity : 0;
@@ -350,7 +362,7 @@ export function PosBillingWorkspace() {
       }
       return [...prev, { item, quantity: 1, unitPricePaise: item.sale_price_paise }];
     });
-  }, [showToast]);
+  }, [isHardware, showToast]);
 
   const handleBarcodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -592,6 +604,13 @@ export function PosBillingWorkspace() {
           idempotencyKey,
           overrideMpin: hasOverride ? verifiedMpin : undefined,
           salespersonName: isApparel ? salespersonName.trim() || null : undefined,
+          contractorName: isHardware ? contractorName.trim() || null : undefined,
+          contractorCommissionPct:
+            isHardware && contractorName.trim() ? Number(contractorCommPct) || 0 : undefined,
+          siteDelivery:
+            isHardware && siteAddress.trim()
+              ? { siteAddress: siteAddress.trim(), vehicleInfo: siteVehicle.trim() || null }
+              : null,
           tradeIn:
             isElectronics && tradeInDevice.trim()
               ? {
@@ -622,6 +641,8 @@ export function PosBillingWorkspace() {
         warnings: data.warnings || [],
         linesSnapshot: snapshot,
         customerPhone: selectedCustomer?.phone ?? null,
+        contractorName: isHardware ? contractorName.trim() || null : null,
+        siteAddress: isHardware ? siteAddress.trim() || null : null,
         createdAt: new Date().toISOString(),
       });
       setPayOpen(false);
@@ -630,6 +651,9 @@ export function PosBillingWorkspace() {
       setTradeInDevice("");
       setTradeInSerial("");
       setTradeInValue("");
+      setContractorName("");
+      setSiteAddress("");
+      setSiteVehicle("");
       setSelectedCustomer(null);
       setDiscountStr("0");
       setChangeSource("drawer");
@@ -1293,6 +1317,51 @@ export function PosBillingWorkspace() {
             </div>
           </div>
 
+          {isHardware && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                Box / Sq.Ft Calculator
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  value={calcSqft}
+                  onChange={(e) => setCalcSqft(e.target.value)}
+                  placeholder="Needed sq.ft"
+                  className="w-24 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <span className="text-[11px] text-[var(--text-muted)]">÷</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  step="0.1"
+                  value={calcPerBox}
+                  onChange={(e) => setCalcPerBox(e.target.value)}
+                  placeholder="Sq.ft/box"
+                  className="w-20 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !(Number(calcSqft) > 0) || !(Number(calcPerBox) > 0)}
+                  onClick={() => {
+                    const boxes = Math.ceil(Number(calcSqft) / Number(calcPerBox));
+                    const last = cart[cart.length - 1];
+                    setCart((prev) =>
+                      prev.map((c, idx) => (idx === prev.length - 1 ? { ...c, quantity: boxes } : c))
+                    );
+                    showToast(`Set ${last.item.name} → ${boxes} boxes (${boxes * Number(calcPerBox)} sq.ft)`);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+                >
+                  {Number(calcSqft) > 0 && Number(calcPerBox) > 0
+                    ? `Apply ${Math.ceil(Number(calcSqft) / Number(calcPerBox))} Boxes`
+                    : "Apply to Last Item"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {isGrocery && (
             <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1690,6 +1759,49 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isHardware && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Hardware: Contractor &amp; Site Dispatch
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={contractorName}
+                      onChange={(e) => setContractorName(e.target.value)}
+                      placeholder="Contractor / Mason"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      step="0.5"
+                      value={contractorCommPct}
+                      onChange={(e) => setContractorCommPct(e.target.value)}
+                      placeholder="Comm %"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={siteAddress}
+                      onChange={(e) => setSiteAddress(e.target.value)}
+                      placeholder="Site Delivery Address (creates Challan)"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={siteVehicle}
+                      onChange={(e) => setSiteVehicle(e.target.value)}
+                      placeholder="Vehicle / Driver"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isElectronics && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
@@ -1787,7 +1899,52 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isGrocery && (
+              {isHardware && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                Box / Sq.Ft Calculator
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  value={calcSqft}
+                  onChange={(e) => setCalcSqft(e.target.value)}
+                  placeholder="Needed sq.ft"
+                  className="w-24 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <span className="text-[11px] text-[var(--text-muted)]">÷</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  step="0.1"
+                  value={calcPerBox}
+                  onChange={(e) => setCalcPerBox(e.target.value)}
+                  placeholder="Sq.ft/box"
+                  className="w-20 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !(Number(calcSqft) > 0) || !(Number(calcPerBox) > 0)}
+                  onClick={() => {
+                    const boxes = Math.ceil(Number(calcSqft) / Number(calcPerBox));
+                    const last = cart[cart.length - 1];
+                    setCart((prev) =>
+                      prev.map((c, idx) => (idx === prev.length - 1 ? { ...c, quantity: boxes } : c))
+                    );
+                    showToast(`Set ${last.item.name} → ${boxes} boxes (${boxes * Number(calcPerBox)} sq.ft)`);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+                >
+                  {Number(calcSqft) > 0 && Number(calcPerBox) > 0
+                    ? `Apply ${Math.ceil(Number(calcSqft) / Number(calcPerBox))} Boxes`
+                    : "Apply to Last Item"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isGrocery && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex items-center justify-between gap-2">
                   <div className="text-[11px] text-[var(--text-main)]">
                     <span className="font-semibold text-[#6B5B7B]">Kirana Khata:</span>{" "}
@@ -2149,6 +2306,12 @@ export function PosBillingWorkspace() {
                 {receipt.customerName ? (
                   <p className="text-[11px] text-[#555562]">{receipt.customerName}</p>
                 ) : null}
+                {isHardware && receipt.contractorName ? (
+                  <p className="text-[10px] text-[#555562]">Contractor: {receipt.contractorName}</p>
+                ) : null}
+                {isHardware && receipt.siteAddress ? (
+                  <p className="text-[10px] text-[#555562]">Site: {receipt.siteAddress}</p>
+                ) : null}
               </div>
               <div className="space-y-1 border-b border-dashed border-[#E3E0E8] pb-2">
                 {receipt.linesSnapshot.map((l, i) => (
@@ -2159,7 +2322,50 @@ export function PosBillingWorkspace() {
                       </span>
                       <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
                     </div>
-                    {isElectronics && ((l.serials && l.serials.length > 0) || (l.warrantyMonths && l.warrantyMonths > 0)) && (
+                    {isHardware && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Hardware: Contractor &amp; Site Dispatch
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={contractorName}
+                      onChange={(e) => setContractorName(e.target.value)}
+                      placeholder="Contractor / Mason"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      step="0.5"
+                      value={contractorCommPct}
+                      onChange={(e) => setContractorCommPct(e.target.value)}
+                      placeholder="Comm %"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={siteAddress}
+                      onChange={(e) => setSiteAddress(e.target.value)}
+                      placeholder="Site Delivery Address (creates Challan)"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={siteVehicle}
+                      onChange={(e) => setSiteVehicle(e.target.value)}
+                      placeholder="Vehicle / Driver"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isElectronics && ((l.serials && l.serials.length > 0) || (l.warrantyMonths && l.warrantyMonths > 0)) && (
                       <div className="text-[10px] text-[#555562]">
                         {l.serials && l.serials.length > 0 ? `IMEI/SN: ${l.serials.join(", ")}` : ""}
                         {l.serials && l.serials.length > 0 && l.warrantyMonths ? " · " : ""}
@@ -2182,7 +2388,50 @@ export function PosBillingWorkspace() {
                   <span>Total</span>
                   <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
                 </div>
-                {isElectronics && (
+                {isHardware && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Hardware: Contractor &amp; Site Dispatch
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={contractorName}
+                      onChange={(e) => setContractorName(e.target.value)}
+                      placeholder="Contractor / Mason"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      step="0.5"
+                      value={contractorCommPct}
+                      onChange={(e) => setContractorCommPct(e.target.value)}
+                      placeholder="Comm %"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={siteAddress}
+                      onChange={(e) => setSiteAddress(e.target.value)}
+                      placeholder="Site Delivery Address (creates Challan)"
+                      className="sm:col-span-2 px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={siteVehicle}
+                      onChange={(e) => setSiteVehicle(e.target.value)}
+                      placeholder="Vehicle / Driver"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isElectronics && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -2279,7 +2528,52 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isGrocery && (() => {
+              {isHardware && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                Box / Sq.Ft Calculator
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  value={calcSqft}
+                  onChange={(e) => setCalcSqft(e.target.value)}
+                  placeholder="Needed sq.ft"
+                  className="w-24 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <span className="text-[11px] text-[var(--text-muted)]">÷</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  step="0.1"
+                  value={calcPerBox}
+                  onChange={(e) => setCalcPerBox(e.target.value)}
+                  placeholder="Sq.ft/box"
+                  className="w-20 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !(Number(calcSqft) > 0) || !(Number(calcPerBox) > 0)}
+                  onClick={() => {
+                    const boxes = Math.ceil(Number(calcSqft) / Number(calcPerBox));
+                    const last = cart[cart.length - 1];
+                    setCart((prev) =>
+                      prev.map((c, idx) => (idx === prev.length - 1 ? { ...c, quantity: boxes } : c))
+                    );
+                    showToast(`Set ${last.item.name} → ${boxes} boxes (${boxes * Number(calcPerBox)} sq.ft)`);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+                >
+                  {Number(calcSqft) > 0 && Number(calcPerBox) > 0
+                    ? `Apply ${Math.ceil(Number(calcSqft) / Number(calcPerBox))} Boxes`
+                    : "Apply to Last Item"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isGrocery && (() => {
                   const savedPaise = receipt.linesSnapshot.reduce((acc, l) => {
                     const mrpPaise =
                       l.mrpPaise ?? items.find((i) => i.name === l.name)?.mrp_paise ?? null;

@@ -1,4 +1,4 @@
-export type StoreType = "general" | "apparel" | "grocery" | "electronics";
+export type StoreType = "general" | "apparel" | "grocery" | "electronics" | "hardware";
 
 export interface StoreTypeDefinition {
   id: StoreType;
@@ -37,12 +37,20 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     description: "IMEI/Serial tracking, warranty, repairs & trade-in",
     badge: "Active",
   },
+  {
+    id: "hardware",
+    label: "Hardware & Building",
+    shortLabel: "Hardware",
+    description: "Box/sq.ft calculator, contractors & site dispatch",
+    badge: "Active",
+  },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "apparel") return "apparel";
   if (sector === "grocery") return "grocery";
   if (sector === "electronics") return "electronics";
+  if (sector === "hardware") return "hardware";
   return "general";
 }
 

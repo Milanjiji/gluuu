@@ -62,6 +62,7 @@ interface AccountingItem {
   pack_size?: number | null;
   requires_serial?: boolean;
   warranty_months?: number | null;
+  coverage_sqft_per_unit?: number | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -124,6 +125,7 @@ interface ItemFormState {
   pack_size: string;
   requires_serial: boolean;
   warranty_months: string;
+  coverage_sqft_per_unit: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -153,6 +155,7 @@ const EMPTY_FORM: ItemFormState = {
   pack_size: "",
   requires_serial: false,
   warranty_months: "",
+  coverage_sqft_per_unit: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -222,6 +225,7 @@ export function ItemsManager() {
   const isApparel = storeType === "apparel";
   const isGrocery = storeType === "grocery";
   const isElectronics = storeType === "electronics";
+  const isHardware = storeType === "hardware";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 
@@ -487,6 +491,10 @@ export function ItemsManager() {
         item.warranty_months !== null && item.warranty_months !== undefined
           ? String(item.warranty_months)
           : "",
+      coverage_sqft_per_unit:
+        item.coverage_sqft_per_unit !== null && item.coverage_sqft_per_unit !== undefined
+          ? String(item.coverage_sqft_per_unit)
+          : "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -645,6 +653,12 @@ export function ItemsManager() {
           ? {
               requires_serial: form.requires_serial,
               warranty_months: form.warranty_months.trim() !== "" ? Number(form.warranty_months) : null,
+            }
+          : {}),
+        ...(isHardware
+          ? {
+              coverage_sqft_per_unit:
+                form.coverage_sqft_per_unit.trim() !== "" ? Number(form.coverage_sqft_per_unit) : null,
             }
           : {}),
         ...(isApparel
@@ -1488,6 +1502,28 @@ export function ItemsManager() {
                     />
                     <span>Loose / Counter Quick-Tap Item (e.g. Onions, Loose Rice)</span>
                   </label>
+                </div>
+              )}
+
+              {isHardware && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Hardware &amp; Tile Box Coverage
+                  </div>
+                  <div className="space-y-1 max-w-xs">
+                    <label className="block text-[11px] font-medium text-[var(--text-main)]">
+                      Sq.Ft per Box / Unit (optional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0.01}
+                      step="0.01"
+                      value={form.coverage_sqft_per_unit}
+                      onChange={(e) => setForm({ ...form, coverage_sqft_per_unit: e.target.value })}
+                      placeholder="e.g. 16"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] focus:outline-none focus:border-[#6B5B7B]"
+                    />
+                  </div>
                 </div>
               )}
 

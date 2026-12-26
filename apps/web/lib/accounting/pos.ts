@@ -60,6 +60,7 @@ export interface PosItemSummary {
   nearest_expiry_date?: string | null;
   requires_serial?: boolean;
   warranty_months?: number | null;
+  coverage_sqft_per_unit?: number | null;
 }
 
 export interface PosSaleLineInput {
@@ -81,6 +82,12 @@ export interface CompletePosSaleInput {
   idempotencyKey?: string | null;
   overrideMpin?: string | null;
   salespersonName?: string | null;
+  contractorName?: string | null;
+  contractorCommissionPct?: number | null;
+  siteDelivery?: {
+    siteAddress: string;
+    vehicleInfo?: string | null;
+  } | null;
   tradeIn?: {
     deviceName: string;
     serialOrImei?: string | null;
@@ -655,17 +662,19 @@ export async function completePosSale(params: {
     // Resolve customer (default to Walk-in customer)
     let contactId: string;
     let isWalkIn = false;
+    let customerName: string | null = null;
     let customerStateCode: string | null = null;
 
     if (input.customerContactId) {
       const cRes = await client.query<{
         id: string;
+        name: string;
         is_active: boolean;
         is_walk_in: boolean;
         billing_address: string | null;
         shipping_address: string | null;
       }>(
-        `SELECT id, is_active, is_walk_in, billing_address, shipping_address
+        `SELECT id, name, is_active, is_walk_in, billing_address, shipping_address
          FROM accounting_contacts
          WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
          LIMIT 1`,
@@ -675,6 +684,7 @@ export async function completePosSale(params: {
       if (!c) throw new PosError("Customer not found.", 404);
       if (!c.is_active) throw new PosError("Selected customer is inactive.", 400);
       contactId = c.id;
+      customerName = c.name;
       isWalkIn = Boolean(c.is_walk_in);
     } else {
       contactId = await ensureWalkInCustomerInTx(client, userId, audit);
@@ -794,6 +804,37 @@ export async function completePosSale(params: {
       await client.query(
         `UPDATE accounting_invoices SET salesperson_name = $1 WHERE id = $2`,
         [salesperson, invResult.invoice.id]
+      );
+    }
+    const contractor = input.contractorName?.trim() || null;
+    if (contractor) {
+      await client.query(
+        `UPDATE accounting_invoices
+         SET contractor_name = $1, contractor_commission_pct = $2
+         WHERE id = $3`,
+        [contractor, input.contractorCommissionPct ?? 0, invResult.invoice.id]
+      );
+    }
+    if (input.siteDelivery && input.siteDelivery.siteAddress.trim()) {
+      const cntRes = await client.query<{ cnt: string | number }>(
+        `SELECT COUNT(*)::int AS cnt FROM accounting_hardware_dispatches WHERE user_id = $1`,
+        [userId]
+      );
+      const challanNo = `DC-${String(Number(cntRes.rows[0]?.cnt || 0) + 1).padStart(3, "0")}`;
+      const summaryText = invoiceItemsInput.map((l) => `${l.description} × ${l.quantity}`).join(", ").slice(0, 480);
+      await client.query(
+        `INSERT INTO accounting_hardware_dispatches
+           (user_id, challan_number, invoice_id, customer_name, site_address, vehicle_info, items_summary)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          userId,
+          challanNo,
+          invResult.invoice.id,
+          (!isWalkIn && customerName) ? customerName : (contractor || "Site Customer"),
+          input.siteDelivery.siteAddress.trim(),
+          input.siteDelivery.vehicleInfo?.trim() || null,
+          summaryText || "Hardware order",
+        ]
       );
     }
 
@@ -1277,8 +1318,9 @@ export async function lookupPosItems(
     nearest_expiry_date: string | null;
     requires_serial: boolean;
     warranty_months: number | null;
+    coverage_sqft_per_unit: string | number | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months,
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1318,6 +1360,10 @@ export async function lookupPosItems(
       nearest_expiry_date: r.nearest_expiry_date ?? null,
       requires_serial: Boolean(r.requires_serial ?? false),
       warranty_months: r.warranty_months !== null && r.warranty_months !== undefined ? Number(r.warranty_months) : null,
+      coverage_sqft_per_unit:
+        r.coverage_sqft_per_unit !== null && r.coverage_sqft_per_unit !== undefined
+          ? Number(r.coverage_sqft_per_unit)
+          : null,
     };
   });
 }

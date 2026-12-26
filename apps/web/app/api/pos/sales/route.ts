@@ -38,6 +38,15 @@ const completeSaleSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128).nullable().optional(),
   overrideMpin: z.string().trim().regex(/^\d{4}$/).nullable().optional(),
   salespersonName: z.string().trim().max(80).nullable().optional(),
+  contractorName: z.string().trim().max(80).nullable().optional(),
+  contractorCommissionPct: z.number().min(0).max(50).nullable().optional(),
+  siteDelivery: z
+    .object({
+      siteAddress: z.string().trim().min(1).max(300),
+      vehicleInfo: z.string().trim().max(120).nullable().optional(),
+    })
+    .nullable()
+    .optional(),
   tradeIn: z
     .object({
       deviceName: z.string().trim().min(1).max(160),
