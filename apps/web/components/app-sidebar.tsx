@@ -22,6 +22,8 @@ import {
   Check,
   BookOpen,
   Briefcase,
+  CakeSlice,
+  ChefHat,
   Gem,
   Hammer,
   HeartPulse,
@@ -297,6 +299,14 @@ export default function AppSidebar() {
     activeStoreType === "restaurant"
       ? [{ href: "/restaurant", label: "Restaurant Hub", icon: UtensilsCrossed }]
       : [];
+  const bakeryNav: NavItem[] =
+    activeStoreType === "bakery"
+      ? [{ href: "/bakery", label: "Bakery Hub", icon: CakeSlice }]
+      : [];
+  const cateringNav: NavItem[] =
+    activeStoreType === "catering"
+      ? [{ href: "/catering", label: "Catering Hub", icon: ChefHat }]
+      : [];
   const pharmacyNav: NavItem[] =
     activeStoreType === "pharmacy"
       ? [{ href: "/pharmacy", label: "Pharmacy Hub", icon: HeartPulse }]
@@ -304,6 +314,10 @@ export default function AppSidebar() {
   const servicesNav: NavItem[] =
     activeStoreType === "services"
       ? [{ href: "/services", label: "Services Hub", icon: Briefcase }]
+      : [];
+  const wholesaleNav: NavItem[] =
+    activeStoreType === "wholesale"
+      ? [{ href: "/wholesale", label: "Wholesale Hub", icon: Package }]
       : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
@@ -314,8 +328,11 @@ export default function AppSidebar() {
     ...jewelleryNav,
     ...bookstoreNav,
     ...restaurantNav,
+    ...bakeryNav,
+    ...cateringNav,
     ...pharmacyNav,
     ...servicesNav,
+    ...wholesaleNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -347,11 +364,17 @@ export default function AppSidebar() {
                   ? BookOpen
                   : activeStoreType === "restaurant"
                     ? UtensilsCrossed
-                    : activeStoreType === "pharmacy"
+                    : activeStoreType === "bakery"
+                      ? CakeSlice
+                      : activeStoreType === "catering"
+                        ? ChefHat
+                        : activeStoreType === "pharmacy"
                       ? HeartPulse
                       : activeStoreType === "services"
                         ? Briefcase
-                        : Store;
+                        : activeStoreType === "wholesale"
+                          ? Package
+                          : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -473,11 +496,17 @@ export default function AppSidebar() {
                               ? BookOpen
                               : st.id === "restaurant"
                                 ? UtensilsCrossed
-                                : st.id === "pharmacy"
+                                : st.id === "bakery"
+                                  ? CakeSlice
+                                  : st.id === "catering"
+                                    ? ChefHat
+                                    : st.id === "pharmacy"
                                   ? HeartPulse
                                   : st.id === "services"
                                     ? Briefcase
-                                    : Store;
+                                    : st.id === "wholesale"
+                                      ? Package
+                                      : Store;
                 const isSelected = st.id === activeStoreType;
                 return (
                   <button

@@ -130,6 +130,8 @@ export function PosBillingWorkspace() {
   const isRestaurant = storeType === "restaurant";
   const isPharmacy = storeType === "pharmacy";
   const isServices = storeType === "services";
+  const isWholesale = storeType === "wholesale";
+  const isBakery = storeType === "bakery";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -387,7 +389,10 @@ export function PosBillingWorkspace() {
     if (isHardware && item.coverage_sqft_per_unit && item.coverage_sqft_per_unit > 0) {
       setCalcPerBox(String(item.coverage_sqft_per_unit));
     }
-    let initialPricePaise = item.sale_price_paise;
+    let initialPricePaise =
+      isWholesale && item.wholesale_price_paise !== null && item.wholesale_price_paise !== undefined
+        ? item.wholesale_price_paise
+        : item.sale_price_paise;
     if (isJewellery && metalRates && item.net_weight_grams && item.net_weight_grams > 0) {
       const p = (item.jewellery_purity || "").toUpperCase();
       const rate =
@@ -422,7 +427,7 @@ export function PosBillingWorkspace() {
       }
       return [...prev, { item, quantity: 1, unitPricePaise: initialPricePaise }];
     });
-  }, [isHardware, isJewellery, metalRates, showToast]);
+  }, [isHardware, isJewellery, isWholesale, metalRates, showToast]);
 
   const handleBarcodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1548,7 +1553,7 @@ export function PosBillingWorkspace() {
             </div>
           )}
 
-          {isGrocery && (
+          {(isGrocery || isBakery) && (
             <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -1653,7 +1658,10 @@ export function PosBillingWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-mono font-semibold text-[#6B5B7B]">
-                      ₹{item.sale_price_formatted}
+                      ₹
+                      {isWholesale && item.wholesale_price_paise !== null && item.wholesale_price_paise !== undefined
+                        ? fromPaise(item.wholesale_price_paise)
+                        : item.sale_price_formatted}
                     </span>
                     <div className="flex items-center gap-1">
                       {isPharmacy && item.is_schedule_h && (
@@ -1661,7 +1669,7 @@ export function PosBillingWorkspace() {
                           Rx
                         </span>
                       )}
-                      {(isGrocery || isPharmacy) && item.nearest_expiry_date && (() => {
+                      {(isGrocery || isPharmacy || isBakery) && item.nearest_expiry_date && (() => {
                         const target = new Date(`${item.nearest_expiry_date.slice(0, 10)}T00:00:00`);
                         const today = new Date();
                         today.setHours(0, 0, 0, 0);
@@ -2557,7 +2565,7 @@ export function PosBillingWorkspace() {
             </div>
           )}
 
-          {isGrocery && (
+          {(isGrocery || isBakery) && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex items-center justify-between gap-2">
                   <div className="text-[11px] text-[var(--text-main)]">
                     <span className="font-semibold text-[#6B5B7B]">Kirana Khata:</span>{" "}
@@ -3810,7 +3818,7 @@ export function PosBillingWorkspace() {
             </div>
           )}
 
-          {isGrocery && (() => {
+          {(isGrocery || isBakery) && (() => {
                   const savedPaise = receipt.linesSnapshot.reduce((acc, l) => {
                     const mrpPaise =
                       l.mrpPaise ?? items.find((i) => i.name === l.name)?.mrp_paise ?? null;

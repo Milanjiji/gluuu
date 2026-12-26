@@ -1,4 +1,4 @@
-export type StoreSector = "retail" | "food" | "healthcare" | "services";
+export type StoreSector = "retail" | "food" | "healthcare" | "services" | "wholesale";
 
 export type StoreType =
   | "general"
@@ -9,8 +9,11 @@ export type StoreType =
   | "jewellery"
   | "bookstore"
   | "restaurant"
+  | "bakery"
+  | "catering"
   | "pharmacy"
-  | "services";
+  | "services"
+  | "wholesale";
 
 export interface StoreSectorDefinition {
   id: StoreSector;
@@ -31,6 +34,7 @@ export const STORE_SECTORS: readonly StoreSectorDefinition[] = [
   { id: "food", label: "Food & Hospitality" },
   { id: "healthcare", label: "Healthcare & Pharmacy" },
   { id: "services", label: "Services & Salons" },
+  { id: "wholesale", label: "Wholesale & Distribution" },
 ];
 
 export const STORE_TYPES: readonly StoreTypeDefinition[] = [
@@ -99,6 +103,22 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     badge: "Active",
   },
   {
+    id: "bakery",
+    sector: "food",
+    label: "Bakeries & Sweet Shops",
+    shortLabel: "Bakery",
+    description: "Cake pre-orders, sweet boxes & fresh batches",
+    badge: "Active",
+  },
+  {
+    id: "catering",
+    sector: "food",
+    label: "Cloud Kitchens & Catering",
+    shortLabel: "Catering",
+    description: "Event catering quotes & ingredient recipe BOM",
+    badge: "Active",
+  },
+  {
     id: "pharmacy",
     sector: "healthcare",
     label: "Pharmacy & Medical",
@@ -114,6 +134,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     description: "Appointments, job cards & staff revenue tracking",
     badge: "Active",
   },
+  {
+    id: "wholesale",
+    sector: "wholesale",
+    label: "Wholesale & Distribution",
+    shortLabel: "Wholesale",
+    description: "Wholesale pricing, route beats & dealer credit",
+    badge: "Active",
+  },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
@@ -124,8 +152,11 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "jewellery") return "jewellery";
   if (sector === "bookstore") return "bookstore";
   if (sector === "restaurant" || sector === "food") return "restaurant";
+  if (sector === "bakery") return "bakery";
+  if (sector === "catering") return "catering";
   if (sector === "pharmacy" || sector === "healthcare") return "pharmacy";
   if (sector === "services") return "services";
+  if (sector === "wholesale") return "wholesale";
   return "general";
 }
 

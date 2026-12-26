@@ -70,6 +70,7 @@ export interface PosItemSummary {
   book_publisher?: string | null;
   is_schedule_h?: boolean;
   drug_composition?: string | null;
+  wholesale_price_paise?: number | null;
 }
 
 export interface PosSaleLineInput {
@@ -616,8 +617,9 @@ export async function completePosSale(params: {
       net_weight_grams: string | number | null;
       making_charge_per_gram: string | number | null;
       is_schedule_h: boolean;
+      wholesale_price: string | number | null;
     }>(
-      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months,
+      `SELECT id, name, sale_price, wholesale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months,
               jewellery_purity, net_weight_grams, making_charge_per_gram, is_schedule_h
        FROM accounting_items
        WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
@@ -674,13 +676,20 @@ export async function completePosSale(params: {
         reqLine.unitPricePaise !== null &&
         Math.abs(reqLine.unitPricePaise - liveJewelleryPaise) <= 1;
 
+      const matchesWholesalePrice =
+        settings?.business_sector === "wholesale" &&
+        item.wholesale_price !== null &&
+        item.wholesale_price !== undefined &&
+        reqLine.unitPricePaise === toPaise(item.wholesale_price);
+
       const hasCustomPrice =
         reqLine.unitPricePaise !== undefined &&
         reqLine.unitPricePaise !== null &&
         Number.isSafeInteger(reqLine.unitPricePaise) &&
         reqLine.unitPricePaise >= 0 &&
         reqLine.unitPricePaise !== serverPricePaise &&
-        !matchesLiveJewelleryRate;
+        !matchesLiveJewelleryRate &&
+        !matchesWholesalePrice;
 
       if (hasCustomPrice) {
         if (
@@ -979,8 +988,61 @@ export async function completePosSale(params: {
       );
     }
 
-    // 1c. FEFO batch deduction for Grocery & Pharmacy modes
-    if (settings?.business_sector === "grocery" || settings?.business_sector === "pharmacy") {
+    // 1b-2. Deduct raw ingredients from Recipe BOM (Catering / Manufacturing)
+    const recipeRows = await client.query<{
+      dish_item_id: string;
+      dish_name: string;
+      ingredient_item_id: string;
+      qty_per_unit: string | number;
+      track_stock: boolean;
+      average_cost: string | number | null;
+      purchase_price: string | number | null;
+    }>(
+      `SELECT r.dish_item_id, d.name AS dish_name, r.ingredient_item_id, r.qty_per_unit,
+              ing.track_stock, ing.average_cost, ing.purchase_price
+       FROM accounting_catering_recipes r
+       JOIN accounting_items d ON d.id = r.dish_item_id
+       JOIN accounting_items ing ON ing.id = r.ingredient_item_id
+       WHERE r.user_id = $1 AND r.dish_item_id = ANY($2::uuid[]) AND ing.deleted_at IS NULL`,
+      [userId, soldItemIds]
+    );
+    for (const rRow of recipeRows.rows) {
+      if (!rRow.track_stock) continue;
+      const lineQty = input.lines
+        .filter((l) => l.itemId === rRow.dish_item_id)
+        .reduce((sum, l) => sum + l.quantity, 0);
+      const deductQty = Number(rRow.qty_per_unit) * lineQty;
+      if (deductQty <= 0) continue;
+      await client.query(
+        `UPDATE accounting_items SET stock_qty = stock_qty - $1, updated_at = now() WHERE id = $2`,
+        [deductQty, rRow.ingredient_item_id]
+      );
+      const unitCostPaise = Math.round(
+        Number(rRow.average_cost ?? rRow.purchase_price ?? 0) * 100
+      );
+      await client.query(
+        `INSERT INTO accounting_stock_movements
+           (user_id, item_id, qty_change, source_type, source_id, movement_date, note, value_paise, unit_cost_paise)
+         VALUES ($1, $2, $3, 'invoice', $4, $5::date, $6, $7, $8)`,
+        [
+          userId,
+          rRow.ingredient_item_id,
+          -deductQty,
+          invResult.invoice.id,
+          issueDate,
+          `Recipe BOM: ${rRow.dish_name}`,
+          -Math.round(unitCostPaise * deductQty),
+          unitCostPaise,
+        ]
+      );
+    }
+
+    // 1c. FEFO batch deduction for Grocery, Pharmacy & Bakery modes
+    if (
+      settings?.business_sector === "grocery" ||
+      settings?.business_sector === "pharmacy" ||
+      settings?.business_sector === "bakery"
+    ) {
       for (const reqLine of input.lines) {
         let remainingToDeduct = reqLine.quantity;
         const batchRows = await client.query<{ id: string; qty_remaining: string | number }>(
@@ -1470,8 +1532,9 @@ export async function lookupPosItems(
     book_publisher: string | null;
     is_schedule_h: boolean;
     drug_composition: string | null;
+    wholesale_price: string | number | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code, isbn_code, book_author, book_publisher, is_schedule_h, drug_composition,
+    `SELECT id, name, unit, sale_price, wholesale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code, isbn_code, book_author, book_publisher, is_schedule_h, drug_composition,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1530,6 +1593,10 @@ export async function lookupPosItems(
       book_publisher: r.book_publisher ?? null,
       is_schedule_h: Boolean(r.is_schedule_h ?? false),
       drug_composition: r.drug_composition ?? null,
+      wholesale_price_paise:
+        r.wholesale_price !== null && r.wholesale_price !== undefined
+          ? toPaise(r.wholesale_price)
+          : null,
     };
   });
 }
