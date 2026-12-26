@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Briefcase,
   Check,
   Gem,
@@ -24,7 +25,7 @@ import { AccountingSelect, type SelectOption } from "@/components/accounting/acc
 import { invalidateActiveBusinessCache } from "@/components/accounting/use-active-business-role";
 import { INDIAN_STATES } from "@/lib/accounting/indian-states";
 
-type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "jewellery" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
+type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "jewellery" | "bookstore" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
 
 const COUNTRY_CODES: SelectOption<string>[] = [
   { value: "+91", label: "🇮🇳 +91" },
@@ -83,6 +84,12 @@ const SECTORS: {
     title: "Jewellery & Gold",
     subtitle: "Gold rates, making charges & old gold",
     icon: Gem,
+  },
+  {
+    id: "bookstore",
+    title: "Bookstore & Gifts",
+    subtitle: "ISBN/Author, gift wrap & gift vouchers",
+    icon: BookOpen,
   },
   {
     id: "wholesale",

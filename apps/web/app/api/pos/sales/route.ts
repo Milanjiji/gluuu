@@ -64,6 +64,8 @@ const completeSaleSchema = z.object({
     })
     .nullable()
     .optional(),
+  voucherCode: z.string().trim().max(40).nullable().optional(),
+  voucherAmountRupees: z.number().min(0).max(1000000).nullable().optional(),
   staffChangePocket: z
     .object({
       amountPaise: z.number().int().positive("Staff change amount must be positive"),

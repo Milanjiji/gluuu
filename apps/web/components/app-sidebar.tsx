@@ -20,6 +20,7 @@ import {
   X,
   ChevronDown,
   Check,
+  BookOpen,
   Gem,
   Hammer,
   Shirt,
@@ -263,6 +264,10 @@ export default function AppSidebar() {
     activeStoreType === "jewellery"
       ? [{ href: "/jewellery", label: "Jewellery Hub", icon: Gem }]
       : [];
+  const bookstoreNav: NavItem[] =
+    activeStoreType === "bookstore"
+      ? [{ href: "/bookstore", label: "Bookstore Hub", icon: BookOpen }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
@@ -270,6 +275,7 @@ export default function AppSidebar() {
     ...electronicsNav,
     ...hardwareNav,
     ...jewelleryNav,
+    ...bookstoreNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -297,7 +303,9 @@ export default function AppSidebar() {
               ? Hammer
               : activeStoreType === "jewellery"
                 ? Gem
-                : Store;
+                : activeStoreType === "bookstore"
+                  ? BookOpen
+                  : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -363,7 +371,9 @@ export default function AppSidebar() {
                         ? Hammer
                         : st.id === "jewellery"
                           ? Gem
-                          : Store;
+                          : st.id === "bookstore"
+                            ? BookOpen
+                            : Store;
               const isSelected = st.id === activeStoreType;
               return (
                 <button

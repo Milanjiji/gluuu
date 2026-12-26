@@ -112,6 +112,7 @@ interface CompletedSaleReceipt {
   contractorName?: string | null;
   siteAddress?: string | null;
   oldGoldSummary?: string | null;
+  giftNote?: string | null;
   createdAt?: string;
   businessName?: string;
   isHistorical?: boolean;
@@ -124,6 +125,7 @@ export function PosBillingWorkspace() {
   const isElectronics = storeType === "electronics";
   const isHardware = storeType === "hardware";
   const isJewellery = storeType === "jewellery";
+  const isBookstore = storeType === "bookstore";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -145,6 +147,9 @@ export function PosBillingWorkspace() {
   const [oldGoldWeight, setOldGoldWeight] = useState("");
   const [oldGoldPurity, setOldGoldPurity] = useState("22K");
   const [oldGoldValue, setOldGoldValue] = useState("");
+  const [giftNote, setGiftNote] = useState("");
+  const [voucherCode, setVoucherCode] = useState("");
+  const [voucherAmount, setVoucherAmount] = useState("");
   const [metalRates, setMetalRates] = useState<{
     gold24k: number | null;
     gold22k: number | null;
@@ -650,7 +655,8 @@ export function PosBillingWorkspace() {
           discount:
             canDiscountOrPrice ||
             (isElectronics && tradeInDevice.trim() && Number(tradeInValue) > 0) ||
-            (isJewellery && oldGoldDesc.trim() && Number(oldGoldValue) > 0)
+            (isJewellery && oldGoldDesc.trim() && Number(oldGoldValue) > 0) ||
+            (isBookstore && voucherCode.trim() && Number(voucherAmount) > 0)
               ? Math.max(0, Number(discountStr) || 0)
               : 0,
           discountType,
@@ -683,6 +689,9 @@ export function PosBillingWorkspace() {
                   valueRupees: Math.max(0, Number(oldGoldValue) || 0),
                 }
               : null,
+          voucherCode: isBookstore && voucherCode.trim() ? voucherCode.trim() : null,
+          voucherAmountRupees:
+            isBookstore && voucherCode.trim() ? Math.max(0, Number(voucherAmount) || 0) : null,
           staffChangePocket: staffPocketPayload,
         }),
       });
@@ -711,6 +720,7 @@ export function PosBillingWorkspace() {
           isJewellery && oldGoldDesc.trim() && Number(oldGoldValue) > 0
             ? `${oldGoldDesc.trim()} (${oldGoldWeight || 0}g ${oldGoldPurity}) -₹${oldGoldValue}`
             : null,
+        giftNote: isBookstore && giftNote.trim() ? giftNote.trim() : null,
         createdAt: new Date().toISOString(),
       });
       setPayOpen(false);
@@ -725,6 +735,9 @@ export function PosBillingWorkspace() {
       setOldGoldDesc("");
       setOldGoldWeight("");
       setOldGoldValue("");
+      setGiftNote("");
+      setVoucherCode("");
+      setVoucherAmount("");
       setSelectedCustomer(null);
       setDiscountStr("0");
       setChangeSource("drawer");
@@ -1542,6 +1555,13 @@ export function PosBillingWorkspace() {
                           .join(" · ")}
                       </p>
                     )}
+                    {isBookstore && (item.isbn_code || item.book_author) && (
+                      <p className="text-[10px] font-mono text-[#6B5B7B] mt-0.5">
+                        {[item.book_author, item.isbn_code ? `ISBN:${item.isbn_code}` : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-xs font-mono font-semibold text-[#6B5B7B]">
@@ -1855,6 +1875,42 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isBookstore && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore: Gift Wrap &amp; Voucher
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => setGiftNote(e.target.value)}
+                      placeholder="Gift Message / Wrap Note"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      placeholder="Gift Voucher Code"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={voucherAmount}
+                      onChange={(e) => {
+                        setVoucherAmount(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Redeem ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isJewellery && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -2048,6 +2104,42 @@ export function PosBillingWorkspace() {
                         setDiscountStr(e.target.value || "0");
                       }}
                       placeholder="Trade-In ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isBookstore && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore: Gift Wrap &amp; Voucher
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => setGiftNote(e.target.value)}
+                      placeholder="Gift Message / Wrap Note"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      placeholder="Gift Voucher Code"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={voucherAmount}
+                      onChange={(e) => {
+                        setVoucherAmount(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Redeem ₹"
                       className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                     />
                   </div>
@@ -2536,7 +2628,43 @@ export function PosBillingWorkspace() {
                       </span>
                       <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
                     </div>
-                    {isJewellery && (
+                    {isBookstore && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore: Gift Wrap &amp; Voucher
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => setGiftNote(e.target.value)}
+                      placeholder="Gift Message / Wrap Note"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      placeholder="Gift Voucher Code"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={voucherAmount}
+                      onChange={(e) => {
+                        setVoucherAmount(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Redeem ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Jewellery: Old Gold Exchange
@@ -2669,7 +2797,48 @@ export function PosBillingWorkspace() {
                     Old Gold Exchange: {receipt.oldGoldSummary}
                   </div>
                 )}
-                {isJewellery && (
+                {isBookstore && receipt.giftNote && (
+                  <div className="text-[10px] text-[#6B5B7B] text-center pt-0.5">
+                    Gift Note: {receipt.giftNote}
+                  </div>
+                )}
+                {isBookstore && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore: Gift Wrap &amp; Voucher
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => setGiftNote(e.target.value)}
+                      placeholder="Gift Message / Wrap Note"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      placeholder="Gift Voucher Code"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={voucherAmount}
+                      onChange={(e) => {
+                        setVoucherAmount(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Redeem ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isJewellery && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Jewellery: Old Gold Exchange
@@ -2862,6 +3031,42 @@ export function PosBillingWorkspace() {
                         setDiscountStr(e.target.value || "0");
                       }}
                       placeholder="Trade-In ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isBookstore && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore: Gift Wrap &amp; Voucher
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => setGiftNote(e.target.value)}
+                      placeholder="Gift Message / Wrap Note"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={voucherCode}
+                      onChange={(e) => setVoucherCode(e.target.value.toUpperCase())}
+                      placeholder="Gift Voucher Code"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={voucherAmount}
+                      onChange={(e) => {
+                        setVoucherAmount(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Redeem ₹"
                       className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                     />
                   </div>

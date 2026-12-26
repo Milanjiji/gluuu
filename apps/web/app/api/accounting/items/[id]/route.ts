@@ -62,6 +62,9 @@ const updateItemSchema = z
     net_weight_grams: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
     making_charge_per_gram: z.union([z.number().finite().min(0), z.string().trim().min(1)]).nullable().optional(),
     huid_code: z.string().trim().max(40).nullable().optional(),
+    isbn_code: z.string().trim().max(40).nullable().optional(),
+    book_author: z.string().trim().max(120).nullable().optional(),
+    book_publisher: z.string().trim().max(120).nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {
     message: "At least one field is required to update",

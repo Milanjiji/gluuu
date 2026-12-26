@@ -65,6 +65,9 @@ export interface PosItemSummary {
   net_weight_grams?: number | null;
   making_charge_per_gram?: number | null;
   huid_code?: string | null;
+  isbn_code?: string | null;
+  book_author?: string | null;
+  book_publisher?: string | null;
 }
 
 export interface PosSaleLineInput {
@@ -103,6 +106,8 @@ export interface CompletePosSaleInput {
     purity?: string | null;
     valueRupees: number;
   } | null;
+  voucherCode?: string | null;
+  voucherAmountRupees?: number | null;
   staffChangePocket?: {
     amountPaise: number;
     staffName?: string | null;
@@ -751,13 +756,22 @@ export async function completePosSale(params: {
       input.oldGold &&
       input.oldGold.description.trim() &&
       input.oldGold.valueRupees > 0;
+    const hasVoucherDiscount =
+      settings?.business_sector === "bookstore" &&
+      input.voucherCode &&
+      input.voucherCode.trim() &&
+      (input.voucherAmountRupees ?? 0) > 0;
     const discount = hasTradeInDiscount
       ? Math.max(input.discount ?? 0, input.tradeIn!.valueRupees)
       : hasOldGoldDiscount
         ? Math.max(input.discount ?? 0, input.oldGold!.valueRupees)
-        : (input.discount ?? 0);
+        : hasVoucherDiscount
+          ? Math.max(input.discount ?? 0, input.voucherAmountRupees!)
+          : (input.discount ?? 0);
     const discountType =
-      hasTradeInDiscount || hasOldGoldDiscount ? "flat" : (input.discountType ?? "flat");
+      hasTradeInDiscount || hasOldGoldDiscount || hasVoucherDiscount
+        ? "flat"
+        : (input.discountType ?? "flat");
 
     const computedPreview = computeInvoicePaise({
       items: invoiceItemsInput,
@@ -1002,6 +1016,39 @@ export async function completePosSale(params: {
           throw new PosError(`IMEI / Serial "${cleanSn}" is not available in stock.`, 400);
         }
       }
+    }
+
+    if (hasVoucherDiscount) {
+      const cleanCode = input.voucherCode!.trim().toUpperCase();
+      const redeemAmt = Number(input.voucherAmountRupees ?? 0);
+      const vRes = await client.query<{
+        id: string;
+        remaining_balance: string | number;
+        is_active: boolean;
+      }>(
+        `SELECT id, remaining_balance, is_active
+         FROM accounting_bookstore_vouchers
+         WHERE user_id = $1 AND upper(code) = upper($2)
+         FOR UPDATE`,
+        [userId, cleanCode]
+      );
+      const v = vRes.rows[0];
+      if (!v || !v.is_active) {
+        throw new PosError(`Gift voucher "${cleanCode}" is invalid or inactive.`, 400);
+      }
+      if (Number(v.remaining_balance) < redeemAmt) {
+        throw new PosError(
+          `Gift voucher "${cleanCode}" balance is only ₹${Number(v.remaining_balance).toFixed(2)}.`,
+          400
+        );
+      }
+      await client.query(
+        `UPDATE accounting_bookstore_vouchers
+         SET remaining_balance = remaining_balance - $1,
+             is_active = (remaining_balance - $1) > 0
+         WHERE id = $2`,
+        [redeemAmt, v.id]
+      );
     }
 
     if (input.tradeIn && input.tradeIn.deviceName.trim() && input.tradeIn.valueRupees >= 0) {
@@ -1346,11 +1393,13 @@ export async function lookupPosItems(
   let idx = 2;
 
   if (barcode) {
-    conds.push(`(barcode = $${idx} OR lower(sku) = lower($${idx}))`);
+    conds.push(`(barcode = $${idx} OR lower(sku) = lower($${idx}) OR lower(COALESCE(isbn_code, '')) = lower($${idx}))`);
     params.push(barcode);
     idx++;
   } else if (q) {
-    conds.push(`(name ILIKE $${idx} OR barcode = $${idx + 1} OR COALESCE(sku, '') ILIKE $${idx})`);
+    conds.push(
+      `(name ILIKE $${idx} OR barcode = $${idx + 1} OR COALESCE(sku, '') ILIKE $${idx} OR COALESCE(isbn_code, '') ILIKE $${idx} OR COALESCE(book_author, '') ILIKE $${idx})`
+    );
     params.push(`%${q}%`, q);
     idx += 2;
   }
@@ -1386,8 +1435,11 @@ export async function lookupPosItems(
     net_weight_grams: string | number | null;
     making_charge_per_gram: string | number | null;
     huid_code: string | null;
+    isbn_code: string | null;
+    book_author: string | null;
+    book_publisher: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code,
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code, isbn_code, book_author, book_publisher,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1441,6 +1493,9 @@ export async function lookupPosItems(
           ? Number(r.making_charge_per_gram)
           : null,
       huid_code: r.huid_code ?? null,
+      isbn_code: r.isbn_code ?? null,
+      book_author: r.book_author ?? null,
+      book_publisher: r.book_publisher ?? null,
     };
   });
 }

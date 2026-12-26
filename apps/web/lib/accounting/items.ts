@@ -57,6 +57,9 @@ export interface CreateItemInput {
   net_weight_grams?: number | string | null;
   making_charge_per_gram?: number | string | null;
   huid_code?: string | null;
+  isbn_code?: string | null;
+  book_author?: string | null;
+  book_publisher?: string | null;
 }
 
 export interface UpdateItemInput {
@@ -101,6 +104,9 @@ export interface UpdateItemInput {
   net_weight_grams?: number | string | null;
   making_charge_per_gram?: number | string | null;
   huid_code?: string | null;
+  isbn_code?: string | null;
+  book_author?: string | null;
+  book_publisher?: string | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -309,9 +315,10 @@ export async function createAccountingItemInTx(
        is_variant_parent, parent_item_id, variant_options,
        mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code,
        is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit,
-       jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code
+       jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code,
+       isbn_code, book_author, book_publisher
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric, $35, $36::int, $37::numeric, $38, $39::numeric, $40::numeric, $41)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric, $35, $36::int, $37::numeric, $38, $39::numeric, $40::numeric, $41, $42, $43, $44)
      RETURNING *`,
     [
       userId,
@@ -355,6 +362,9 @@ export async function createAccountingItemInTx(
       netWeightNum,
       makingChargeNum,
       d.huid_code?.trim() || null,
+      d.isbn_code?.trim() || null,
+      d.book_author?.trim() || null,
+      d.book_publisher?.trim() || null,
     ]
   );
   const created = res.rows[0];
@@ -722,6 +732,9 @@ export async function updateAccountingItemInTx(
       pushField("making_charge_per_gram", mcVal, "::numeric");
     }
     if (d.huid_code !== undefined) pushField("huid_code", d.huid_code?.trim() || null);
+    if (d.isbn_code !== undefined) pushField("isbn_code", d.isbn_code?.trim() || null);
+    if (d.book_author !== undefined) pushField("book_author", d.book_author?.trim() || null);
+    if (d.book_publisher !== undefined) pushField("book_publisher", d.book_publisher?.trim() || null);
   } catch (err: unknown) {
     if (err instanceof ItemError) throw err;
     throw new ItemError(err instanceof Error ? err.message : "Invalid numeric field", 400);

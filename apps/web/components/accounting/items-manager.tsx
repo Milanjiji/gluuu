@@ -67,6 +67,9 @@ interface AccountingItem {
   net_weight_grams?: number | null;
   making_charge_per_gram?: number | null;
   huid_code?: string | null;
+  isbn_code?: string | null;
+  book_author?: string | null;
+  book_publisher?: string | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -134,6 +137,9 @@ interface ItemFormState {
   net_weight_grams: string;
   making_charge_per_gram: string;
   huid_code: string;
+  isbn_code: string;
+  book_author: string;
+  book_publisher: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -168,6 +174,9 @@ const EMPTY_FORM: ItemFormState = {
   net_weight_grams: "",
   making_charge_per_gram: "",
   huid_code: "",
+  isbn_code: "",
+  book_author: "",
+  book_publisher: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -239,6 +248,7 @@ export function ItemsManager() {
   const isElectronics = storeType === "electronics";
   const isHardware = storeType === "hardware";
   const isJewellery = storeType === "jewellery";
+  const isBookstore = storeType === "bookstore";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 
@@ -518,6 +528,9 @@ export function ItemsManager() {
           ? String(item.making_charge_per_gram)
           : "",
       huid_code: item.huid_code || "",
+      isbn_code: item.isbn_code || "",
+      book_author: item.book_author || "",
+      book_publisher: item.book_publisher || "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -692,6 +705,13 @@ export function ItemsManager() {
               making_charge_per_gram:
                 form.making_charge_per_gram.trim() !== "" ? Number(form.making_charge_per_gram) : null,
               huid_code: form.huid_code.trim() || null,
+            }
+          : {}),
+        ...(isBookstore
+          ? {
+              isbn_code: form.isbn_code.trim() || null,
+              book_author: form.book_author.trim() || null,
+              book_publisher: form.book_publisher.trim() || null,
             }
           : {}),
         ...(isApparel
@@ -1535,6 +1555,46 @@ export function ItemsManager() {
                     />
                     <span>Loose / Counter Quick-Tap Item (e.g. Onions, Loose Rice)</span>
                   </label>
+                </div>
+              )}
+
+              {isBookstore && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-3">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Bookstore &amp; ISBN Details
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">ISBN</label>
+                      <input
+                        type="text"
+                        value={form.isbn_code}
+                        onChange={(e) => setForm({ ...form, isbn_code: e.target.value })}
+                        placeholder="e.g. 978-0-14-312774-1"
+                        className="w-full px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Author</label>
+                      <input
+                        type="text"
+                        value={form.book_author}
+                        onChange={(e) => setForm({ ...form, book_author: e.target.value })}
+                        placeholder="e.g. R.K. Narayan"
+                        className="w-full px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Publisher</label>
+                      <input
+                        type="text"
+                        value={form.book_publisher}
+                        onChange={(e) => setForm({ ...form, book_publisher: e.target.value })}
+                        placeholder="e.g. Penguin"
+                        className="w-full px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
