@@ -25,7 +25,7 @@ import { AccountingSelect, type SelectOption } from "@/components/accounting/acc
 import { invalidateActiveBusinessCache } from "@/components/accounting/use-active-business-role";
 import { INDIAN_STATES } from "@/lib/accounting/indian-states";
 
-type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "jewellery" | "bookstore" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
+type BusinessSector = "general" | "apparel" | "grocery" | "electronics" | "hardware" | "jewellery" | "bookstore" | "restaurant" | "pharmacy" | "retail" | "wholesale" | "services" | "food" | "healthcare" | "other";
 
 const COUNTRY_CODES: SelectOption<string>[] = [
   { value: "+91", label: "🇮🇳 +91" },
@@ -104,15 +104,15 @@ const SECTORS: {
     icon: Wrench,
   },
   {
-    id: "food",
+    id: "restaurant",
     title: "Cafe / Restaurant / Bakery",
-    subtitle: "Food counter, takeaway, dine-in, bakery",
+    subtitle: "Tables, KOT kitchen tickets, takeaway",
     icon: UtensilsCrossed,
   },
   {
-    id: "healthcare",
+    id: "pharmacy",
     title: "Pharmacy / Clinic",
-    subtitle: "Medical store, opticals, diagnostics",
+    subtitle: "Batch/expiry, Schedule H Rx log & doctor bills",
     icon: HeartPulse,
   },
   {

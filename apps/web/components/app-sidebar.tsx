@@ -23,9 +23,11 @@ import {
   BookOpen,
   Gem,
   Hammer,
+  HeartPulse,
   Shirt,
   ShoppingBasket,
   Smartphone,
+  UtensilsCrossed,
 } from "lucide-react";
 
 import {
@@ -34,7 +36,9 @@ import {
 } from "@/components/accounting/use-active-business-role";
 import {
   getStoreTypeMeta,
+  STORE_SECTORS,
   STORE_TYPES,
+  type StoreSector,
   type StoreType,
 } from "@/lib/accounting/store-types";
 
@@ -117,9 +121,11 @@ export default function AppSidebar() {
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountingExpanded, setAccountingExpanded] = useState(true);
+  const [sectorOpen, setSectorOpen] = useState(false);
   const [storeTypeOpen, setStoreTypeOpen] = useState(false);
   const [storeTypeOverride, setStoreTypeOverride] = useState<StoreType | null>(null);
   const [switchingStoreType, setSwitchingStoreType] = useState(false);
+  const sectorRef = useRef<HTMLDivElement>(null);
   const storeTypeRef = useRef<HTMLDivElement>(null);
   const [newOrdersCount, setNewOrdersCount] = useState<number>(0);
   const [pendingInvitesCount, setPendingInvitesCount] = useState<number>(0);
@@ -127,17 +133,26 @@ export default function AppSidebar() {
 
   const activeStoreType = storeTypeOverride ?? remoteStoreType;
   const activeStoreMeta = getStoreTypeMeta(activeStoreType);
+  const activeSector = activeStoreMeta.sector;
+  const activeSectorMeta = STORE_SECTORS.find((s) => s.id === activeSector) ?? STORE_SECTORS[0];
+  const visibleStoreTypes = STORE_TYPES.filter((s) => s.sector === activeSector);
   const canSwitchStoreType = role === "owner";
 
   useEffect(() => {
-    if (!storeTypeOpen) return;
+    if (!storeTypeOpen && !sectorOpen) return;
     const onDocMouseDown = (e: MouseEvent) => {
       if (storeTypeRef.current && !storeTypeRef.current.contains(e.target as Node)) {
         setStoreTypeOpen(false);
       }
+      if (sectorRef.current && !sectorRef.current.contains(e.target as Node)) {
+        setSectorOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setStoreTypeOpen(false);
+      if (e.key === "Escape") {
+        setStoreTypeOpen(false);
+        setSectorOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDocMouseDown);
     window.addEventListener("keydown", onKeyDown);
@@ -145,7 +160,16 @@ export default function AppSidebar() {
       document.removeEventListener("mousedown", onDocMouseDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [storeTypeOpen]);
+  }, [storeTypeOpen, sectorOpen]);
+
+  const handleSelectSector = async (nextSector: StoreSector) => {
+    setSectorOpen(false);
+    if (!canSwitchStoreType || nextSector === activeSector) return;
+    const firstInSector = STORE_TYPES.find((s) => s.sector === nextSector);
+    if (firstInSector) {
+      await handleSelectStoreType(firstInSector.id);
+    }
+  };
 
   const handleSelectStoreType = async (nextType: StoreType) => {
     setStoreTypeOpen(false);
@@ -268,6 +292,14 @@ export default function AppSidebar() {
     activeStoreType === "bookstore"
       ? [{ href: "/bookstore", label: "Bookstore Hub", icon: BookOpen }]
       : [];
+  const restaurantNav: NavItem[] =
+    activeStoreType === "restaurant"
+      ? [{ href: "/restaurant", label: "Restaurant Hub", icon: UtensilsCrossed }]
+      : [];
+  const pharmacyNav: NavItem[] =
+    activeStoreType === "pharmacy"
+      ? [{ href: "/pharmacy", label: "Pharmacy Hub", icon: HeartPulse }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
@@ -276,6 +308,8 @@ export default function AppSidebar() {
     ...hardwareNav,
     ...jewelleryNav,
     ...bookstoreNav,
+    ...restaurantNav,
+    ...pharmacyNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -305,7 +339,11 @@ export default function AppSidebar() {
                 ? Gem
                 : activeStoreType === "bookstore"
                   ? BookOpen
-                  : Store;
+                  : activeStoreType === "restaurant"
+                    ? UtensilsCrossed
+                    : activeStoreType === "pharmacy"
+                      ? HeartPulse
+                      : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -323,95 +361,152 @@ export default function AppSidebar() {
     }
 
     return (
-      <div
-        ref={storeTypeRef}
-        className="px-2.5 py-2 border-b border-[var(--border-subtle)] relative"
-      >
-        <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
-          Store Type
-        </div>
-        <button
-          type="button"
-          onClick={() => canSwitchStoreType && setStoreTypeOpen((v) => !v)}
-          disabled={!canSwitchStoreType || switchingStoreType}
-          aria-expanded={storeTypeOpen}
-          aria-label="Select store type"
-          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left transition-colors ${
-            canSwitchStoreType
-              ? "hover:border-[#6B5B7B] cursor-pointer"
-              : "opacity-85 cursor-default"
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <ActiveIcon className="w-3.5 h-3.5 text-[#6B5B7B] shrink-0" />
-            <span className="text-xs font-medium text-[var(--text-main)] truncate">
-              {activeStoreMeta.label}
-            </span>
-          </span>
-          {canSwitchStoreType && (
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
-                storeTypeOpen ? "rotate-180" : ""
-              }`}
-            />
-          )}
-        </button>
-
-        {storeTypeOpen && canSwitchStoreType && (
-          <div className="absolute left-2.5 right-2.5 top-[calc(100%-4px)] z-50 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5">
-            {STORE_TYPES.map((st) => {
-              const Icon =
-                st.id === "apparel"
-                  ? Shirt
-                  : st.id === "grocery"
-                    ? ShoppingBasket
-                    : st.id === "electronics"
-                      ? Smartphone
-                      : st.id === "hardware"
-                        ? Hammer
-                        : st.id === "jewellery"
-                          ? Gem
-                          : st.id === "bookstore"
-                            ? BookOpen
-                            : Store;
-              const isSelected = st.id === activeStoreType;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => void handleSelectStoreType(st.id)}
-                  className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-[2px] text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
-                      : "text-[var(--text-main)] hover:bg-[#6B5B7B]/10 hover:text-[#6B5B7B]"
-                  }`}
-                >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <Icon className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-medium truncate">{st.label}</span>
-                        <span
-                          className={`px-1 py-0.2 text-[9px] font-mono uppercase rounded-[2px] ${
-                            st.id === "general"
-                              ? "bg-[#F2C14E]/25 text-[#28282E] dark:text-[#F2C14E]"
-                              : "bg-[#6B5B7B]/15 text-[#6B5B7B]"
-                          }`}
-                        >
-                          {st.badge}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">
-                        {st.description}
-                      </p>
-                    </div>
-                  </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-                </button>
-              );
-            })}
+      <div className="px-2.5 py-2 border-b border-[var(--border-subtle)] space-y-2">
+        {/* Main Sector Dropdown */}
+        <div ref={sectorRef} className="relative">
+          <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+            Business Sector
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => canSwitchStoreType && setSectorOpen((v) => !v)}
+            disabled={!canSwitchStoreType || switchingStoreType}
+            aria-expanded={sectorOpen}
+            aria-label="Select business sector"
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left transition-colors ${
+              canSwitchStoreType
+                ? "hover:border-[#6B5B7B] cursor-pointer"
+                : "opacity-85 cursor-default"
+            }`}
+          >
+            <span className="text-xs font-medium text-[var(--text-main)] truncate">
+              {activeSectorMeta.label}
+            </span>
+            {canSwitchStoreType && (
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                  sectorOpen ? "rotate-180" : ""
+                }`}
+              />
+            )}
+          </button>
+
+          {sectorOpen && canSwitchStoreType && (
+            <div className="absolute left-0 right-0 top-[calc(100%+2px)] z-50 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5">
+              {STORE_SECTORS.map((sec) => {
+                const isSelected = sec.id === activeSector;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => void handleSelectSector(sec.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] text-left text-xs font-medium transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                        : "text-[var(--text-main)] hover:bg-[#6B5B7B]/10 hover:text-[#6B5B7B]"
+                    }`}
+                  >
+                    <span className="truncate">{sec.label}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Store Type Dropdown */}
+        <div ref={storeTypeRef} className="relative">
+          <div className="text-[9px] font-mono font-bold uppercase tracking-wider text-[var(--text-muted)] mb-1">
+            Store Type
+          </div>
+          <button
+            type="button"
+            onClick={() => canSwitchStoreType && setStoreTypeOpen((v) => !v)}
+            disabled={!canSwitchStoreType || switchingStoreType}
+            aria-expanded={storeTypeOpen}
+            aria-label="Select store type"
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left transition-colors ${
+              canSwitchStoreType
+                ? "hover:border-[#6B5B7B] cursor-pointer"
+                : "opacity-85 cursor-default"
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <ActiveIcon className="w-3.5 h-3.5 text-[#6B5B7B] shrink-0" />
+              <span className="text-xs font-medium text-[var(--text-main)] truncate">
+                {activeStoreMeta.label}
+              </span>
+            </span>
+            {canSwitchStoreType && (
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                  storeTypeOpen ? "rotate-180" : ""
+                }`}
+              />
+            )}
+          </button>
+
+          {storeTypeOpen && canSwitchStoreType && (
+            <div className="absolute left-0 right-0 top-[calc(100%+2px)] z-50 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg p-1 space-y-0.5">
+              {visibleStoreTypes.map((st) => {
+                const Icon =
+                  st.id === "apparel"
+                    ? Shirt
+                    : st.id === "grocery"
+                      ? ShoppingBasket
+                      : st.id === "electronics"
+                        ? Smartphone
+                        : st.id === "hardware"
+                          ? Hammer
+                          : st.id === "jewellery"
+                            ? Gem
+                            : st.id === "bookstore"
+                              ? BookOpen
+                              : st.id === "restaurant"
+                                ? UtensilsCrossed
+                                : st.id === "pharmacy"
+                                  ? HeartPulse
+                                  : Store;
+                const isSelected = st.id === activeStoreType;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => void handleSelectStoreType(st.id)}
+                    className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-[2px] text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                        : "text-[var(--text-main)] hover:bg-[#6B5B7B]/10 hover:text-[#6B5B7B]"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Icon className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-medium truncate">{st.label}</span>
+                          <span
+                            className={`px-1 py-0.2 text-[9px] font-mono uppercase rounded-[2px] ${
+                              st.badge === "Active"
+                                ? "bg-[#F2C14E]/25 text-[#28282E] dark:text-[#F2C14E]"
+                                : "bg-[#6B5B7B]/15 text-[#6B5B7B]"
+                            }`}
+                          >
+                            {st.badge}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">
+                          {st.description}
+                        </p>
+                      </div>
+                    </div>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     );
   };

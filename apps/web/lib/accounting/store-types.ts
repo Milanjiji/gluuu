@@ -1,3 +1,5 @@
+export type StoreSector = "retail" | "food" | "healthcare";
+
 export type StoreType =
   | "general"
   | "apparel"
@@ -5,19 +7,34 @@ export type StoreType =
   | "electronics"
   | "hardware"
   | "jewellery"
-  | "bookstore";
+  | "bookstore"
+  | "restaurant"
+  | "pharmacy";
+
+export interface StoreSectorDefinition {
+  id: StoreSector;
+  label: string;
+}
 
 export interface StoreTypeDefinition {
   id: StoreType;
+  sector: StoreSector;
   label: string;
   shortLabel: string;
   description: string;
   badge: string;
 }
 
+export const STORE_SECTORS: readonly StoreSectorDefinition[] = [
+  { id: "retail", label: "Retail & Consumer" },
+  { id: "food", label: "Food & Hospitality" },
+  { id: "healthcare", label: "Healthcare & Pharmacy" },
+];
+
 export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   {
     id: "general",
+    sector: "retail",
     label: "General Store",
     shortLabel: "General",
     description: "Standard retail billing, stock & accounting",
@@ -25,6 +42,7 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "apparel",
+    sector: "retail",
     label: "Apparel & Footwear",
     shortLabel: "Apparel",
     description: "Size/color matrix, exchanges & fashion tags",
@@ -32,6 +50,7 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "grocery",
+    sector: "retail",
     label: "Grocery & Kirana",
     shortLabel: "Grocery",
     description: "Loose weights, MRP cap, batch/expiry & khata",
@@ -39,6 +58,7 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "electronics",
+    sector: "retail",
     label: "Electronics & Mobile",
     shortLabel: "Electronics",
     description: "IMEI/Serial tracking, warranty, repairs & trade-in",
@@ -46,6 +66,7 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "hardware",
+    sector: "retail",
     label: "Hardware & Building",
     shortLabel: "Hardware",
     description: "Box/sq.ft calculator, contractors & site dispatch",
@@ -53,6 +74,7 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "jewellery",
+    sector: "retail",
     label: "Jewellery & Gold",
     shortLabel: "Jewellery",
     description: "Gold rates, purity/HUID, making & old gold exchange",
@@ -60,9 +82,26 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
   },
   {
     id: "bookstore",
+    sector: "retail",
     label: "Bookstore & Gifts",
     shortLabel: "Bookstore",
     description: "ISBN/Author, gift wrap & gift vouchers",
+    badge: "Active",
+  },
+  {
+    id: "restaurant",
+    sector: "food",
+    label: "Cafe & Restaurant",
+    shortLabel: "Restaurant",
+    description: "Tables, KOT kitchen slips & dine-in/takeaway",
+    badge: "Active",
+  },
+  {
+    id: "pharmacy",
+    sector: "healthcare",
+    label: "Pharmacy & Medical",
+    shortLabel: "Pharmacy",
+    description: "Schedule H Rx log, FEFO batch/expiry & doctor bills",
     badge: "Active",
   },
 ];
@@ -74,6 +113,8 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "hardware") return "hardware";
   if (sector === "jewellery") return "jewellery";
   if (sector === "bookstore") return "bookstore";
+  if (sector === "restaurant" || sector === "food") return "restaurant";
+  if (sector === "pharmacy" || sector === "healthcare") return "pharmacy";
   return "general";
 }
 

@@ -70,6 +70,8 @@ interface AccountingItem {
   isbn_code?: string | null;
   book_author?: string | null;
   book_publisher?: string | null;
+  is_schedule_h?: boolean;
+  drug_composition?: string | null;
   reorder_level?: number | null;
   track_stock: boolean;
   stock_qty: number;
@@ -140,6 +142,8 @@ interface ItemFormState {
   isbn_code: string;
   book_author: string;
   book_publisher: string;
+  is_schedule_h: boolean;
+  drug_composition: string;
   reorder_level: string;
   track_stock: boolean;
   stock_qty: string;
@@ -177,6 +181,8 @@ const EMPTY_FORM: ItemFormState = {
   isbn_code: "",
   book_author: "",
   book_publisher: "",
+  is_schedule_h: false,
+  drug_composition: "",
   reorder_level: "",
   track_stock: false,
   stock_qty: "0",
@@ -249,6 +255,7 @@ export function ItemsManager() {
   const isHardware = storeType === "hardware";
   const isJewellery = storeType === "jewellery";
   const isBookstore = storeType === "bookstore";
+  const isPharmacy = storeType === "pharmacy";
   const canWrite = role === "owner" || role === "accountant";
   const canDelete = role === "owner";
 
@@ -531,6 +538,8 @@ export function ItemsManager() {
       isbn_code: item.isbn_code || "",
       book_author: item.book_author || "",
       book_publisher: item.book_publisher || "",
+      is_schedule_h: Boolean(item.is_schedule_h ?? false),
+      drug_composition: item.drug_composition || "",
       reorder_level: item.reorder_level !== undefined && item.reorder_level !== null ? String(item.reorder_level) : "",
       track_stock: Boolean(item.track_stock),
       stock_qty: String(item.stock_qty ?? 0),
@@ -712,6 +721,12 @@ export function ItemsManager() {
               isbn_code: form.isbn_code.trim() || null,
               book_author: form.book_author.trim() || null,
               book_publisher: form.book_publisher.trim() || null,
+            }
+          : {}),
+        ...(isPharmacy
+          ? {
+              is_schedule_h: form.is_schedule_h,
+              drug_composition: form.drug_composition.trim() || null,
             }
           : {}),
         ...(isApparel
@@ -1555,6 +1570,35 @@ export function ItemsManager() {
                     />
                     <span>Loose / Counter Quick-Tap Item (e.g. Onions, Loose Rice)</span>
                   </label>
+                </div>
+              )}
+
+              {isPharmacy && form.type === "product" && (
+                <div className="p-3 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2.5">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy &amp; Drug Details
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium">Composition / Salt</label>
+                      <input
+                        type="text"
+                        value={form.drug_composition}
+                        onChange={(e) => setForm({ ...form, drug_composition: e.target.value })}
+                        placeholder="e.g. Paracetamol 500mg"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-main)] cursor-pointer pt-4">
+                      <input
+                        type="checkbox"
+                        checked={form.is_schedule_h}
+                        onChange={(e) => setForm({ ...form, is_schedule_h: e.target.checked })}
+                        className="accent-[#6B5B7B]"
+                      />
+                      <span>Schedule H / Prescription Drug</span>
+                    </label>
+                  </div>
                 </div>
               )}
 

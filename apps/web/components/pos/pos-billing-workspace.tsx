@@ -113,6 +113,7 @@ interface CompletedSaleReceipt {
   siteAddress?: string | null;
   oldGoldSummary?: string | null;
   giftNote?: string | null;
+  rxSummary?: string | null;
   createdAt?: string;
   businessName?: string;
   isHistorical?: boolean;
@@ -126,6 +127,8 @@ export function PosBillingWorkspace() {
   const isHardware = storeType === "hardware";
   const isJewellery = storeType === "jewellery";
   const isBookstore = storeType === "bookstore";
+  const isRestaurant = storeType === "restaurant";
+  const isPharmacy = storeType === "pharmacy";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -150,6 +153,13 @@ export function PosBillingWorkspace() {
   const [giftNote, setGiftNote] = useState("");
   const [voucherCode, setVoucherCode] = useState("");
   const [voucherAmount, setVoucherAmount] = useState("");
+  const [orderType, setOrderType] = useState<"dine_in" | "takeaway" | "delivery">("dine_in");
+  const [tableName, setTableName] = useState("");
+  const [kitchenNote, setKitchenNote] = useState("");
+  const [sendingKot, setSendingKot] = useState(false);
+  const [doctorName, setDoctorName] = useState("");
+  const [patientName, setPatientName] = useState("");
+  const [prescriptionNo, setPrescriptionNo] = useState("");
   const [metalRates, setMetalRates] = useState<{
     gold24k: number | null;
     gold22k: number | null;
@@ -692,6 +702,9 @@ export function PosBillingWorkspace() {
           voucherCode: isBookstore && voucherCode.trim() ? voucherCode.trim() : null,
           voucherAmountRupees:
             isBookstore && voucherCode.trim() ? Math.max(0, Number(voucherAmount) || 0) : null,
+          doctorName: isPharmacy ? doctorName.trim() || null : undefined,
+          patientName: isPharmacy ? patientName.trim() || null : undefined,
+          prescriptionNumber: isPharmacy ? prescriptionNo.trim() || null : undefined,
           staffChangePocket: staffPocketPayload,
         }),
       });
@@ -721,6 +734,16 @@ export function PosBillingWorkspace() {
             ? `${oldGoldDesc.trim()} (${oldGoldWeight || 0}g ${oldGoldPurity}) -₹${oldGoldValue}`
             : null,
         giftNote: isBookstore && giftNote.trim() ? giftNote.trim() : null,
+        rxSummary:
+          isPharmacy && (doctorName.trim() || patientName.trim() || prescriptionNo.trim())
+            ? [
+                patientName.trim() ? `Patient: ${patientName.trim()}` : null,
+                doctorName.trim() ? `Dr: ${doctorName.trim()}` : null,
+                prescriptionNo.trim() ? `Rx: ${prescriptionNo.trim()}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : null,
         createdAt: new Date().toISOString(),
       });
       setPayOpen(false);
@@ -738,6 +761,9 @@ export function PosBillingWorkspace() {
       setGiftNote("");
       setVoucherCode("");
       setVoucherAmount("");
+      setDoctorName("");
+      setPatientName("");
+      setPrescriptionNo("");
       setSelectedCustomer(null);
       setDiscountStr("0");
       setChangeSource("drawer");
@@ -1401,6 +1427,67 @@ export function PosBillingWorkspace() {
             </div>
           </div>
 
+          {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
           {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
@@ -1568,7 +1655,12 @@ export function PosBillingWorkspace() {
                       ₹{item.sale_price_formatted}
                     </span>
                     <div className="flex items-center gap-1">
-                      {isGrocery && item.nearest_expiry_date && (() => {
+                      {isPharmacy && item.is_schedule_h && (
+                        <span className="px-1.5 py-0.5 text-[10px] rounded-[2px] bg-[#6B5B7B]/15 text-[#6B5B7B] font-semibold">
+                          Rx
+                        </span>
+                      )}
+                      {(isGrocery || isPharmacy) && item.nearest_expiry_date && (() => {
                         const target = new Date(`${item.nearest_expiry_date.slice(0, 10)}T00:00:00`);
                         const today = new Date();
                         today.setHours(0, 0, 0, 0);
@@ -1875,6 +1967,37 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isPharmacy && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy: Patient &amp; Doctor Rx
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Patient Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => setDoctorName(e.target.value)}
+                      placeholder="Doctor Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={prescriptionNo}
+                      onChange={(e) => setPrescriptionNo(e.target.value)}
+                      placeholder="Rx / Prescription #"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isBookstore && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -1956,7 +2079,68 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isJewellery && metalRates && (
+              {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
+          {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
                 Today&apos;s Rates (/g):
@@ -2110,6 +2294,37 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
+              {isPharmacy && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy: Patient &amp; Doctor Rx
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Patient Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => setDoctorName(e.target.value)}
+                      placeholder="Doctor Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={prescriptionNo}
+                      onChange={(e) => setPrescriptionNo(e.target.value)}
+                      placeholder="Rx / Prescription #"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isBookstore && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -2191,7 +2406,68 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isJewellery && metalRates && (
+              {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
+          {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
                 Today&apos;s Rates (/g):
@@ -2628,7 +2904,38 @@ export function PosBillingWorkspace() {
                       </span>
                       <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
                     </div>
-                    {isBookstore && (
+                    {isPharmacy && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy: Patient &amp; Doctor Rx
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Patient Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => setDoctorName(e.target.value)}
+                      placeholder="Doctor Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={prescriptionNo}
+                      onChange={(e) => setPrescriptionNo(e.target.value)}
+                      placeholder="Rx / Prescription #"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isBookstore && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Bookstore: Gift Wrap &amp; Voucher
@@ -2709,7 +3016,68 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isJewellery && metalRates && (
+              {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
+          {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
                 Today&apos;s Rates (/g):
@@ -2802,7 +3170,43 @@ export function PosBillingWorkspace() {
                     Gift Note: {receipt.giftNote}
                   </div>
                 )}
-                {isBookstore && (
+                {isPharmacy && receipt.rxSummary && (
+                  <div className="text-[10px] text-[#6B5B7B] text-center pt-0.5">
+                    {receipt.rxSummary}
+                  </div>
+                )}
+                {isPharmacy && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy: Patient &amp; Doctor Rx
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Patient Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => setDoctorName(e.target.value)}
+                      placeholder="Doctor Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={prescriptionNo}
+                      onChange={(e) => setPrescriptionNo(e.target.value)}
+                      placeholder="Rx / Prescription #"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isBookstore && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Bookstore: Gift Wrap &amp; Voucher
@@ -2883,7 +3287,68 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isJewellery && metalRates && (
+              {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
+          {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
                 Today&apos;s Rates (/g):
@@ -3037,6 +3502,37 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
+              {isPharmacy && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                    Pharmacy: Patient &amp; Doctor Rx
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Patient Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => setDoctorName(e.target.value)}
+                      placeholder="Doctor Name"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={prescriptionNo}
+                      onChange={(e) => setPrescriptionNo(e.target.value)}
+                      placeholder="Rx / Prescription #"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isBookstore && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -3118,7 +3614,68 @@ export function PosBillingWorkspace() {
                 </div>
               )}
 
-              {isJewellery && metalRates && (
+              {isRestaurant && (
+            <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={orderType}
+                  onChange={(e) => setOrderType(e.target.value as "dine_in" | "takeaway" | "delivery")}
+                  className="px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                >
+                  <option value="dine_in">Dine-In</option>
+                  <option value="takeaway">Takeaway</option>
+                  <option value="delivery">Delivery</option>
+                </select>
+                <input
+                  type="text"
+                  value={tableName}
+                  onChange={(e) => setTableName(e.target.value)}
+                  placeholder="Table # (e.g. T4)"
+                  className="w-28 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+                <input
+                  type="text"
+                  value={kitchenNote}
+                  onChange={(e) => setKitchenNote(e.target.value)}
+                  placeholder="Kitchen note (e.g. No onion)"
+                  className="w-40 px-2 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={cart.length === 0 || sendingKot}
+                onClick={async () => {
+                  if (cart.length === 0) return;
+                  setSendingKot(true);
+                  try {
+                    const summary = cart.map((c) => `${c.quantity}× ${c.item.name}`).join(", ");
+                    const res = await fetch("/api/accounting/restaurant/kots", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        orderType,
+                        tableName: tableName.trim() || null,
+                        itemsSummary: summary,
+                        notes: kitchenNote.trim() || null,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (res.ok && d.kot) {
+                      showToast(`Sent ${d.kot.kot_number} to Kitchen!`);
+                      setKitchenNote("");
+                    }
+                  } finally {
+                    setSendingKot(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-[2px] bg-[#6B5B7B] text-white hover:bg-[#8E7D9F] disabled:opacity-40 cursor-pointer"
+              >
+                {sendingKot ? "Sending…" : "Send KOT"}
+              </button>
+            </div>
+          )}
+
+          {isJewellery && metalRates && (
             <div className="p-2.5 rounded-[2px] border border-[#F2C14E]/50 bg-[#F2C14E]/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="font-bold uppercase text-[11px] text-[#28282E] dark:text-[#F2C14E]">
                 Today&apos;s Rates (/g):

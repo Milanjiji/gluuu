@@ -59,6 +59,8 @@ const createItemSchema = z.object({
   isbn_code: z.string().trim().max(40).nullable().optional(),
   book_author: z.string().trim().max(120).nullable().optional(),
   book_publisher: z.string().trim().max(120).nullable().optional(),
+  is_schedule_h: z.boolean().optional().default(false),
+  drug_composition: z.string().trim().max(200).nullable().optional(),
 });
 
 export async function GET(request: Request) {

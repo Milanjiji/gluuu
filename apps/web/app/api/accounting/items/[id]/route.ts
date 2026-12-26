@@ -65,6 +65,8 @@ const updateItemSchema = z
     isbn_code: z.string().trim().max(40).nullable().optional(),
     book_author: z.string().trim().max(120).nullable().optional(),
     book_publisher: z.string().trim().max(120).nullable().optional(),
+    is_schedule_h: z.boolean().optional(),
+    drug_composition: z.string().trim().max(200).nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, {
     message: "At least one field is required to update",

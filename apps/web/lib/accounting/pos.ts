@@ -68,6 +68,8 @@ export interface PosItemSummary {
   isbn_code?: string | null;
   book_author?: string | null;
   book_publisher?: string | null;
+  is_schedule_h?: boolean;
+  drug_composition?: string | null;
 }
 
 export interface PosSaleLineInput {
@@ -108,6 +110,9 @@ export interface CompletePosSaleInput {
   } | null;
   voucherCode?: string | null;
   voucherAmountRupees?: number | null;
+  doctorName?: string | null;
+  patientName?: string | null;
+  prescriptionNumber?: string | null;
   staffChangePocket?: {
     amountPaise: number;
     staffName?: string | null;
@@ -610,9 +615,10 @@ export async function completePosSale(params: {
       jewellery_purity: string | null;
       net_weight_grams: string | number | null;
       making_charge_per_gram: string | number | null;
+      is_schedule_h: boolean;
     }>(
       `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months,
-              jewellery_purity, net_weight_grams, making_charge_per_gram
+              jewellery_purity, net_weight_grams, making_charge_per_gram, is_schedule_h
        FROM accounting_items
        WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
       [itemIds, userId]
@@ -634,6 +640,14 @@ export async function completePosSale(params: {
       }
       if (!item.is_active) {
         throw new PosError(`Item "${item.name}" is inactive.`, 400);
+      }
+      if (settings?.business_sector === "pharmacy" && item.is_schedule_h) {
+        if (!input.patientName?.trim() || !input.doctorName?.trim()) {
+          throw new PosError(
+            `Patient Name and Doctor Name are required for Schedule H drug "${item.name}".`,
+            400
+          );
+        }
       }
       const serverPricePaise = toPaise(item.sale_price);
       let liveJewelleryPaise: number | null = null;
@@ -876,6 +890,22 @@ export async function completePosSale(params: {
         [contractor, input.contractorCommissionPct ?? 0, invResult.invoice.id]
       );
     }
+    if (
+      settings?.business_sector === "pharmacy" &&
+      (input.doctorName?.trim() || input.patientName?.trim() || input.prescriptionNumber?.trim())
+    ) {
+      await client.query(
+        `UPDATE accounting_invoices
+         SET doctor_name = $1, patient_name = $2, prescription_number = $3
+         WHERE id = $4`,
+        [
+          input.doctorName?.trim() || null,
+          input.patientName?.trim() || null,
+          input.prescriptionNumber?.trim() || null,
+          invResult.invoice.id,
+        ]
+      );
+    }
     if (input.siteDelivery && input.siteDelivery.siteAddress.trim()) {
       const cntRes = await client.query<{ cnt: string | number }>(
         `SELECT COUNT(*)::int AS cnt FROM accounting_hardware_dispatches WHERE user_id = $1`,
@@ -949,8 +979,8 @@ export async function completePosSale(params: {
       );
     }
 
-    // 1c. FEFO batch deduction for Grocery mode
-    if (settings?.business_sector === "grocery") {
+    // 1c. FEFO batch deduction for Grocery & Pharmacy modes
+    if (settings?.business_sector === "grocery" || settings?.business_sector === "pharmacy") {
       for (const reqLine of input.lines) {
         let remainingToDeduct = reqLine.quantity;
         const batchRows = await client.query<{ id: string; qty_remaining: string | number }>(
@@ -1398,7 +1428,7 @@ export async function lookupPosItems(
     idx++;
   } else if (q) {
     conds.push(
-      `(name ILIKE $${idx} OR barcode = $${idx + 1} OR COALESCE(sku, '') ILIKE $${idx} OR COALESCE(isbn_code, '') ILIKE $${idx} OR COALESCE(book_author, '') ILIKE $${idx})`
+      `(name ILIKE $${idx} OR barcode = $${idx + 1} OR COALESCE(sku, '') ILIKE $${idx} OR COALESCE(isbn_code, '') ILIKE $${idx} OR COALESCE(book_author, '') ILIKE $${idx} OR COALESCE(drug_composition, '') ILIKE $${idx})`
     );
     params.push(`%${q}%`, q);
     idx += 2;
@@ -1438,8 +1468,10 @@ export async function lookupPosItems(
     isbn_code: string | null;
     book_author: string | null;
     book_publisher: string | null;
+    is_schedule_h: boolean;
+    drug_composition: string | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code, isbn_code, book_author, book_publisher,
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months, coverage_sqft_per_unit, jewellery_purity, net_weight_grams, making_charge_per_gram, huid_code, isbn_code, book_author, book_publisher, is_schedule_h, drug_composition,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1496,6 +1528,8 @@ export async function lookupPosItems(
       isbn_code: r.isbn_code ?? null,
       book_author: r.book_author ?? null,
       book_publisher: r.book_publisher ?? null,
+      is_schedule_h: Boolean(r.is_schedule_h ?? false),
+      drug_composition: r.drug_composition ?? null,
     };
   });
 }
