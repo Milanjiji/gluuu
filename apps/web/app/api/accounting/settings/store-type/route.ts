@@ -16,6 +16,7 @@ const storeTypeSchema = z.object({
     "bookstore",
     "restaurant",
     "pharmacy",
+    "services",
   ]),
 });
 

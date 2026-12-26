@@ -1,4 +1,4 @@
-export type StoreSector = "retail" | "food" | "healthcare";
+export type StoreSector = "retail" | "food" | "healthcare" | "services";
 
 export type StoreType =
   | "general"
@@ -9,7 +9,8 @@ export type StoreType =
   | "jewellery"
   | "bookstore"
   | "restaurant"
-  | "pharmacy";
+  | "pharmacy"
+  | "services";
 
 export interface StoreSectorDefinition {
   id: StoreSector;
@@ -29,6 +30,7 @@ export const STORE_SECTORS: readonly StoreSectorDefinition[] = [
   { id: "retail", label: "Retail & Consumer" },
   { id: "food", label: "Food & Hospitality" },
   { id: "healthcare", label: "Healthcare & Pharmacy" },
+  { id: "services", label: "Services & Salons" },
 ];
 
 export const STORE_TYPES: readonly StoreTypeDefinition[] = [
@@ -104,6 +106,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     description: "Schedule H Rx log, FEFO batch/expiry & doctor bills",
     badge: "Active",
   },
+  {
+    id: "services",
+    sector: "services",
+    label: "Salons, Agencies & Repair",
+    shortLabel: "Services",
+    description: "Appointments, job cards & staff revenue tracking",
+    badge: "Active",
+  },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
@@ -115,6 +125,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "bookstore") return "bookstore";
   if (sector === "restaurant" || sector === "food") return "restaurant";
   if (sector === "pharmacy" || sector === "healthcare") return "pharmacy";
+  if (sector === "services") return "services";
   return "general";
 }
 

@@ -129,6 +129,7 @@ export function PosBillingWorkspace() {
   const isBookstore = storeType === "bookstore";
   const isRestaurant = storeType === "restaurant";
   const isPharmacy = storeType === "pharmacy";
+  const isServices = storeType === "services";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
@@ -674,7 +675,7 @@ export function PosBillingWorkspace() {
           payments: parsedTenders.tenders,
           idempotencyKey,
           overrideMpin: hasOverride ? verifiedMpin : undefined,
-          salespersonName: isApparel ? salespersonName.trim() || null : undefined,
+          salespersonName: isApparel || isServices ? salespersonName.trim() || null : undefined,
           contractorName: isHardware ? contractorName.trim() || null : undefined,
           contractorCommissionPct:
             isHardware && contractorName.trim() ? Number(contractorCommPct) || 0 : undefined,
@@ -1967,6 +1968,21 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isServices && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[#6B5B7B]">
+                    Assigned Staff / Stylist / Technician (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={salespersonName}
+                    onChange={(e) => setSalespersonName(e.target.value)}
+                    placeholder="e.g. Priya / Technician 1"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+              )}
+
               {isPharmacy && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
@@ -2291,6 +2307,21 @@ export function PosBillingWorkspace() {
                       className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                     />
                   </div>
+                </div>
+              )}
+
+              {isServices && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[#6B5B7B]">
+                    Assigned Staff / Stylist / Technician (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={salespersonName}
+                    onChange={(e) => setSalespersonName(e.target.value)}
+                    placeholder="e.g. Priya / Technician 1"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
                 </div>
               )}
 
@@ -2904,7 +2935,22 @@ export function PosBillingWorkspace() {
                       </span>
                       <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
                     </div>
-                    {isPharmacy && (
+                    {isServices && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[#6B5B7B]">
+                    Assigned Staff / Stylist / Technician (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={salespersonName}
+                    onChange={(e) => setSalespersonName(e.target.value)}
+                    placeholder="e.g. Priya / Technician 1"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+              )}
+
+              {isPharmacy && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Pharmacy: Patient &amp; Doctor Rx
@@ -3175,7 +3221,22 @@ export function PosBillingWorkspace() {
                     {receipt.rxSummary}
                   </div>
                 )}
-                {isPharmacy && (
+                {isServices && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[#6B5B7B]">
+                    Assigned Staff / Stylist / Technician (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={salespersonName}
+                    onChange={(e) => setSalespersonName(e.target.value)}
+                    placeholder="e.g. Priya / Technician 1"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
+                </div>
+              )}
+
+              {isPharmacy && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
                     Pharmacy: Patient &amp; Doctor Rx
@@ -3499,6 +3560,21 @@ export function PosBillingWorkspace() {
                       className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                     />
                   </div>
+                </div>
+              )}
+
+              {isServices && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[#6B5B7B]">
+                    Assigned Staff / Stylist / Technician (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={salespersonName}
+                    onChange={(e) => setSalespersonName(e.target.value)}
+                    placeholder="e.g. Priya / Technician 1"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                  />
                 </div>
               )}
 
