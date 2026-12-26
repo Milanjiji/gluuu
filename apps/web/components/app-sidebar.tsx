@@ -22,6 +22,7 @@ import {
   Check,
   Shirt,
   ShoppingBasket,
+  Smartphone,
 } from "lucide-react";
 
 import {
@@ -248,10 +249,15 @@ export default function AppSidebar() {
     activeStoreType === "grocery"
       ? [{ href: "/grocery", label: "Grocery Hub", icon: ShoppingBasket }]
       : [];
+  const electronicsNav: NavItem[] =
+    activeStoreType === "electronics"
+      ? [{ href: "/electronics", label: "Electronics Hub", icon: Smartphone }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
     ...groceryNav,
+    ...electronicsNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -273,7 +279,9 @@ export default function AppSidebar() {
         ? Shirt
         : activeStoreType === "grocery"
           ? ShoppingBasket
-          : Store;
+          : activeStoreType === "electronics"
+            ? Smartphone
+            : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -333,7 +341,9 @@ export default function AppSidebar() {
                   ? Shirt
                   : st.id === "grocery"
                     ? ShoppingBasket
-                    : Store;
+                    : st.id === "electronics"
+                      ? Smartphone
+                      : Store;
               const isSelected = st.id === activeStoreType;
               return (
                 <button

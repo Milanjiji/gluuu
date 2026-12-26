@@ -58,12 +58,15 @@ export interface PosItemSummary {
   pack_unit?: string | null;
   pack_size?: number | null;
   nearest_expiry_date?: string | null;
+  requires_serial?: boolean;
+  warranty_months?: number | null;
 }
 
 export interface PosSaleLineInput {
   itemId: string;
   quantity: number;
   unitPricePaise?: number | null;
+  serialNumbers?: string[];
 }
 
 export interface CompletePosSaleInput {
@@ -78,6 +81,11 @@ export interface CompletePosSaleInput {
   idempotencyKey?: string | null;
   overrideMpin?: string | null;
   salespersonName?: string | null;
+  tradeIn?: {
+    deviceName: string;
+    serialOrImei?: string | null;
+    valueRupees: number;
+  } | null;
   staffChangePocket?: {
     amountPaise: number;
     staffName?: string | null;
@@ -570,8 +578,10 @@ export async function completePosSale(params: {
       gst_rate: string | number;
       hsn_code: string | null;
       is_active: boolean;
+      requires_serial: boolean;
+      warranty_months: number | null;
     }>(
-      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active
+      `SELECT id, name, sale_price, mrp, gst_rate, hsn_code, is_active, requires_serial, warranty_months
        FROM accounting_items
        WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL`,
       [itemIds, userId]
@@ -677,8 +687,20 @@ export async function completePosSale(params: {
     if (customerStateCode === null) customerStateCode = posCode;
     const isInterState = Boolean(bizCode && posCode && bizCode !== posCode);
 
-    const discount = input.discount ?? 0;
-    const discountType = input.discountType ?? "flat";
+    const discount =
+      settings?.business_sector === "electronics" &&
+      input.tradeIn &&
+      input.tradeIn.deviceName.trim() &&
+      input.tradeIn.valueRupees > 0
+        ? Math.max(input.discount ?? 0, input.tradeIn.valueRupees)
+        : (input.discount ?? 0);
+    const discountType =
+      settings?.business_sector === "electronics" &&
+      input.tradeIn &&
+      input.tradeIn.deviceName.trim() &&
+      input.tradeIn.valueRupees > 0
+        ? "flat"
+        : (input.discountType ?? "flat");
 
     const computedPreview = computeInvoicePaise({
       items: invoiceItemsInput,
@@ -855,6 +877,58 @@ export async function completePosSale(params: {
           remainingToDeduct = Number((remainingToDeduct - take).toFixed(3));
         }
       }
+    }
+
+    // 1d. Electronics IMEI / Serial assignment + Warranty + Trade-In
+    for (const reqLine of input.lines) {
+      const itemMeta = itemMap.get(reqLine.itemId);
+      const cleanSerials = Array.from(
+        new Set((reqLine.serialNumbers ?? []).map((s) => s.trim()).filter(Boolean))
+      );
+      if (settings?.business_sector === "electronics" && itemMeta?.requires_serial) {
+        if (!Number.isInteger(reqLine.quantity) || cleanSerials.length !== reqLine.quantity) {
+          throw new PosError(
+            `Enter ${reqLine.quantity} unique IMEI / Serial number(s) for "${itemMeta.name}".`,
+            400
+          );
+        }
+      }
+      if (cleanSerials.length === 0) continue;
+      const warrantyMonths = itemMeta?.warranty_months ?? null;
+      for (const cleanSn of cleanSerials) {
+        const upd = await client.query(
+          `UPDATE accounting_item_serials
+           SET status = 'sold',
+               invoice_id = $1,
+               sold_at = now(),
+               warranty_expires_at = CASE
+                 WHEN $4::int IS NOT NULL AND $4::int > 0
+                 THEN ($5::date + ($4::int * INTERVAL '1 month'))::date
+                 ELSE NULL
+               END
+           WHERE user_id = $2 AND item_id = $3 AND lower(serial_number) = lower($6) AND status = 'in_stock'
+           RETURNING id`,
+          [invResult.invoice.id, userId, reqLine.itemId, warrantyMonths, issueDate, cleanSn]
+        );
+        if (upd.rowCount === 0) {
+          throw new PosError(`IMEI / Serial "${cleanSn}" is not available in stock.`, 400);
+        }
+      }
+    }
+
+    if (input.tradeIn && input.tradeIn.deviceName.trim() && input.tradeIn.valueRupees >= 0) {
+      await client.query(
+        `INSERT INTO accounting_electronics_trade_ins
+           (user_id, invoice_id, device_name, serial_or_imei, trade_in_value)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          userId,
+          invResult.invoice.id,
+          input.tradeIn.deviceName.trim(),
+          input.tradeIn.serialOrImei?.trim() || null,
+          input.tradeIn.valueRupees,
+        ]
+      );
     }
 
     // 2. Record each applied tender via shared createPaymentInTx
@@ -1110,6 +1184,12 @@ export async function voidPosSale(params: {
         [invoiceId, userId]
       );
     }
+    await client.query(
+      `UPDATE accounting_item_serials
+       SET status = 'in_stock', invoice_id = NULL, sold_at = NULL, warranty_expires_at = NULL
+       WHERE invoice_id = $1 AND user_id = $2`,
+      [invoiceId, userId]
+    );
     const paysRes = await client.query<{ id: string }>(
       `SELECT id FROM accounting_payments
        WHERE invoice_id = $1 AND user_id = $2 AND deleted_at IS NULL
@@ -1195,8 +1275,10 @@ export async function lookupPosItems(
     pack_unit: string | null;
     pack_size: string | number | null;
     nearest_expiry_date: string | null;
+    requires_serial: boolean;
+    warranty_months: number | null;
   }>(
-    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size,
+    `SELECT id, name, unit, sale_price, gst_rate, barcode, sku, bin_location, track_stock, stock_qty, image_url, mrp, apparel_brand, apparel_season, is_loose_item, pack_unit, pack_size, requires_serial, warranty_months,
             (SELECT MIN(b.expiry_date)::text
              FROM accounting_item_batches b
              WHERE b.user_id = accounting_items.user_id
@@ -1234,6 +1316,8 @@ export async function lookupPosItems(
       pack_unit: r.pack_unit ?? null,
       pack_size: r.pack_size !== null && r.pack_size !== undefined ? Number(r.pack_size) : null,
       nearest_expiry_date: r.nearest_expiry_date ?? null,
+      requires_serial: Boolean(r.requires_serial ?? false),
+      warranty_months: r.warranty_months !== null && r.warranty_months !== undefined ? Number(r.warranty_months) : null,
     };
   });
 }

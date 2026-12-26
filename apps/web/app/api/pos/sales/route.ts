@@ -16,6 +16,7 @@ const completeSaleSchema = z.object({
         itemId: z.string().uuid("Invalid itemId"),
         quantity: z.number().finite().min(POS_MIN_QTY).max(POS_MAX_QTY),
         unitPricePaise: z.number().int().min(0).nullable().optional(),
+        serialNumbers: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
       })
     )
     .min(1, "At least one item is required")
@@ -37,6 +38,14 @@ const completeSaleSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(128).nullable().optional(),
   overrideMpin: z.string().trim().regex(/^\d{4}$/).nullable().optional(),
   salespersonName: z.string().trim().max(80).nullable().optional(),
+  tradeIn: z
+    .object({
+      deviceName: z.string().trim().min(1).max(160),
+      serialOrImei: z.string().trim().max(80).nullable().optional(),
+      valueRupees: z.number().min(0).max(1000000),
+    })
+    .nullable()
+    .optional(),
   staffChangePocket: z
     .object({
       amountPaise: z.number().int().positive("Staff change amount must be positive"),

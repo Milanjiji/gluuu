@@ -50,6 +50,8 @@ export interface CreateItemInput {
   is_loose_item?: boolean;
   pack_unit?: string | null;
   pack_size?: number | string | null;
+  requires_serial?: boolean;
+  warranty_months?: number | string | null;
 }
 
 export interface UpdateItemInput {
@@ -87,6 +89,8 @@ export interface UpdateItemInput {
   is_loose_item?: boolean;
   pack_unit?: string | null;
   pack_size?: number | string | null;
+  requires_serial?: boolean;
+  warranty_months?: number | string | null;
 }
 
 const MAX_ITEM_IMAGES = 5;
@@ -260,6 +264,11 @@ export async function createAccountingItemInTx(
     throw new ItemError("Pack size must be greater than 0", 400);
   }
 
+  const warrantyMonthsNum =
+    d.warranty_months !== undefined && d.warranty_months !== null && String(d.warranty_months).trim() !== ""
+      ? Math.max(0, Math.floor(Number(d.warranty_months)))
+      : null;
+
   const isVariantParent = d.is_variant_parent === true;
   const trackStock = isVariantParent ? false : (d.track_stock ?? false);
   const variantOptionsJson = d.variant_options ? JSON.stringify(d.variant_options) : null;
@@ -271,9 +280,9 @@ export async function createAccountingItemInTx(
        image_url, image_urls, shop_description, show_in_store, store_sort,
        is_variant_parent, parent_item_id, variant_options,
        mrp, apparel_brand, apparel_season, apparel_gender, apparel_fabric, apparel_style_code,
-       is_loose_item, pack_unit, pack_size
+       is_loose_item, pack_unit, pack_size, requires_serial, warranty_months
      )
-     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric)
+     VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13, $14, $15, 0, $16, $17, $18, $19::text[], $20, $21, $22, $23, $24, $25::jsonb, $26::numeric, $27, $28, $29, $30, $31, $32, $33, $34::numeric, $35, $36::int)
      RETURNING *`,
     [
       userId,
@@ -310,6 +319,8 @@ export async function createAccountingItemInTx(
       Boolean(d.is_loose_item ?? false),
       d.pack_unit?.trim() || null,
       packSizeNum,
+      Boolean(d.requires_serial ?? false),
+      warrantyMonthsNum,
     ]
   );
   const created = res.rows[0];
@@ -645,6 +656,14 @@ export async function updateAccountingItemInTx(
         throw new ItemError("Pack size must be greater than 0", 400);
       }
       pushField("pack_size", psVal, "::numeric");
+    }
+    if (d.requires_serial !== undefined) pushField("requires_serial", Boolean(d.requires_serial));
+    if (d.warranty_months !== undefined) {
+      const wmVal =
+        d.warranty_months === null || String(d.warranty_months).trim() === ""
+          ? null
+          : Math.max(0, Math.floor(Number(d.warranty_months)));
+      pushField("warranty_months", wmVal, "::int");
     }
   } catch (err: unknown) {
     if (err instanceof ItemError) throw err;

@@ -154,6 +154,11 @@ export function serializeItem(row: Record<string, unknown>) {
       row.pack_size !== null && row.pack_size !== undefined
         ? Number(row.pack_size)
         : null,
+    requires_serial: Boolean(row.requires_serial ?? false),
+    warranty_months:
+      row.warranty_months !== null && row.warranty_months !== undefined
+        ? Number(row.warranty_months)
+        : null,
     is_active: Boolean(row.is_active ?? true),
     image_urls: Array.isArray(row.image_urls)
       ? row.image_urls

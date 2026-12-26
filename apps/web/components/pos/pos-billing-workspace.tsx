@@ -98,7 +98,14 @@ interface CompletedSaleReceipt {
   payments: Array<{ id: string; method: string; amount_paise: number }>;
   changeDuePaise: number;
   warnings: Array<{ item_id: string; item_name: string; available: number; requested: number; message: string }>;
-  linesSnapshot: Array<{ name: string; quantity: number; unitPricePaise: number }>;
+  linesSnapshot: Array<{
+    name: string;
+    quantity: number;
+    unitPricePaise: number;
+    mrpPaise?: number | null;
+    serials?: string[];
+    warrantyMonths?: number | null;
+  }>;
   customerPhone: string | null;
   customerName?: string | null;
   createdAt?: string;
@@ -110,10 +117,18 @@ export function PosBillingWorkspace() {
   const { role, storeType, fssaiNumber } = useActiveBusinessRole();
   const isApparel = storeType === "apparel";
   const isGrocery = storeType === "grocery";
+  const isElectronics = storeType === "electronics";
   const canBilling = role === "owner" || role === "accountant" || role === "cashier";
   const canDiscountOrPrice = role === "owner" || role === "accountant";
 
   const [salespersonName, setSalespersonName] = useState("");
+  const [serialMap, setSerialMap] = useState<Record<string, string>>({});
+  const [availableSerials, setAvailableSerials] = useState<
+    Array<{ id: string; item_id: string; serial_number: string }>
+  >([]);
+  const [tradeInDevice, setTradeInDevice] = useState("");
+  const [tradeInSerial, setTradeInSerial] = useState("");
+  const [tradeInValue, setTradeInValue] = useState("");
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [exReturnedId, setExReturnedId] = useState("");
   const [exReplacementId, setExReplacementId] = useState("");
@@ -537,6 +552,12 @@ export function PosBillingWorkspace() {
       name: c.item.name,
       quantity: c.quantity,
       unitPricePaise: c.unitPricePaise,
+      mrpPaise: c.item.mrp_paise ?? null,
+      serials: (serialMap[c.item.id] || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      warrantyMonths: c.item.warranty_months ?? null,
     }));
     try {
       const hasOverride = cart.some((c) => c.unitPricePaise !== c.item.sale_price_paise);
@@ -556,14 +577,29 @@ export function PosBillingWorkspace() {
             itemId: c.item.id,
             quantity: c.quantity,
             unitPricePaise: c.unitPricePaise,
+            serialNumbers: (serialMap[c.item.id] || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean),
           })),
-          discount: canDiscountOrPrice ? Math.max(0, Number(discountStr) || 0) : 0,
+          discount:
+            canDiscountOrPrice || (isElectronics && tradeInDevice.trim() && Number(tradeInValue) > 0)
+              ? Math.max(0, Number(discountStr) || 0)
+              : 0,
           discountType,
           customerContactId: selectedCustomer?.id ?? null,
           payments: parsedTenders.tenders,
           idempotencyKey,
           overrideMpin: hasOverride ? verifiedMpin : undefined,
           salespersonName: isApparel ? salespersonName.trim() || null : undefined,
+          tradeIn:
+            isElectronics && tradeInDevice.trim()
+              ? {
+                  deviceName: tradeInDevice.trim(),
+                  serialOrImei: tradeInSerial.trim() || null,
+                  valueRupees: Math.max(0, Number(tradeInValue) || 0),
+                }
+              : null,
           staffChangePocket: staffPocketPayload,
         }),
       });
@@ -590,6 +626,10 @@ export function PosBillingWorkspace() {
       });
       setPayOpen(false);
       setCart([]);
+      setSerialMap({});
+      setTradeInDevice("");
+      setTradeInSerial("");
+      setTradeInValue("");
       setSelectedCustomer(null);
       setDiscountStr("0");
       setChangeSource("drawer");
@@ -1650,6 +1690,103 @@ export function PosBillingWorkspace() {
 
             {/* Tenders */}
             <div className="space-y-2.5">
+              {isElectronics && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                      Electronics: IMEI / Serial &amp; Trade-In
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void fetch("/api/accounting/electronics/serials?status=in_stock", {
+                          cache: "no-store",
+                        })
+                          .then((r) => (r.ok ? r.json() : null))
+                          .then((d) => {
+                            if (d?.serials) setAvailableSerials(d.serials);
+                          });
+                      }}
+                      className="text-[10px] text-[#6B5B7B] hover:underline cursor-pointer"
+                    >
+                      Load in-stock IMEIs
+                    </button>
+                  </div>
+                  {cart.map((c) => {
+                    const itemSerials = availableSerials.filter((s) => s.item_id === c.item.id);
+                    return (
+                      <div key={c.item.id} className="space-y-1">
+                        <label className="block text-[11px] font-medium">
+                          {c.item.name} — IMEI / Serial # {c.item.requires_serial ? "*" : "(optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          value={serialMap[c.item.id] ?? ""}
+                          onChange={(e) =>
+                            setSerialMap((prev) => ({ ...prev, [c.item.id]: e.target.value }))
+                          }
+                          placeholder="Enter IMEI / Serial # (comma-separated if qty > 1)"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                        />
+                        {itemSerials.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {itemSerials.slice(0, 8).map((sn) => (
+                              <button
+                                key={sn.id}
+                                type="button"
+                                onClick={() => {
+                                  const existing = (serialMap[c.item.id] || "")
+                                    .split(",")
+                                    .map((x) => x.trim())
+                                    .filter(Boolean);
+                                  if (!existing.includes(sn.serial_number)) {
+                                    setSerialMap((prev) => ({
+                                      ...prev,
+                                      [c.item.id]: [...existing, sn.serial_number].join(", "),
+                                    }));
+                                  }
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-mono rounded-[2px] border border-[#6B5B7B]/40 bg-[var(--bg-surface)] text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white cursor-pointer"
+                              >
+                                + {sn.serial_number}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="pt-2 border-t border-[var(--border-subtle)]/60 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={tradeInDevice}
+                      onChange={(e) => setTradeInDevice(e.target.value)}
+                      placeholder="Trade-In Old Device"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={tradeInSerial}
+                      onChange={(e) => setTradeInSerial(e.target.value)}
+                      placeholder="Old IMEI / Serial"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={tradeInValue}
+                      onChange={(e) => {
+                        setTradeInValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Trade-In ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
               {isGrocery && (
                 <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 flex items-center justify-between gap-2">
                   <div className="text-[11px] text-[var(--text-main)]">
@@ -2015,11 +2152,20 @@ export function PosBillingWorkspace() {
               </div>
               <div className="space-y-1 border-b border-dashed border-[#E3E0E8] pb-2">
                 {receipt.linesSnapshot.map((l, i) => (
-                  <div key={i} className="flex justify-between gap-2">
-                    <span className="truncate">
-                      {l.name} × {l.quantity}
-                    </span>
-                    <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
+                  <div key={i} className="space-y-0.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="truncate">
+                        {l.name} × {l.quantity}
+                      </span>
+                      <span>₹{fromPaise(Math.round(l.unitPricePaise * l.quantity))}</span>
+                    </div>
+                    {isElectronics && ((l.serials && l.serials.length > 0) || (l.warrantyMonths && l.warrantyMonths > 0)) && (
+                      <div className="text-[10px] text-[#555562]">
+                        {l.serials && l.serials.length > 0 ? `IMEI/SN: ${l.serials.join(", ")}` : ""}
+                        {l.serials && l.serials.length > 0 && l.warrantyMonths ? " · " : ""}
+                        {l.warrantyMonths ? `Warranty: ${l.warrantyMonths} mo` : ""}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2036,11 +2182,109 @@ export function PosBillingWorkspace() {
                   <span>Total</span>
                   <span>₹{fromPaise(receipt.invoice.total_paise)}</span>
                 </div>
-                {isGrocery && (() => {
+                {isElectronics && (
+                <div className="p-2.5 rounded-[2px] border border-[#6B5B7B]/30 bg-[#6B5B7B]/5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6B5B7B]">
+                      Electronics: IMEI / Serial &amp; Trade-In
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void fetch("/api/accounting/electronics/serials?status=in_stock", {
+                          cache: "no-store",
+                        })
+                          .then((r) => (r.ok ? r.json() : null))
+                          .then((d) => {
+                            if (d?.serials) setAvailableSerials(d.serials);
+                          });
+                      }}
+                      className="text-[10px] text-[#6B5B7B] hover:underline cursor-pointer"
+                    >
+                      Load in-stock IMEIs
+                    </button>
+                  </div>
+                  {cart.map((c) => {
+                    const itemSerials = availableSerials.filter((s) => s.item_id === c.item.id);
+                    return (
+                      <div key={c.item.id} className="space-y-1">
+                        <label className="block text-[11px] font-medium">
+                          {c.item.name} — IMEI / Serial # {c.item.requires_serial ? "*" : "(optional)"}
+                        </label>
+                        <input
+                          type="text"
+                          value={serialMap[c.item.id] ?? ""}
+                          onChange={(e) =>
+                            setSerialMap((prev) => ({ ...prev, [c.item.id]: e.target.value }))
+                          }
+                          placeholder="Enter IMEI / Serial # (comma-separated if qty > 1)"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                        />
+                        {itemSerials.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {itemSerials.slice(0, 8).map((sn) => (
+                              <button
+                                key={sn.id}
+                                type="button"
+                                onClick={() => {
+                                  const existing = (serialMap[c.item.id] || "")
+                                    .split(",")
+                                    .map((x) => x.trim())
+                                    .filter(Boolean);
+                                  if (!existing.includes(sn.serial_number)) {
+                                    setSerialMap((prev) => ({
+                                      ...prev,
+                                      [c.item.id]: [...existing, sn.serial_number].join(", "),
+                                    }));
+                                  }
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-mono rounded-[2px] border border-[#6B5B7B]/40 bg-[var(--bg-surface)] text-[#6B5B7B] hover:bg-[#6B5B7B] hover:text-white cursor-pointer"
+                              >
+                                + {sn.serial_number}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div className="pt-2 border-t border-[var(--border-subtle)]/60 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={tradeInDevice}
+                      onChange={(e) => setTradeInDevice(e.target.value)}
+                      placeholder="Trade-In Old Device"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="text"
+                      value={tradeInSerial}
+                      onChange={(e) => setTradeInSerial(e.target.value)}
+                      placeholder="Old IMEI / Serial"
+                      className="px-2 py-1.5 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={tradeInValue}
+                      onChange={(e) => {
+                        setTradeInValue(e.target.value);
+                        setDiscountType("flat");
+                        setDiscountStr(e.target.value || "0");
+                      }}
+                      placeholder="Trade-In ₹"
+                      className="px-2 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isGrocery && (() => {
                   const savedPaise = receipt.linesSnapshot.reduce((acc, l) => {
-                    const matched = items.find((i) => i.name === l.name);
-                    if (matched?.mrp_paise && matched.mrp_paise > l.unitPricePaise) {
-                      return acc + Math.round((matched.mrp_paise - l.unitPricePaise) * l.quantity);
+                    const mrpPaise =
+                      l.mrpPaise ?? items.find((i) => i.name === l.name)?.mrp_paise ?? null;
+                    if (mrpPaise && mrpPaise > l.unitPricePaise) {
+                      return acc + Math.round((mrpPaise - l.unitPricePaise) * l.quantity);
                     }
                     return acc;
                   }, 0);
