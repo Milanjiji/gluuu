@@ -1,4 +1,10 @@
-export type StoreSector = "retail" | "food" | "healthcare" | "services" | "wholesale";
+export type StoreSector =
+  | "retail"
+  | "food"
+  | "healthcare"
+  | "services"
+  | "wholesale"
+  | "manufacturing";
 
 export type StoreType =
   | "general"
@@ -15,7 +21,8 @@ export type StoreType =
   | "pharmacy"
   | "clinic"
   | "services"
-  | "wholesale";
+  | "wholesale"
+  | "manufacturing";
 
 export interface StoreSectorDefinition {
   id: StoreSector;
@@ -37,6 +44,7 @@ export const STORE_SECTORS: readonly StoreSectorDefinition[] = [
   { id: "healthcare", label: "Healthcare & Pharmacy" },
   { id: "services", label: "Services & Salons" },
   { id: "wholesale", label: "Wholesale & Distribution" },
+  { id: "manufacturing", label: "Manufacturing & Assembly" },
 ];
 
 export const STORE_TYPES: readonly StoreTypeDefinition[] = [
@@ -160,6 +168,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     description: "Wholesale pricing, route beats & dealer credit",
     badge: "Active",
   },
+  {
+    id: "manufacturing",
+    sector: "manufacturing",
+    label: "Small Manufacturing & Assembly",
+    shortLabel: "Manufacturing",
+    description: "Raw-to-finished BOM, production batches & unit costing",
+    badge: "Active",
+  },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
@@ -177,6 +193,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "clinic") return "clinic";
   if (sector === "services") return "services";
   if (sector === "wholesale") return "wholesale";
+  if (sector === "manufacturing") return "manufacturing";
   return "general";
 }
 

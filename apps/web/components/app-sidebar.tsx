@@ -25,6 +25,7 @@ import {
   Briefcase,
   CakeSlice,
   ChefHat,
+  Factory,
   Gem,
   Hammer,
   HeartPulse,
@@ -329,6 +330,10 @@ export default function AppSidebar() {
     activeStoreType === "wholesale"
       ? [{ href: "/wholesale", label: "Wholesale Hub", icon: Package }]
       : [];
+  const manufacturingNav: NavItem[] =
+    activeStoreType === "manufacturing"
+      ? [{ href: "/manufacturing", label: "Manufacturing Hub", icon: Factory }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
@@ -345,6 +350,7 @@ export default function AppSidebar() {
     ...clinicNav,
     ...servicesNav,
     ...wholesaleNav,
+    ...manufacturingNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -390,7 +396,9 @@ export default function AppSidebar() {
                         ? Briefcase
                         : activeStoreType === "wholesale"
                           ? Package
-                          : Store;
+                          : activeStoreType === "manufacturing"
+                            ? Factory
+                            : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -526,7 +534,9 @@ export default function AppSidebar() {
                                     ? Briefcase
                                     : st.id === "wholesale"
                                       ? Package
-                                      : Store;
+                                      : st.id === "manufacturing"
+                                        ? Factory
+                                        : Store;
                 const isSelected = st.id === activeStoreType;
                 return (
                   <button
