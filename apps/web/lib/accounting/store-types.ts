@@ -22,6 +22,7 @@ export type StoreType =
   | "pharmacy"
   | "clinic"
   | "services"
+  | "garage"
   | "wholesale"
   | "exim"
   | "manufacturing";
@@ -163,6 +164,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     badge: "Active",
   },
   {
+    id: "garage",
+    sector: "services",
+    label: "Auto Garages & Workshops",
+    shortLabel: "Auto Garage",
+    description: "Vehicle reg, odometer, job cards & spares + labour",
+    badge: "Active",
+  },
+  {
     id: "wholesale",
     sector: "wholesale",
     label: "Wholesale & Distribution",
@@ -202,6 +211,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "pharmacy" || sector === "healthcare") return "pharmacy";
   if (sector === "clinic") return "clinic";
   if (sector === "services") return "services";
+  if (sector === "garage") return "garage";
   if (sector === "wholesale") return "wholesale";
   if (sector === "exim") return "exim";
   if (sector === "manufacturing") return "manufacturing";

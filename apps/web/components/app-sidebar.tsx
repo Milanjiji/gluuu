@@ -24,6 +24,7 @@ import {
   BedDouble,
   Briefcase,
   CakeSlice,
+  Car,
   ChefHat,
   Factory,
   Gem,
@@ -327,6 +328,10 @@ export default function AppSidebar() {
     activeStoreType === "services"
       ? [{ href: "/services", label: "Services Hub", icon: Briefcase }]
       : [];
+  const garageNav: NavItem[] =
+    activeStoreType === "garage"
+      ? [{ href: "/garage", label: "Auto Garage Hub", icon: Car }]
+      : [];
   const wholesaleNav: NavItem[] =
     activeStoreType === "wholesale"
       ? [{ href: "/wholesale", label: "Wholesale Hub", icon: Package }]
@@ -354,6 +359,7 @@ export default function AppSidebar() {
     ...pharmacyNav,
     ...clinicNav,
     ...servicesNav,
+    ...garageNav,
     ...wholesaleNav,
     ...eximNav,
     ...manufacturingNav,
@@ -400,7 +406,9 @@ export default function AppSidebar() {
                         ? Stethoscope
                         : activeStoreType === "services"
                         ? Briefcase
-                        : activeStoreType === "wholesale"
+                        : activeStoreType === "garage"
+                          ? Car
+                          : activeStoreType === "wholesale"
                           ? Package
                           : activeStoreType === "exim"
                             ? Globe
@@ -540,7 +548,9 @@ export default function AppSidebar() {
                                     ? Stethoscope
                                     : st.id === "services"
                                     ? Briefcase
-                                    : st.id === "wholesale"
+                                    : st.id === "garage"
+                                      ? Car
+                                      : st.id === "wholesale"
                                       ? Package
                                       : st.id === "exim"
                                         ? Globe
