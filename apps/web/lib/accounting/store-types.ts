@@ -11,6 +11,7 @@ export type StoreType =
   | "restaurant"
   | "bakery"
   | "catering"
+  | "hotel"
   | "pharmacy"
   | "services"
   | "wholesale";
@@ -119,6 +120,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     badge: "Active",
   },
   {
+    id: "hotel",
+    sector: "food",
+    label: "Hotels, Resorts & Homestays",
+    shortLabel: "Hotels",
+    description: "Rooms, check-in/out, housekeeping & guest folios",
+    badge: "Active",
+  },
+  {
     id: "pharmacy",
     sector: "healthcare",
     label: "Pharmacy & Medical",
@@ -154,6 +163,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "restaurant" || sector === "food") return "restaurant";
   if (sector === "bakery") return "bakery";
   if (sector === "catering") return "catering";
+  if (sector === "hotel") return "hotel";
   if (sector === "pharmacy" || sector === "healthcare") return "pharmacy";
   if (sector === "services") return "services";
   if (sector === "wholesale") return "wholesale";

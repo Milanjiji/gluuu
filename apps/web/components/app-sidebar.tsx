@@ -21,6 +21,7 @@ import {
   ChevronDown,
   Check,
   BookOpen,
+  BedDouble,
   Briefcase,
   CakeSlice,
   ChefHat,
@@ -307,6 +308,10 @@ export default function AppSidebar() {
     activeStoreType === "catering"
       ? [{ href: "/catering", label: "Catering Hub", icon: ChefHat }]
       : [];
+  const hotelNav: NavItem[] =
+    activeStoreType === "hotel"
+      ? [{ href: "/hotel", label: "Hotel Front Desk", icon: BedDouble }]
+      : [];
   const pharmacyNav: NavItem[] =
     activeStoreType === "pharmacy"
       ? [{ href: "/pharmacy", label: "Pharmacy Hub", icon: HeartPulse }]
@@ -330,6 +335,7 @@ export default function AppSidebar() {
     ...restaurantNav,
     ...bakeryNav,
     ...cateringNav,
+    ...hotelNav,
     ...pharmacyNav,
     ...servicesNav,
     ...wholesaleNav,
@@ -368,7 +374,9 @@ export default function AppSidebar() {
                       ? CakeSlice
                       : activeStoreType === "catering"
                         ? ChefHat
-                        : activeStoreType === "pharmacy"
+                        : activeStoreType === "hotel"
+                          ? BedDouble
+                          : activeStoreType === "pharmacy"
                       ? HeartPulse
                       : activeStoreType === "services"
                         ? Briefcase
@@ -500,7 +508,9 @@ export default function AppSidebar() {
                                   ? CakeSlice
                                   : st.id === "catering"
                                     ? ChefHat
-                                    : st.id === "pharmacy"
+                                    : st.id === "hotel"
+                                      ? BedDouble
+                                      : st.id === "pharmacy"
                                   ? HeartPulse
                                   : st.id === "services"
                                     ? Briefcase
