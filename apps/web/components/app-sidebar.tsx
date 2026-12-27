@@ -23,6 +23,7 @@ import {
   BookOpen,
   BedDouble,
   Briefcase,
+  Building2,
   CakeSlice,
   Car,
   ChefHat,
@@ -36,6 +37,7 @@ import {
   ShoppingBasket,
   Smartphone,
   Stethoscope,
+  Truck,
   UtensilsCrossed,
 } from "lucide-react";
 
@@ -349,6 +351,14 @@ export default function AppSidebar() {
     activeStoreType === "education"
       ? [{ href: "/education", label: "Education & NGO Hub", icon: GraduationCap }]
       : [];
+  const logisticsNav: NavItem[] =
+    activeStoreType === "logistics"
+      ? [{ href: "/logistics", label: "Logistics & LR Hub", icon: Truck }]
+      : [];
+  const realestateNav: NavItem[] =
+    activeStoreType === "realestate"
+      ? [{ href: "/realestate", label: "Real Estate & Rent Hub", icon: Building2 }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
@@ -369,6 +379,8 @@ export default function AppSidebar() {
     ...eximNav,
     ...manufacturingNav,
     ...educationNav,
+    ...logisticsNav,
+    ...realestateNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -422,7 +434,11 @@ export default function AppSidebar() {
                             ? Factory
                             : activeStoreType === "education"
                               ? GraduationCap
-                              : Store;
+                              : activeStoreType === "logistics"
+                                ? Truck
+                                : activeStoreType === "realestate"
+                                  ? Building2
+                                  : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -566,7 +582,11 @@ export default function AppSidebar() {
                                         ? Factory
                                         : st.id === "education"
                                           ? GraduationCap
-                                          : Store;
+                                          : st.id === "logistics"
+                                            ? Truck
+                                            : st.id === "realestate"
+                                              ? Building2
+                                              : Store;
                 const isSelected = st.id === activeStoreType;
                 return (
                   <button

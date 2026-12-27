@@ -24,8 +24,10 @@ export type StoreType =
   | "clinic"
   | "services"
   | "garage"
+  | "realestate"
   | "wholesale"
   | "exim"
+  | "logistics"
   | "manufacturing"
   | "education";
 
@@ -175,6 +177,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     badge: "Active",
   },
   {
+    id: "realestate",
+    sector: "services",
+    label: "Real Estate & Property Rentals",
+    shortLabel: "Real Estate",
+    description: "Units, tenant leases, deposits & monthly rent billing",
+    badge: "Active",
+  },
+  {
     id: "wholesale",
     sector: "wholesale",
     label: "Wholesale & Distribution",
@@ -188,6 +198,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     label: "Import / Export (EXIM)",
     shortLabel: "Import/Export",
     description: "Multi-currency, IEC/LUT, shipping bills & customs",
+    badge: "Active",
+  },
+  {
+    id: "logistics",
+    sector: "wholesale",
+    label: "Logistics & Transport",
+    shortLabel: "Logistics",
+    description: "LR/Bilty waybills, fleet trips, E-Way bill & freight",
     badge: "Active",
   },
   {
@@ -223,8 +241,10 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "clinic") return "clinic";
   if (sector === "services") return "services";
   if (sector === "garage") return "garage";
+  if (sector === "realestate") return "realestate";
   if (sector === "wholesale") return "wholesale";
   if (sector === "exim") return "exim";
+  if (sector === "logistics") return "logistics";
   if (sector === "manufacturing") return "manufacturing";
   if (sector === "education") return "education";
   return "general";
