@@ -4,6 +4,7 @@ export type StoreSector =
   | "healthcare"
   | "services"
   | "wholesale"
+  | "exim"
   | "manufacturing";
 
 export type StoreType =
@@ -22,6 +23,7 @@ export type StoreType =
   | "clinic"
   | "services"
   | "wholesale"
+  | "exim"
   | "manufacturing";
 
 export interface StoreSectorDefinition {
@@ -169,6 +171,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     badge: "Active",
   },
   {
+    id: "exim",
+    sector: "wholesale",
+    label: "Import / Export (EXIM)",
+    shortLabel: "Import/Export",
+    description: "Multi-currency, IEC/LUT, shipping bills & customs",
+    badge: "Active",
+  },
+  {
     id: "manufacturing",
     sector: "manufacturing",
     label: "Small Manufacturing & Assembly",
@@ -193,6 +203,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "clinic") return "clinic";
   if (sector === "services") return "services";
   if (sector === "wholesale") return "wholesale";
+  if (sector === "exim") return "exim";
   if (sector === "manufacturing") return "manufacturing";
   return "general";
 }

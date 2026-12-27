@@ -27,6 +27,7 @@ import {
   ChefHat,
   Factory,
   Gem,
+  Globe,
   Hammer,
   HeartPulse,
   Shirt,
@@ -330,6 +331,10 @@ export default function AppSidebar() {
     activeStoreType === "wholesale"
       ? [{ href: "/wholesale", label: "Wholesale Hub", icon: Package }]
       : [];
+  const eximNav: NavItem[] =
+    activeStoreType === "exim"
+      ? [{ href: "/exim", label: "Import / Export Hub", icon: Globe }]
+      : [];
   const manufacturingNav: NavItem[] =
     activeStoreType === "manufacturing"
       ? [{ href: "/manufacturing", label: "Manufacturing Hub", icon: Factory }]
@@ -350,6 +355,7 @@ export default function AppSidebar() {
     ...clinicNav,
     ...servicesNav,
     ...wholesaleNav,
+    ...eximNav,
     ...manufacturingNav,
   ].filter((item) => {
     if (item.href === "/billing") {
@@ -396,7 +402,9 @@ export default function AppSidebar() {
                         ? Briefcase
                         : activeStoreType === "wholesale"
                           ? Package
-                          : activeStoreType === "manufacturing"
+                          : activeStoreType === "exim"
+                            ? Globe
+                            : activeStoreType === "manufacturing"
                             ? Factory
                             : Store;
     if (collapsed) {
@@ -534,7 +542,9 @@ export default function AppSidebar() {
                                     ? Briefcase
                                     : st.id === "wholesale"
                                       ? Package
-                                      : st.id === "manufacturing"
+                                      : st.id === "exim"
+                                        ? Globe
+                                        : st.id === "manufacturing"
                                         ? Factory
                                         : Store;
                 const isSelected = st.id === activeStoreType;
