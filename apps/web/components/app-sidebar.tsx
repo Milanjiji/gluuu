@@ -31,6 +31,7 @@ import {
   Shirt,
   ShoppingBasket,
   Smartphone,
+  Stethoscope,
   UtensilsCrossed,
 } from "lucide-react";
 
@@ -316,6 +317,10 @@ export default function AppSidebar() {
     activeStoreType === "pharmacy"
       ? [{ href: "/pharmacy", label: "Pharmacy Hub", icon: HeartPulse }]
       : [];
+  const clinicNav: NavItem[] =
+    activeStoreType === "clinic"
+      ? [{ href: "/clinic", label: "Clinic & Lab Hub", icon: Stethoscope }]
+      : [];
   const servicesNav: NavItem[] =
     activeStoreType === "services"
       ? [{ href: "/services", label: "Services Hub", icon: Briefcase }]
@@ -337,6 +342,7 @@ export default function AppSidebar() {
     ...cateringNav,
     ...hotelNav,
     ...pharmacyNav,
+    ...clinicNav,
     ...servicesNav,
     ...wholesaleNav,
   ].filter((item) => {
@@ -378,7 +384,9 @@ export default function AppSidebar() {
                           ? BedDouble
                           : activeStoreType === "pharmacy"
                       ? HeartPulse
-                      : activeStoreType === "services"
+                      : activeStoreType === "clinic"
+                        ? Stethoscope
+                        : activeStoreType === "services"
                         ? Briefcase
                         : activeStoreType === "wholesale"
                           ? Package
@@ -512,7 +520,9 @@ export default function AppSidebar() {
                                       ? BedDouble
                                       : st.id === "pharmacy"
                                   ? HeartPulse
-                                  : st.id === "services"
+                                  : st.id === "clinic"
+                                    ? Stethoscope
+                                    : st.id === "services"
                                     ? Briefcase
                                     : st.id === "wholesale"
                                       ? Package

@@ -5,12 +5,14 @@ import Link from "next/link";
 import {
   ArrowRightLeft,
   BedDouble,
+  BookUser,
   CalendarClock,
   CheckCircle2,
   ClipboardList,
   FileText,
   KeyRound,
   LogOut,
+  Pencil,
   Plus,
   Printer,
   Receipt,
@@ -74,7 +76,7 @@ interface HotelStay {
   gross_total: number;
   balance_due: number;
   payment_mode: string | null;
-  status: "reserved" | "checked_in" | "checked_out" | "cancelled";
+  status: "reserved" | "checked_in" | "checked_out" | "cancelled" | "no_show";
   notes: string | null;
 }
 
@@ -102,7 +104,7 @@ function tomorrowISO() {
 
 export default function HotelFrontDeskPage() {
   const { storeType } = useActiveBusinessRole();
-  const [tab, setTab] = useState<"stays" | "folio" | "rooms" | "housekeeping">("stays");
+  const [tab, setTab] = useState<"stays" | "folio" | "rooms" | "housekeeping" | "register">("stays");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -176,6 +178,13 @@ export default function HotelFrontDeskPage() {
   const [editCheckOutDate, setEditCheckOutDate] = useState("");
   const [editExtraBeds, setEditExtraBeds] = useState("0");
   const [editNightlyRate, setEditNightlyRate] = useState("0");
+
+  // Edit room tariff modal state
+  const [editRoomTarget, setEditRoomTarget] = useState<HotelRoom | null>(null);
+  const [editRoomType, setEditRoomType] = useState("Deluxe");
+  const [editRoomRate, setEditRoomRate] = useState("0");
+  const [editRoomExtraBed, setEditRoomExtraBed] = useState("0");
+  const [editRoomGst, setEditRoomGst] = useState("12");
 
   async function loadAll() {
     setLoading(true);
@@ -413,7 +422,7 @@ export default function HotelFrontDeskPage() {
 
   async function handleStayAction(
     id: string,
-    action: "check_in" | "cancel" | "transfer_room",
+    action: "check_in" | "cancel" | "no_show" | "transfer_room",
     extra?: { newRoomId?: string }
   ) {
     setError(null);
@@ -483,6 +492,30 @@ export default function HotelFrontDeskPage() {
       return;
     }
     setEditTarget(null);
+    await loadAll();
+  }
+
+  async function handleConfirmEditRoom(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editRoomTarget) return;
+    setError(null);
+    const res = await fetch("/api/accounting/hotel/rooms", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: editRoomTarget.id,
+        roomType: editRoomType,
+        nightlyRate: Number(editRoomRate) || 0,
+        extraBedRate: Number(editRoomExtraBed) || 0,
+        gstRate: Number(editRoomGst) || 0,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      setError(json.error || "Could not update room");
+      return;
+    }
+    setEditRoomTarget(null);
     await loadAll();
   }
 
@@ -586,6 +619,7 @@ export default function HotelFrontDeskPage() {
               { id: "folio", label: "Room Folio", icon: Receipt },
               { id: "rooms", label: "Rooms & Tariff", icon: BedDouble },
               { id: "housekeeping", label: "Housekeeping", icon: Sparkles },
+              { id: "register", label: "Guest Register", icon: BookUser },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -1001,6 +1035,13 @@ export default function HotelFrontDeskPage() {
                           >
                             <KeyRound className="w-3 h-3" />
                             Check In
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleStayAction(st.id, "no_show")}
+                            className="px-2.5 py-1 text-xs rounded-[2px] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[#DFAC37] cursor-pointer"
+                          >
+                            No-Show
                           </button>
                           <button
                             type="button"
@@ -1509,16 +1550,32 @@ export default function HotelFrontDeskPage() {
                     <strong className="text-[var(--text-main)]">{formatINR(rm.nightly_rate)}</strong>
                     <span className="text-[var(--text-muted)]"> / night (+{rm.gst_rate}% GST)</span>
                   </span>
-                  {rm.status !== "occupied" && (
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => void handleDeleteRoom(rm.id)}
-                      className="text-rose-500 hover:text-rose-600 p-1 cursor-pointer"
-                      title="Delete room"
+                      onClick={() => {
+                        setEditRoomTarget(rm);
+                        setEditRoomType(rm.room_type);
+                        setEditRoomRate(String(rm.nightly_rate));
+                        setEditRoomExtraBed(String(rm.extra_bed_rate));
+                        setEditRoomGst(String(rm.gst_rate));
+                      }}
+                      className="text-[var(--text-muted)] hover:text-[#6B5B7B] p-1 cursor-pointer"
+                      title="Edit room tariff"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                    {rm.status !== "occupied" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRoom(rm.id)}
+                        className="text-rose-500 hover:text-rose-600 p-1 cursor-pointer"
+                        title="Delete room"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {rm.active_guest_name && (
@@ -1812,6 +1869,156 @@ export default function HotelFrontDeskPage() {
                 className="px-4 py-1.5 rounded-[2px] bg-[#6B5B7B] text-white font-medium cursor-pointer"
               >
                 Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 5: GUEST REGISTER (POLICE / C-FORM LOG) */}
+      {tab === "register" && (
+        <div className="border border-[var(--border-subtle)] bg-[var(--surface-card)] rounded-[2px] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-main)] flex items-center gap-2">
+                <BookUser className="w-4 h-4 text-[#6B5B7B]" />
+                Guest &amp; Police Register
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Statutory guest arrival/departure log with verified ID proof details
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-3 py-1.5 text-xs rounded-[2px] border border-[var(--border-subtle)] hover:bg-[#6B5B7B]/10 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print Register
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] text-left">
+                  <th className="py-2 pr-3">Booking #</th>
+                  <th className="py-2 pr-3">Guest Name</th>
+                  <th className="py-2 pr-3">Phone</th>
+                  <th className="py-2 pr-3">ID Proof</th>
+                  <th className="py-2 pr-3">Room</th>
+                  <th className="py-2 pr-3">Check-In</th>
+                  <th className="py-2 pr-3">Check-Out</th>
+                  <th className="py-2 pr-3">Pax</th>
+                  <th className="py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {stays.map((st) => (
+                  <tr key={st.id}>
+                    <td className="py-2 pr-3 font-mono text-[#6B5B7B]">{st.booking_number}</td>
+                    <td className="py-2 pr-3 font-medium text-[var(--text-main)]">
+                      {st.guest_name}
+                      {st.company_name ? ` (${st.company_name})` : ""}
+                    </td>
+                    <td className="py-2 pr-3">{st.guest_phone || "—"}</td>
+                    <td className="py-2 pr-3">
+                      {st.id_proof_number
+                        ? `${st.id_proof_type || "ID"}: ${st.id_proof_number}`
+                        : "—"}
+                    </td>
+                    <td className="py-2 pr-3">
+                      {st.room_number} ({st.room_type})
+                    </td>
+                    <td className="py-2 pr-3">{st.check_in_date}</td>
+                    <td className="py-2 pr-3">{st.check_out_date}</td>
+                    <td className="py-2 pr-3">
+                      {st.adults}A{st.children > 0 ? `+${st.children}C` : ""}
+                    </td>
+                    <td className="py-2 uppercase text-[10px] font-medium">
+                      {st.status.replace("_", " ")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT ROOM TARIFF MODAL */}
+      {editRoomTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmEditRoom}
+            className="w-full max-w-sm border border-[var(--border-subtle)] bg-[var(--surface-card)] rounded-[2px] p-5 space-y-4 shadow-xl text-xs"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                Edit Room {editRoomTarget.room_number}
+              </h3>
+              <p className="text-[var(--text-muted)] mt-0.5">{editRoomTarget.floor}</p>
+            </div>
+            <div>
+              <label className="block text-[var(--text-muted)] mb-1">Room Type</label>
+              <select
+                value={editRoomType}
+                onChange={(e) => setEditRoomType(e.target.value)}
+                className="w-full px-2.5 py-2 border border-[var(--border-subtle)] bg-[var(--surface-main)] rounded-[2px]"
+              >
+                <option value="Standard">Standard</option>
+                <option value="Deluxe">Deluxe</option>
+                <option value="Suite">Suite</option>
+                <option value="Villa">Villa / Cottage</option>
+                <option value="Dormitory">Dormitory</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[var(--text-muted)] mb-1">Tariff (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editRoomRate}
+                  onChange={(e) => setEditRoomRate(e.target.value)}
+                  className="w-full px-2.5 py-2 border border-[var(--border-subtle)] bg-[var(--surface-main)] rounded-[2px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[var(--text-muted)] mb-1">Extra Bed (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editRoomExtraBed}
+                  onChange={(e) => setEditRoomExtraBed(e.target.value)}
+                  className="w-full px-2.5 py-2 border border-[var(--border-subtle)] bg-[var(--surface-main)] rounded-[2px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[var(--text-muted)] mb-1">GST %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={28}
+                  value={editRoomGst}
+                  onChange={(e) => setEditRoomGst(e.target.value)}
+                  className="w-full px-2.5 py-2 border border-[var(--border-subtle)] bg-[var(--surface-main)] rounded-[2px]"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditRoomTarget(null)}
+                className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] text-[#28282E] font-medium cursor-pointer"
+              >
+                Save Tariff
               </button>
             </div>
           </form>

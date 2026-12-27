@@ -4,6 +4,7 @@ import { query, withTransaction } from "@/lib/db";
 import { buildAuditContext, recordAudit } from "@/lib/accounting/audit";
 import { badRequest, notFound, requireAuthUser, uuidSchema } from "@/lib/accounting/helpers";
 import { createInvoiceInTx } from "@/lib/accounting/invoices";
+import { createPaymentInTx } from "@/lib/accounting/payments";
 import { forbiddenResponse, requireRole } from "@/lib/accounting/permissions";
 
 const createStaySchema = z.object({
@@ -44,6 +45,10 @@ const patchStaySchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("cancel"),
+    id: uuidSchema,
+  }),
+  z.object({
+    action: z.literal("no_show"),
     id: uuidSchema,
   }),
   z.object({
@@ -193,6 +198,24 @@ export async function POST(request: Request) {
 
       if (d.immediateCheckIn && room.status !== "available") {
         throw new Error(`Room ${room.room_number} is currently ${room.status} and cannot be checked in`);
+      }
+
+      const overlapRes = await client.query<{ booking_number: string; guest_name: string }>(
+        `SELECT booking_number, guest_name
+         FROM accounting_hotel_stays
+         WHERE user_id = $1
+           AND room_id = $2
+           AND status IN ('reserved', 'checked_in')
+           AND check_in_date < $4::date
+           AND check_out_date > $3::date
+         LIMIT 1`,
+        [authResult.businessId, d.roomId, d.checkInDate, d.checkOutDate]
+      );
+      if (overlapRes.rows.length > 0) {
+        const clash = overlapRes.rows[0];
+        throw new Error(
+          `Room ${room.room_number} is already booked (${clash.booking_number} — ${clash.guest_name}) for overlapping dates`
+        );
       }
 
       const seqRes = await client.query<{ cnt: string }>(
@@ -472,6 +495,44 @@ export async function PATCH(request: Request) {
           });
           if (!("error" in invOut)) {
             createdInvoiceId = String(invOut.invoice.id);
+            const stayPaidRes = await client.query<{ advance_paid: string; folio_paid: string }>(
+              `SELECT s.advance_paid::text,
+                      COALESCE(SUM(CASE WHEN f.is_payment = TRUE THEN f.amount ELSE 0 END), 0)::text AS folio_paid
+               FROM accounting_hotel_stays s
+               LEFT JOIN accounting_hotel_folio_items f ON f.stay_id = s.id AND f.user_id = s.user_id
+               WHERE s.id = $1 AND s.user_id = $2
+               GROUP BY s.advance_paid`,
+              [stay.id, authResult.businessId]
+            );
+            const adv = Number(stayPaidRes.rows[0]?.advance_paid ?? "0");
+            const fol = Number(stayPaidRes.rows[0]?.folio_paid ?? "0");
+            const invTotal = Number(invOut.invoice.total ?? "0");
+            const settlePay = Math.min(Math.max(0, adv + fol), invTotal);
+            if (settlePay > 0) {
+              const modeNorm = d.paymentMode.toLowerCase();
+              const method =
+                modeNorm === "cash"
+                  ? "cash"
+                  : modeNorm === "upi"
+                    ? "upi"
+                    : modeNorm === "card"
+                      ? "card"
+                      : modeNorm.includes("bank")
+                        ? "bank_transfer"
+                        : "other";
+              await createPaymentInTx(client, {
+                userId: authResult.businessId,
+                data: {
+                  direction: "received",
+                  contact_id: contactId,
+                  invoice_id: createdInvoiceId,
+                  amount: settlePay,
+                  method,
+                  notes: `Hotel Check-out settlement (${stay.booking_number})`,
+                },
+                audit: auditCtx,
+              });
+            }
           }
         }
 
@@ -507,6 +568,22 @@ export async function PATCH(request: Request) {
           `UPDATE accounting_hotel_stays SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2`,
           [stay.id, authResult.businessId]
         );
+      } else if (d.action === "no_show") {
+        if (stay.status !== "reserved") {
+          throw new Error("Only reserved bookings can be marked No-Show");
+        }
+        await client.query(
+          `UPDATE accounting_hotel_stays SET status = 'no_show', updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+          [stay.id, authResult.businessId]
+        );
+        await recordAudit(client, {
+          userId: authResult.businessId,
+          actor: auditCtx,
+          action: "hotel.no_show",
+          entityType: "hotel_stay",
+          entityId: stay.id,
+          summary: `Marked ${stay.guest_name} (${stay.booking_number}) as No-Show`,
+        });
       } else if (d.action === "transfer_room") {
         if (stay.status !== "reserved" && stay.status !== "checked_in") {
           throw new Error("Cannot transfer a completed or cancelled stay");
