@@ -5,7 +5,8 @@ export type StoreSector =
   | "services"
   | "wholesale"
   | "exim"
-  | "manufacturing";
+  | "manufacturing"
+  | "education";
 
 export type StoreType =
   | "general"
@@ -25,7 +26,8 @@ export type StoreType =
   | "garage"
   | "wholesale"
   | "exim"
-  | "manufacturing";
+  | "manufacturing"
+  | "education";
 
 export interface StoreSectorDefinition {
   id: StoreSector;
@@ -48,6 +50,7 @@ export const STORE_SECTORS: readonly StoreSectorDefinition[] = [
   { id: "services", label: "Services & Salons" },
   { id: "wholesale", label: "Wholesale & Distribution" },
   { id: "manufacturing", label: "Manufacturing & Assembly" },
+  { id: "education", label: "Education & Non-Profit" },
 ];
 
 export const STORE_TYPES: readonly StoreTypeDefinition[] = [
@@ -195,6 +198,14 @@ export const STORE_TYPES: readonly StoreTypeDefinition[] = [
     description: "Raw-to-finished BOM, production batches & unit costing",
     badge: "Active",
   },
+  {
+    id: "education",
+    sector: "education",
+    label: "Schools, Coaching & Charities",
+    shortLabel: "Education / NGO",
+    description: "Student fee receipts, installment dues & 80G donor receipts",
+    badge: "Active",
+  },
 ];
 
 export function normalizeStoreType(sector?: string | null): StoreType {
@@ -215,6 +226,7 @@ export function normalizeStoreType(sector?: string | null): StoreType {
   if (sector === "wholesale") return "wholesale";
   if (sector === "exim") return "exim";
   if (sector === "manufacturing") return "manufacturing";
+  if (sector === "education") return "education";
   return "general";
 }
 

@@ -25,6 +25,7 @@ const storeTypeSchema = z.object({
     "wholesale",
     "exim",
     "manufacturing",
+    "education",
   ]),
 });
 

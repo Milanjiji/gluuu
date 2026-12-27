@@ -29,6 +29,7 @@ import {
   Factory,
   Gem,
   Globe,
+  GraduationCap,
   Hammer,
   HeartPulse,
   Shirt,
@@ -344,6 +345,10 @@ export default function AppSidebar() {
     activeStoreType === "manufacturing"
       ? [{ href: "/manufacturing", label: "Manufacturing Hub", icon: Factory }]
       : [];
+  const educationNav: NavItem[] =
+    activeStoreType === "education"
+      ? [{ href: "/education", label: "Education & NGO Hub", icon: GraduationCap }]
+      : [];
   const activeItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
@@ -363,6 +368,7 @@ export default function AppSidebar() {
     ...wholesaleNav,
     ...eximNav,
     ...manufacturingNav,
+    ...educationNav,
   ].filter((item) => {
     if (item.href === "/billing") {
       return role === "owner" || role === "accountant" || role === "cashier";
@@ -414,7 +420,9 @@ export default function AppSidebar() {
                             ? Globe
                             : activeStoreType === "manufacturing"
                             ? Factory
-                            : Store;
+                            : activeStoreType === "education"
+                              ? GraduationCap
+                              : Store;
     if (collapsed) {
       return (
         <div className="px-2 py-2 border-b border-[var(--border-subtle)] flex justify-center">
@@ -556,7 +564,9 @@ export default function AppSidebar() {
                                         ? Globe
                                         : st.id === "manufacturing"
                                         ? Factory
-                                        : Store;
+                                        : st.id === "education"
+                                          ? GraduationCap
+                                          : Store;
                 const isSelected = st.id === activeStoreType;
                 return (
                   <button
