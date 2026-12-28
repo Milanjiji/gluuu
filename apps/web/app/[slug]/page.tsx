@@ -74,7 +74,7 @@ async function PublicStoreContent({
       ) : null}
       {!store.isPublished ? (
         <div className="bg-[#FEF9EC] border-b border-[#F2C14E] px-4 py-2 text-center text-xs font-medium text-[#28282E]">
-          Preview mode — this store is unpublished. Only you can see this.
+          Draft preview — your store is saved, but hidden from customers until you publish it in Store Design.
         </div>
       ) : null}
       {store.announcementEnabled && store.announcementText ? (

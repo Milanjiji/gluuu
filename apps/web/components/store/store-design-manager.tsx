@@ -3,10 +3,11 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
   ExternalLink,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
   Save,
   Trash2,
 } from "lucide-react";
@@ -20,7 +21,8 @@ import {
   type StoreBuilderMode,
 } from "@/components/store/store-setup-wizard";
 import {
-  STORE_TEMPLATES,
+  getStoreTemplateMeta,
+  normalizeStoreTemplateId,
   type StoreTemplateId,
 } from "@/lib/store/store-templates";
 import { formatStorePriceInr } from "@/lib/store/store-math";
@@ -109,9 +111,19 @@ export function StoreDesignManager() {
   const [loading, setLoading] = useState(true);
   const [showWizard, setShowWizard] = useState(false);
   const [builderMode, setBuilderMode] = useState<StoreBuilderMode>("prebuilt");
-  const [templateStyle, setTemplateStyle] = useState<StoreTemplateId>("editorial");
+  const [templateStyle, setTemplateStyle] = useState<StoreTemplateId>("atelier");
   const [showAdvancedForm, setShowAdvancedForm] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isFullscreen]);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -175,9 +187,9 @@ export function StoreDesignManager() {
           if (!s.slug || wantsWizard) {
             setShowWizard(true);
           } else if (typeof window !== "undefined") {
-            const savedTpl = window.localStorage.getItem(`gluuu_store_tpl_${s.slug}`) as StoreTemplateId | null;
-            if (savedTpl && STORE_TEMPLATES.some((t) => t.id === savedTpl)) {
-              setTemplateStyle(savedTpl);
+            const savedTpl = window.localStorage.getItem(`gluuu_store_tpl_${s.slug}`);
+            if (savedTpl) {
+              setTemplateStyle(normalizeStoreTemplateId(savedTpl));
             }
           }
         } else {
@@ -260,10 +272,12 @@ export function StoreDesignManager() {
     await uploadHeroFile(file);
   };
 
-  const saveSettings = async () => {
+  const saveSettings = async (overridePublished?: boolean) => {
     if (!canEdit || saving) return;
     setSaving(true);
     setErrorMsg(null);
+    const nextPublished =
+      overridePublished !== undefined ? overridePublished : form.is_published;
     let minOrderPaise = 0;
     try {
       minOrderPaise = toPaise(form.min_order_rupees || "0");
@@ -279,7 +293,7 @@ export function StoreDesignManager() {
         body: JSON.stringify({
           store_name: form.store_name,
           slug: form.slug,
-          is_published: form.is_published,
+          is_published: nextPublished,
           hero_image_url: form.hero_image_url.trim() || null,
           hero_title: form.hero_title,
           hero_subtitle: form.hero_subtitle.trim() || null,
@@ -311,9 +325,15 @@ export function StoreDesignManager() {
         return;
       }
       if (data.settings?.slug) {
-        setForm((prev) => ({ ...prev, slug: data.settings!.slug }));
+        setForm((prev) => ({
+          ...prev,
+          slug: data.settings!.slug,
+          is_published: nextPublished,
+        }));
+      } else {
+        setForm((prev) => ({ ...prev, is_published: nextPublished }));
       }
-      showToast("Store settings saved.");
+      showToast(nextPublished ? "Store published live!" : "Store settings saved.");
     } catch {
       setErrorMsg("Unable to save store settings.");
     } finally {
@@ -328,13 +348,6 @@ export function StoreDesignManager() {
 
   const handleInlineFieldChange = (field: EditableStoreField, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const handleSelectTemplate = (id: StoreTemplateId) => {
-    setTemplateStyle(id);
-    if (typeof window !== "undefined" && form.slug.trim()) {
-      window.localStorage.setItem(`gluuu_store_tpl_${form.slug.trim()}`, id);
-    }
   };
 
   const previewProducts = products
@@ -371,10 +384,25 @@ export function StoreDesignManager() {
     mode: StoreBuilderMode;
     templateId: StoreTemplateId;
   }) => {
+    const tplMeta = getStoreTemplateMeta(templateId);
     const heroTitle =
       form.hero_title && form.hero_title !== "Welcome"
         ? form.hero_title
-        : `Welcome to ${store_name}`;
+        : tplMeta.defaultHeroTitle;
+    const heroSubtitle = form.hero_subtitle.trim() || tplMeta.defaultHeroSubtitle;
+    const primaryLabel =
+      form.primary_button_label && form.primary_button_label !== "See products"
+        ? form.primary_button_label
+        : tplMeta.defaultPrimaryBtn;
+    const secondaryLabel =
+      form.secondary_button_label && form.secondary_button_label !== "Chat on WhatsApp"
+        ? form.secondary_button_label
+        : tplMeta.defaultSecondaryBtn;
+    const productsHeading =
+      form.products_heading && form.products_heading !== "Our products"
+        ? form.products_heading
+        : tplMeta.defaultProductsHeading;
+    const announcementText = form.announcement_text.trim() || tplMeta.defaultAnnouncement;
     const res = await fetch("/api/store/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -384,11 +412,11 @@ export function StoreDesignManager() {
         is_published: form.is_published,
         hero_image_url: form.hero_image_url.trim() || null,
         hero_title: heroTitle,
-        hero_subtitle: form.hero_subtitle.trim() || null,
-        primary_button_label: form.primary_button_label || "See products",
-        secondary_button_label: form.secondary_button_label || "Chat on WhatsApp",
+        hero_subtitle: heroSubtitle,
+        primary_button_label: primaryLabel,
+        secondary_button_label: secondaryLabel,
         whatsapp_number: form.whatsapp_number.trim() || null,
-        products_heading: form.products_heading || "Our products",
+        products_heading: productsHeading,
         orders_enabled: form.orders_enabled,
         cod_enabled: form.cod_enabled,
         upi_enabled: form.upi_enabled,
@@ -396,8 +424,8 @@ export function StoreDesignManager() {
         payment_instructions: form.payment_instructions.trim() || null,
         min_order_paise: 0,
         order_note: form.order_note.trim() || null,
-        announcement_text: form.announcement_text.trim() || null,
-        announcement_enabled: form.announcement_enabled,
+        announcement_text: announcementText,
+        announcement_enabled: true,
         seo_title: form.seo_title.trim() || null,
         seo_description: form.seo_description.trim() || null,
         meta_pixel_id: form.meta_pixel_id.trim() || null,
@@ -417,6 +445,12 @@ export function StoreDesignManager() {
       store_name,
       slug: finalSlug,
       hero_title: heroTitle,
+      hero_subtitle: heroSubtitle,
+      primary_button_label: primaryLabel,
+      secondary_button_label: secondaryLabel,
+      products_heading: productsHeading,
+      announcement_text: announcementText,
+      announcement_enabled: true,
     }));
     setTemplateStyle(templateId);
     if (typeof window !== "undefined") {
@@ -468,24 +502,6 @@ export function StoreDesignManager() {
           <h1 className="text-lg font-semibold text-[var(--text-main)]">Store Design</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowWizard(true)}
-            className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[#6B5B7B] cursor-pointer"
-          >
-            Guided Setup
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowAdvancedForm((v) => !v)}
-            className={`px-3 py-1.5 rounded-[2px] border text-xs font-medium cursor-pointer ${
-              showAdvancedForm
-                ? "border-[#6B5B7B] bg-[#F4F0F7] dark:bg-[#2C2535] text-[#6B5B7B] dark:text-[#F2C14E]"
-                : "border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[#6B5B7B]"
-            }`}
-          >
-            {showAdvancedForm ? "Hide Settings" : "Advanced Settings"}
-          </button>
           <Link
             href="/store/products"
             className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[#6B5B7B]"
@@ -504,51 +520,26 @@ export function StoreDesignManager() {
             </a>
           ) : null}
           {canEdit ? (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void saveSettings()}
-              className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              <span>{saving ? "Saving..." : "Save Store"}</span>
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Quick In-Template Toolbar */}
-      <div className="px-4 py-2.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-[var(--text-muted)] mr-1">Template:</span>
-          {STORE_TEMPLATES.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => handleSelectTemplate(tpl.id)}
-              className={`px-2.5 py-1 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
-                templateStyle === tpl.id
-                  ? "border-[#6B5B7B] bg-[#6B5B7B] text-white"
-                  : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[#6B5B7B]"
-              }`}
-            >
-              {tpl.name}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
-            Tip: Click any text or photo inside the template below to edit directly
-          </span>
-          {canEdit ? (
-            <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-main)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.is_published}
-                onChange={(e) => setForm((p) => ({ ...p, is_published: e.target.checked }))}
-              />
-              <span>Published</span>
-            </label>
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveSettings(false)}
+                className="px-3.5 py-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] bg-[var(--bg-surface)] text-[var(--text-main)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>Save Draft</span>
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveSettings(true)}
+                className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                <span>{form.is_published ? "Publish Changes" : "Publish Store"}</span>
+              </button>
+            </>
           ) : null}
         </div>
       </div>
@@ -589,13 +580,6 @@ export function StoreDesignManager() {
               <span>Callback Lead Form</span>
             </label>
           </div>
-        </div>
-      ) : null}
-
-      {!form.is_published ? (
-        <div className="px-4 py-2.5 rounded-[2px] border border-[#F2C14E] bg-[#FEF9EC] dark:bg-[#2C2535] text-xs text-[#28282E] dark:text-[var(--text-main)] flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-[#DFAC37] shrink-0" />
-          <span>Your store is currently unpublished. Only you can see this when signed in.</span>
         </div>
       ) : null}
 
@@ -1068,17 +1052,73 @@ export function StoreDesignManager() {
 
         {/* Live In-Template Visual Editor */}
         <div
-          className={`${
-            showAdvancedForm ? "xl:col-span-7" : "w-full"
-          } border border-[var(--border-subtle)] rounded-[2px] overflow-hidden bg-[var(--bg-surface)]`}
+          className={
+            isFullscreen
+              ? "fixed inset-0 z-50 bg-[var(--bg-surface)] flex flex-col"
+              : `${
+                  showAdvancedForm ? "xl:col-span-7" : "w-full"
+                } border border-[var(--border-subtle)] rounded-[2px] overflow-hidden bg-[var(--bg-surface)]`
+          }
         >
-          <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+          <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
             <span className="font-medium">
               Click any text or photo below to edit directly
             </span>
-            <span className="font-mono">/{form.slug || "your-store"}</span>
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono">/{form.slug || "your-store"}</span>
+              {isFullscreen && canEdit ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveSettings(false)}
+                    className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] text-[var(--text-main)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>Save Draft</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveSettings(true)}
+                    className="px-3 py-1 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                    <span>{form.is_published ? "Publish Changes" : "Publish Store"}</span>
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setIsFullscreen((f) => !f)}
+                className="px-2.5 py-1 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#6B5B7B] text-[11px] font-medium text-[var(--text-main)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="w-3 h-3" />
+                    <span>Exit Full Screen</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-3 h-3" />
+                    <span>Full Screen</span>
+                    <span className="text-[10px] text-[var(--text-muted)] font-normal hidden sm:inline">
+                      · Edit in full screen is better
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-          <div className={showAdvancedForm ? "max-h-[760px] overflow-y-auto" : ""}>
+          <div
+            className={
+              isFullscreen
+                ? "flex-1 overflow-y-auto"
+                : showAdvancedForm
+                  ? "max-h-[760px] overflow-y-auto"
+                  : ""
+            }
+          >
             <ClassicStoreTemplate
               isPreview
               editable={canEdit}

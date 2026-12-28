@@ -267,6 +267,25 @@ select, option, input, textarea, button, [role="listbox"], [role="menu"], [role=
 .wizard-drag-grid       { animation: wizardDragGrid 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
 .wizard-drop-pulse      { animation: wizardDropPulse 4.8s ease-in-out infinite; }
 
+/* Storefront Template Marquee Ticker */
+@keyframes storeMarquee {
+  0%   { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+.store-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: storeMarquee 26s linear infinite;
+}
+.store-marquee-track:hover {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .store-marquee-track {
+    animation: none;
+  }
+}
+
 /* Print stylesheet for Accounting Invoices & Purchase Orders */
 @page {
   size: A4 portrait;

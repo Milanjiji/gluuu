@@ -11,6 +11,8 @@ import {
   Layers,
   LayoutTemplate,
   Loader2,
+  Maximize2,
+  Minimize2,
   MousePointer2,
   Sparkles,
 } from "lucide-react";
@@ -53,7 +55,7 @@ function slugifyName(name: string): string {
 export function StoreSetupWizard({
   initialStoreName = "",
   initialSlug = "",
-  initialTemplate = "editorial",
+  initialTemplate = "atelier",
   canEdit,
   onComplete,
   onSkipToAdvanced,
@@ -67,6 +69,16 @@ export function StoreSetupWizard({
     const idx = STORE_TEMPLATES.findIndex((t) => t.id === initialTemplate);
     return idx >= 0 ? idx : 0;
   });
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isFullscreen]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [slugStatus, setSlugStatus] = useState<{
@@ -150,7 +162,7 @@ export function StoreSetupWizard({
 
   const handleLaunch = async (
     mode: StoreBuilderMode,
-    templateId: StoreTemplateId = STORE_TEMPLATES[carouselIdx]?.id ?? "editorial"
+    templateId: StoreTemplateId = STORE_TEMPLATES[carouselIdx]?.id ?? "atelier"
   ) => {
     if (!canEdit || submitting) return;
     setSelectedMode(mode);
@@ -548,15 +560,28 @@ export function StoreSetupWizard({
           {step === 3 && (() => {
             const activeTemplate = STORE_TEMPLATES[carouselIdx] ?? STORE_TEMPLATES[0];
             return (
-              <div className="relative space-y-3">
+              <div
+                className={
+                  isFullscreen
+                    ? "fixed inset-0 z-50 bg-[var(--bg-page)] flex flex-col"
+                    : "relative space-y-3"
+                }
+              >
                 {/* Floating Option Bar Above Big Template View */}
-                <div className="sticky top-3 z-30 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[#E3E0E8] dark:border-[#373440] bg-[var(--bg-surface)]/95 backdrop-blur shadow-md">
+                <div
+                  className={
+                    isFullscreen
+                      ? "shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#E3E0E8] dark:border-[#373440] bg-[var(--bg-surface)]/95 backdrop-blur"
+                      : "sticky top-3 z-30 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[#E3E0E8] dark:border-[#373440] bg-[var(--bg-surface)]/95 backdrop-blur shadow-md"
+                  }
+                >
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={() => {
                         setError(null);
+                        setIsFullscreen(false);
                         setStep(2);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E3E0E8] dark:border-[#373440] rounded-[2px] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer disabled:opacity-50"
@@ -607,41 +632,68 @@ export function StoreSetupWizard({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={submitting || !canEdit}
-                    onClick={() =>
-                      void handleLaunch("prebuilt", activeTemplate.id)
-                    }
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] rounded-[2px] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    <span>Use This Template &amp; Edit</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsFullscreen((f) => !f)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E3E0E8] dark:border-[#373440] rounded-[2px] bg-[var(--bg-page)] hover:border-[#6B5B7B] text-[var(--text-main)] transition-colors cursor-pointer"
+                      title={isFullscreen ? "Exit Full Screen (Esc)" : "Full Screen View"}
+                    >
+                      {isFullscreen ? (
+                        <>
+                          <Minimize2 className="w-3.5 h-3.5" />
+                          <span>Exit Full Screen</span>
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          <span>Full Screen</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={submitting || !canEdit}
+                      onClick={() =>
+                        void handleLaunch("prebuilt", activeTemplate.id)
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] rounded-[2px] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {submitting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>Use This Template &amp; Edit</span>
+                    </button>
+                  </div>
                 </div>
 
-                {/* Full-Size Template Preview */}
-                <div className="w-full border border-[#E3E0E8] dark:border-[#373440] rounded-[2px] bg-[var(--bg-surface)] overflow-hidden shadow-sm">
-                  <div className="h-[calc(100vh-145px)] min-h-[580px] overflow-y-auto bg-[#F8F7F9]">
-                    <div className="pointer-events-none select-none">
-                      <ClassicStoreTemplate
-                        isPreview
-                        templateStyle={activeTemplate.id}
-                        storeName={storeName.trim() || "Your Store"}
-                        heroImageUrl={null}
-                        heroTitle={`Welcome to ${storeName.trim() || "Your Store"}`}
-                        heroSubtitle={activeTemplate.tagline}
-                        primaryButtonLabel="Shop Collection"
-                        secondaryButtonLabel="Chat on WhatsApp"
-                        whatsappNumber="+919999999999"
-                        productsHeading="Featured Products"
-                        products={[]}
-                      />
-                    </div>
+                {/* Full-Size Interactive Template Preview */}
+                <div
+                  className={
+                    isFullscreen
+                      ? "flex-1 w-full overflow-y-auto"
+                      : "w-full border border-[#E3E0E8] dark:border-[#373440] rounded-[2px] bg-[var(--bg-surface)] overflow-hidden shadow-sm"
+                  }
+                >
+                  <div className={isFullscreen ? "" : "h-[calc(100vh-145px)] min-h-[600px] overflow-y-auto"}>
+                    <ClassicStoreTemplate
+                      isPreview
+                      templateStyle={activeTemplate.id}
+                      announcementEnabled
+                      announcementText={activeTemplate.defaultAnnouncement}
+                      storeName={storeName.trim() || "Your Store"}
+                      heroImageUrl={null}
+                      heroTitle={activeTemplate.defaultHeroTitle}
+                      heroSubtitle={activeTemplate.defaultHeroSubtitle}
+                      primaryButtonLabel={activeTemplate.defaultPrimaryBtn}
+                      secondaryButtonLabel={activeTemplate.defaultSecondaryBtn}
+                      whatsappNumber="+919999999999"
+                      productsHeading={activeTemplate.defaultProductsHeading}
+                      products={[]}
+                    />
                   </div>
                 </div>
               </div>
