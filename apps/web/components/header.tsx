@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore }
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
-import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings, Check, X } from "lucide-react";
+import { Moon, Sun, Bell, MessageSquare, Layers, LogOut, Settings, Check, X, Calculator, Megaphone, Users } from "lucide-react";
 import { AccountingSelect } from "@/components/accounting/accounting-ui";
 import {
   invalidateActiveBusinessCache,
@@ -136,6 +136,16 @@ export default function Header() {
     }
   };
 
+  const isMarketingArea = pathname.startsWith("/marketing");
+  const isHrArea = pathname.startsWith("/hr");
+  const isAccountingArea = !isMarketingArea && !isHrArea && pathname !== "/design-template" && pathname !== "/whatsapp";
+
+  const suiteLinks = [
+    { href: "/dashboard", label: "Accounting", icon: Calculator, active: isAccountingArea },
+    { href: "/marketing", label: "Marketing", icon: Megaphone, active: isMarketingArea },
+    { href: "/hr", label: "HR", icon: Users, active: isHrArea },
+  ];
+
   const navLinks = [
     { href: "/design-template", label: "Design System & Showcase", icon: Layers },
     { href: "/whatsapp", label: "WhatsApp Manager", icon: MessageSquare },
@@ -155,8 +165,29 @@ export default function Header() {
           <span className="font-bold tracking-tight text-base text-[var(--text-main)]">gluuu</span>
         </Link>
 
+        {/* Suite Switcher: Accounting | Marketing | HR */}
+        <div className="flex items-center gap-1 border border-[var(--border-subtle)] bg-[var(--bg-page)] p-1 rounded-[2px]">
+          {suiteLinks.map((s) => {
+            const Icon = s.icon;
+            return (
+              <Link
+                key={s.href}
+                href={s.href}
+                className={`px-3 py-1.5 text-xs font-medium rounded-[2px] transition-all duration-150 inline-flex items-center gap-1.5 ${
+                  s.active
+                    ? "bg-[#F2C14E] text-[#28282E] shadow-xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--border-subtle)]/40"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{s.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+
         {/* Navigation Links */}
-        <nav className="flex items-center space-x-1">
+        <nav className="hidden lg:flex items-center space-x-1">
           {navLinks.map((item) => {
             const isActive = pathname === item.href;
             const Icon = item.icon;

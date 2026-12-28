@@ -27,6 +27,15 @@ const settingsSchema = z.object({
   payment_instructions: z.string().trim().max(500).nullable().optional(),
   min_order_paise: z.number().int().min(0).max(100_000_000).optional(),
   order_note: z.string().trim().max(500).nullable().optional(),
+  announcement_text: z.string().trim().max(200).nullable().optional(),
+  announcement_enabled: z.boolean().optional(),
+  seo_title: z.string().trim().max(120).nullable().optional(),
+  seo_description: z.string().trim().max(300).nullable().optional(),
+  meta_pixel_id: z.string().trim().max(40).nullable().optional(),
+  ga_measurement_id: z.string().trim().max(40).nullable().optional(),
+  instagram_url: z.string().trim().max(240).nullable().optional(),
+  facebook_url: z.string().trim().max(240).nullable().optional(),
+  lead_capture_enabled: z.boolean().optional(),
 });
 
 export async function GET(request: Request) {

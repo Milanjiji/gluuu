@@ -67,3 +67,7 @@ The project is built on three core signature brand colors, supplemented with sub
 - **Secondary Reference — `DESIGN.md` (On-Demand Only)**:
   - `DESIGN.md` (and skill `/design`) is the **secondary reference** containing the complete 20 UX motion principles, drag physics formulas, anticipation wind-ups, spring damping ratios, stagger cascade rules, and review checklists.
   - **Directive**: Do NOT consult or load `DESIGN.md` for routine coding, backend APIs, data models, or non-motion tasks. **Only open and refer to `DESIGN.md` when explicitly working on complex animations, transitions, micro-interactions, or when the user invokes `/design` or asks for a motion review.**
+
+## Remaining Roadmap Reference
+
+- When looking for remaining finance/money tasks or pre-deployment reminders, read `REMAINING_MONEY_TASKS.md` at the repo root.

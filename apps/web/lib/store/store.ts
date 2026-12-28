@@ -42,6 +42,15 @@ export interface StoreSettingsRecord {
   min_order_paise: number;
   order_note: string | null;
   order_next_number: number;
+  announcement_text?: string | null;
+  announcement_enabled?: boolean;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  meta_pixel_id?: string | null;
+  ga_measurement_id?: string | null;
+  instagram_url?: string | null;
+  facebook_url?: string | null;
+  lead_capture_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +73,15 @@ export interface PublicStoreData {
   paymentInstructions: string | null;
   minOrderPaise: number;
   orderNote: string | null;
+  announcementText: string | null;
+  announcementEnabled: boolean;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  metaPixelId: string | null;
+  gaMeasurementId: string | null;
+  instagramUrl: string | null;
+  facebookUrl: string | null;
+  leadCaptureEnabled: boolean;
   products: PublicStoreProduct[];
 }
 
@@ -107,9 +125,7 @@ export async function getStoreSettings(
   businessId: string
 ): Promise<StoreSettingsRecord | null> {
   const res = await query<StoreSettingsRecord>(
-    `SELECT id, user_id, store_name, slug, is_published, hero_image_url,
-            hero_title, hero_subtitle, primary_button_label, secondary_button_label,
-            whatsapp_number, products_heading, created_at, updated_at
+    `SELECT *
      FROM store_settings
      WHERE user_id = $1
      LIMIT 1`,
@@ -162,6 +178,15 @@ export interface UpsertStoreSettingsInput {
   payment_instructions?: string | null;
   min_order_paise?: number;
   order_note?: string | null;
+  announcement_text?: string | null;
+  announcement_enabled?: boolean;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  meta_pixel_id?: string | null;
+  ga_measurement_id?: string | null;
+  instagram_url?: string | null;
+  facebook_url?: string | null;
+  lead_capture_enabled?: boolean;
 }
 
 export async function upsertStoreSettings(
@@ -208,6 +233,38 @@ export async function upsertStoreSettings(
       input.order_note !== undefined
         ? input.order_note?.trim() || null
         : prev?.order_note ?? null;
+    const announcementText =
+      input.announcement_text !== undefined
+        ? input.announcement_text?.trim() || null
+        : prev?.announcement_text ?? null;
+    const announcementEnabled =
+      input.announcement_enabled ?? prev?.announcement_enabled ?? false;
+    const seoTitle =
+      input.seo_title !== undefined
+        ? input.seo_title?.trim() || null
+        : prev?.seo_title ?? null;
+    const seoDescription =
+      input.seo_description !== undefined
+        ? input.seo_description?.trim() || null
+        : prev?.seo_description ?? null;
+    const metaPixelId =
+      input.meta_pixel_id !== undefined
+        ? input.meta_pixel_id?.trim() || null
+        : prev?.meta_pixel_id ?? null;
+    const gaMeasurementId =
+      input.ga_measurement_id !== undefined
+        ? input.ga_measurement_id?.trim() || null
+        : prev?.ga_measurement_id ?? null;
+    const instagramUrl =
+      input.instagram_url !== undefined
+        ? input.instagram_url?.trim() || null
+        : prev?.instagram_url ?? null;
+    const facebookUrl =
+      input.facebook_url !== undefined
+        ? input.facebook_url?.trim() || null
+        : prev?.facebook_url ?? null;
+    const leadCaptureEnabled =
+      input.lead_capture_enabled ?? prev?.lead_capture_enabled ?? true;
 
     if (ordersEnabled && !codEnabled && !upiEnabled) {
       throw new StoreError("Enable at least one payment method (COD or UPI) when ordering is enabled.", 400);
@@ -233,9 +290,11 @@ export async function upsertStoreSettings(
          hero_title, hero_subtitle, primary_button_label, secondary_button_label,
          whatsapp_number, products_heading,
          orders_enabled, cod_enabled, upi_enabled, upi_id,
-         payment_instructions, min_order_paise, order_note
+         payment_instructions, min_order_paise, order_note,
+         announcement_text, announcement_enabled, seo_title, seo_description,
+         meta_pixel_id, ga_measurement_id, instagram_url, facebook_url, lead_capture_enabled
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
        ON CONFLICT (user_id)
        DO UPDATE SET
          store_name = EXCLUDED.store_name,
@@ -255,6 +314,15 @@ export async function upsertStoreSettings(
          payment_instructions = EXCLUDED.payment_instructions,
          min_order_paise = EXCLUDED.min_order_paise,
          order_note = EXCLUDED.order_note,
+         announcement_text = EXCLUDED.announcement_text,
+         announcement_enabled = EXCLUDED.announcement_enabled,
+         seo_title = EXCLUDED.seo_title,
+         seo_description = EXCLUDED.seo_description,
+         meta_pixel_id = EXCLUDED.meta_pixel_id,
+         ga_measurement_id = EXCLUDED.ga_measurement_id,
+         instagram_url = EXCLUDED.instagram_url,
+         facebook_url = EXCLUDED.facebook_url,
+         lead_capture_enabled = EXCLUDED.lead_capture_enabled,
          updated_at = now()
        RETURNING *`,
       [
@@ -276,6 +344,15 @@ export async function upsertStoreSettings(
         paymentInstructions,
         minOrderPaise,
         orderNote,
+        announcementText,
+        announcementEnabled,
+        seoTitle,
+        seoDescription,
+        metaPixelId,
+        gaMeasurementId,
+        instagramUrl,
+        facebookUrl,
+        leadCaptureEnabled,
       ]
     );
     const next = res.rows[0];
@@ -456,6 +533,15 @@ async function fetchPublicStoreUncached(
     paymentInstructions: s.payment_instructions ?? null,
     minOrderPaise: Number(s.min_order_paise ?? 0),
     orderNote: s.order_note ?? null,
+    announcementText: s.announcement_text ?? null,
+    announcementEnabled: Boolean(s.announcement_enabled),
+    seoTitle: s.seo_title ?? null,
+    seoDescription: s.seo_description ?? null,
+    metaPixelId: s.meta_pixel_id ?? null,
+    gaMeasurementId: s.ga_measurement_id ?? null,
+    instagramUrl: s.instagram_url ?? null,
+    facebookUrl: s.facebook_url ?? null,
+    leadCaptureEnabled: s.lead_capture_enabled ?? true,
     products: filterAndMapPublicProducts(itemsRes.rows),
   };
 }

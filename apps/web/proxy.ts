@@ -6,8 +6,22 @@ import { sanitizeCallbackUrl } from "@/lib/auth/redirect";
 const { auth } = NextAuth(authConfig);
 
 const PUBLIC_PATHS = ["/", "/design-template", "/masterdelete", "/login", "/forgot-password", "/reset-password"];
-const PROTECTED_PREFIXES = ["/dashboard", "/whatsapp", "/accounting", "/settings", "/store", "/setup"];
+const PROTECTED_PREFIXES = ["/dashboard", "/whatsapp", "/accounting", "/settings", "/store", "/setup", "/marketing", "/hr"];
 const STORE_SLUG_PATH_RE = /^\/[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
+const RESERVED_SUBDOMAINS = new Set(["www", "app", "api", "admin", "mail"]);
+
+function extractStoreSubdomain(hostHeader: string | null): string | null {
+  if (!hostHeader) return null;
+  const host = hostHeader.split(":")[0]?.trim().toLowerCase() || "";
+  let sub: string | null = null;
+  if (host.endsWith(".localhost")) {
+    sub = host.slice(0, -".localhost".length);
+  } else if (host.endsWith(".gluuu.com")) {
+    sub = host.slice(0, -".gluuu.com".length);
+  }
+  if (!sub || RESERVED_SUBDOMAINS.has(sub)) return null;
+  return /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(sub) ? sub : null;
+}
 
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PATHS.includes(pathname)) return true;
@@ -33,6 +47,21 @@ export const proxy = auth((req) => {
   // Let API routes handle their own JSON 401/auth checks
   if (pathname.startsWith("/api/")) {
     return NextResponse.next();
+  }
+
+  // Wildcard subdomain routing: <slug>.gluuu.com or <slug>.localhost
+  const storeSubdomain = extractStoreSubdomain(req.headers.get("host"));
+  if (storeSubdomain) {
+    if (pathname === "/") {
+      const url = req.nextUrl.clone();
+      url.pathname = `/${storeSubdomain}`;
+      return NextResponse.rewrite(url);
+    }
+    if (pathname.startsWith("/order/")) {
+      const url = req.nextUrl.clone();
+      url.pathname = `/${storeSubdomain}${pathname}`;
+      return NextResponse.rewrite(url);
+    }
   }
 
   const isLoggedIn = Boolean(req.auth?.user?.id);

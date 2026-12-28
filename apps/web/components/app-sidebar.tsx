@@ -25,6 +25,7 @@ import {
   Briefcase,
   Building2,
   CakeSlice,
+  Camera,
   Car,
   ChefHat,
   Factory,
@@ -33,6 +34,9 @@ import {
   GraduationCap,
   Hammer,
   HeartPulse,
+  Mail,
+  Megaphone,
+  Share2,
   Shirt,
   ShoppingBasket,
   Smartphone,
@@ -276,6 +280,9 @@ export default function AppSidebar() {
     if (href === "/store/design") {
       return pathname === "/store" || pathname.startsWith("/store/design");
     }
+    if (href === "/marketing" || href === "/hr") {
+      return pathname === href;
+    }
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
@@ -359,7 +366,25 @@ export default function AppSidebar() {
     activeStoreType === "realestate"
       ? [{ href: "/realestate", label: "Real Estate & Rent Hub", icon: Building2 }]
       : [];
-  const activeItems: NavItem[] = [
+  const isMarketingSuite = pathname.startsWith("/marketing");
+  const isHrSuite = pathname.startsWith("/hr");
+
+  const MARKETING_NAV: NavItem[] = [
+    { href: "/marketing", label: "Overview", icon: Megaphone },
+    { href: "/marketing/website", label: "Website", icon: Globe },
+    { href: "/marketing/whatsapp", label: "WhatsApp", icon: MessageSquare },
+    { href: "/marketing/instagram", label: "Instagram", icon: Camera },
+    { href: "/marketing/facebook", label: "Facebook", icon: Share2 },
+    { href: "/marketing/gmail", label: "Gmail", icon: Mail },
+    { href: "/settings", label: "Business Settings", icon: Settings },
+  ];
+
+  const HR_NAV: NavItem[] = [
+    { href: "/hr", label: "Overview", icon: Users },
+    { href: "/settings", label: "Business Settings", icon: Settings },
+  ];
+
+  const accountingItems: NavItem[] = [
     ...NAV_ITEMS,
     ...apparelNav,
     ...groceryNav,
@@ -390,6 +415,12 @@ export default function AppSidebar() {
     }
     return true;
   });
+
+  const activeItems: NavItem[] = isMarketingSuite
+    ? MARKETING_NAV
+    : isHrSuite
+      ? HR_NAV
+      : accountingItems;
 
   const isChildActive = (href: string) => {
     if (href === "/accounting") return pathname === "/accounting";
@@ -790,7 +821,7 @@ export default function AppSidebar() {
           </button>
         </div>
 
-        {renderStoreTypeSelector(isCollapsed)}
+        {!isMarketingSuite && !isHrSuite && renderStoreTypeSelector(isCollapsed)}
         {renderNavLinks(isCollapsed)}
       </aside>
 
@@ -815,7 +846,7 @@ export default function AppSidebar() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {renderStoreTypeSelector(false)}
+            {!isMarketingSuite && !isHrSuite && renderStoreTypeSelector(false)}
             {renderNavLinks(false, () => setMobileOpen(false))}
           </aside>
         </div>

@@ -11,7 +11,18 @@ import {
   Trash2,
 } from "lucide-react";
 import { useActiveBusinessRole } from "@/components/accounting/use-active-business-role";
-import { ClassicStoreTemplate } from "@/components/store/classic-store-template";
+import {
+  ClassicStoreTemplate,
+  type EditableStoreField,
+} from "@/components/store/classic-store-template";
+import {
+  StoreSetupWizard,
+  type StoreBuilderMode,
+} from "@/components/store/store-setup-wizard";
+import {
+  STORE_TEMPLATES,
+  type StoreTemplateId,
+} from "@/lib/store/store-templates";
 import { formatStorePriceInr } from "@/lib/store/store-math";
 import { uploadImageWithProgress } from "@/lib/store/upload-client";
 import { fromPaise, toPaise } from "@/lib/accounting/money";
@@ -34,6 +45,15 @@ interface StoreSettingsForm {
   payment_instructions: string;
   min_order_rupees: string;
   order_note: string;
+  announcement_text: string;
+  announcement_enabled: boolean;
+  seo_title: string;
+  seo_description: string;
+  meta_pixel_id: string;
+  ga_measurement_id: string;
+  instagram_url: string;
+  facebook_url: string;
+  lead_capture_enabled: boolean;
 }
 
 interface ProductItem {
@@ -69,6 +89,15 @@ const DEFAULT_FORM: StoreSettingsForm = {
   payment_instructions: "",
   min_order_rupees: "0",
   order_note: "",
+  announcement_text: "",
+  announcement_enabled: false,
+  seo_title: "",
+  seo_description: "",
+  meta_pixel_id: "",
+  ga_measurement_id: "",
+  instagram_url: "",
+  facebook_url: "",
+  lead_capture_enabled: true,
 };
 
 export function StoreDesignManager() {
@@ -78,6 +107,10 @@ export function StoreDesignManager() {
   const [form, setForm] = useState<StoreSettingsForm>(DEFAULT_FORM);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showWizard, setShowWizard] = useState(false);
+  const [builderMode, setBuilderMode] = useState<StoreBuilderMode>("prebuilt");
+  const [templateStyle, setTemplateStyle] = useState<StoreTemplateId>("editorial");
+  const [showAdvancedForm, setShowAdvancedForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -126,7 +159,29 @@ export function StoreDesignManager() {
             payment_instructions: s.payment_instructions || "",
             min_order_rupees: fromPaise(Number(s.min_order_paise ?? 0)),
             order_note: s.order_note || "",
+            announcement_text: s.announcement_text || "",
+            announcement_enabled: Boolean(s.announcement_enabled),
+            seo_title: s.seo_title || "",
+            seo_description: s.seo_description || "",
+            meta_pixel_id: s.meta_pixel_id || "",
+            ga_measurement_id: s.ga_measurement_id || "",
+            instagram_url: s.instagram_url || "",
+            facebook_url: s.facebook_url || "",
+            lead_capture_enabled: s.lead_capture_enabled !== undefined ? Boolean(s.lead_capture_enabled) : true,
           });
+          const wantsWizard =
+            typeof window !== "undefined" &&
+            new URLSearchParams(window.location.search).get("wizard") === "1";
+          if (!s.slug || wantsWizard) {
+            setShowWizard(true);
+          } else if (typeof window !== "undefined") {
+            const savedTpl = window.localStorage.getItem(`gluuu_store_tpl_${s.slug}`) as StoreTemplateId | null;
+            if (savedTpl && STORE_TEMPLATES.some((t) => t.id === savedTpl)) {
+              setTemplateStyle(savedTpl);
+            }
+          }
+        } else {
+          setShowWizard(true);
         }
         if (Array.isArray(pData?.products)) {
           setProducts(pData.products);
@@ -178,10 +233,8 @@ export function StoreDesignManager() {
     };
   }, [form.slug]);
 
-  const handleHeroUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || !canEdit) return;
+  const uploadHeroFile = async (file: File) => {
+    if (!canEdit) return;
     setUploading(true);
     setUploadProgress(0);
     setErrorMsg(null);
@@ -200,8 +253,14 @@ export function StoreDesignManager() {
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleHeroUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await uploadHeroFile(file);
+  };
+
+  const saveSettings = async () => {
     if (!canEdit || saving) return;
     setSaving(true);
     setErrorMsg(null);
@@ -235,6 +294,15 @@ export function StoreDesignManager() {
           payment_instructions: form.payment_instructions.trim() || null,
           min_order_paise: minOrderPaise,
           order_note: form.order_note.trim() || null,
+          announcement_text: form.announcement_text.trim() || null,
+          announcement_enabled: form.announcement_enabled,
+          seo_title: form.seo_title.trim() || null,
+          seo_description: form.seo_description.trim() || null,
+          meta_pixel_id: form.meta_pixel_id.trim() || null,
+          ga_measurement_id: form.ga_measurement_id.trim() || null,
+          instagram_url: form.instagram_url.trim() || null,
+          facebook_url: form.facebook_url.trim() || null,
+          lead_capture_enabled: form.lead_capture_enabled,
         }),
       });
       const data = (await res.json()) as { error?: string; settings?: { slug: string } };
@@ -250,6 +318,22 @@ export function StoreDesignManager() {
       setErrorMsg("Unable to save store settings.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveSettings();
+  };
+
+  const handleInlineFieldChange = (field: EditableStoreField, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleSelectTemplate = (id: StoreTemplateId) => {
+    setTemplateStyle(id);
+    if (typeof window !== "undefined" && form.slug.trim()) {
+      window.localStorage.setItem(`gluuu_store_tpl_${form.slug.trim()}`, id);
     }
   };
 
@@ -276,12 +360,97 @@ export function StoreDesignManager() {
       };
     });
 
+  const handleWizardComplete = async ({
+    store_name,
+    slug,
+    mode,
+    templateId,
+  }: {
+    store_name: string;
+    slug: string;
+    mode: StoreBuilderMode;
+    templateId: StoreTemplateId;
+  }) => {
+    const heroTitle =
+      form.hero_title && form.hero_title !== "Welcome"
+        ? form.hero_title
+        : `Welcome to ${store_name}`;
+    const res = await fetch("/api/store/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        store_name,
+        slug,
+        is_published: form.is_published,
+        hero_image_url: form.hero_image_url.trim() || null,
+        hero_title: heroTitle,
+        hero_subtitle: form.hero_subtitle.trim() || null,
+        primary_button_label: form.primary_button_label || "See products",
+        secondary_button_label: form.secondary_button_label || "Chat on WhatsApp",
+        whatsapp_number: form.whatsapp_number.trim() || null,
+        products_heading: form.products_heading || "Our products",
+        orders_enabled: form.orders_enabled,
+        cod_enabled: form.cod_enabled,
+        upi_enabled: form.upi_enabled,
+        upi_id: form.upi_id.trim() || null,
+        payment_instructions: form.payment_instructions.trim() || null,
+        min_order_paise: 0,
+        order_note: form.order_note.trim() || null,
+        announcement_text: form.announcement_text.trim() || null,
+        announcement_enabled: form.announcement_enabled,
+        seo_title: form.seo_title.trim() || null,
+        seo_description: form.seo_description.trim() || null,
+        meta_pixel_id: form.meta_pixel_id.trim() || null,
+        ga_measurement_id: form.ga_measurement_id.trim() || null,
+        instagram_url: form.instagram_url.trim() || null,
+        facebook_url: form.facebook_url.trim() || null,
+        lead_capture_enabled: form.lead_capture_enabled,
+      }),
+    });
+    const data = (await res.json()) as { error?: string; settings?: { slug: string } };
+    if (!res.ok) {
+      throw new Error(data.error || "Could not create storefront.");
+    }
+    const finalSlug = data.settings?.slug || slug;
+    setForm((prev) => ({
+      ...prev,
+      store_name,
+      slug: finalSlug,
+      hero_title: heroTitle,
+    }));
+    setTemplateStyle(templateId);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(`gluuu_store_tpl_${finalSlug}`, templateId);
+    }
+    setBuilderMode(mode);
+    setShowAdvancedForm(false);
+    setShowWizard(false);
+    showToast(
+      mode === "prebuilt"
+        ? "Template ready! Click any text or photo inside the page to edit it."
+        : "Custom component mode ready! Toggle your storefront blocks below."
+    );
+  };
+
   if (loading) {
     return (
       <div className="p-6 flex items-center gap-2 text-xs text-[var(--text-muted)]">
         <Loader2 className="w-4 h-4 animate-spin" />
         <span>Loading store design...</span>
       </div>
+    );
+  }
+
+  if (showWizard) {
+    return (
+      <StoreSetupWizard
+        initialStoreName={form.store_name}
+        initialSlug={form.slug}
+        initialTemplate={templateStyle}
+        canEdit={canEdit}
+        onComplete={handleWizardComplete}
+        onSkipToAdvanced={form.slug.trim() ? () => setShowWizard(false) : undefined}
+      />
     );
   }
 
@@ -298,7 +467,25 @@ export function StoreDesignManager() {
           </div>
           <h1 className="text-lg font-semibold text-[var(--text-main)]">Store Design</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowWizard(true)}
+            className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[#6B5B7B] cursor-pointer"
+          >
+            Guided Setup
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdvancedForm((v) => !v)}
+            className={`px-3 py-1.5 rounded-[2px] border text-xs font-medium cursor-pointer ${
+              showAdvancedForm
+                ? "border-[#6B5B7B] bg-[#F4F0F7] dark:bg-[#2C2535] text-[#6B5B7B] dark:text-[#F2C14E]"
+                : "border-[var(--border-subtle)] text-[var(--text-main)] hover:border-[#6B5B7B]"
+            }`}
+          >
+            {showAdvancedForm ? "Hide Settings" : "Advanced Settings"}
+          </button>
           <Link
             href="/store/products"
             className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[#6B5B7B]"
@@ -316,8 +503,94 @@ export function StoreDesignManager() {
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           ) : null}
+          {canEdit ? (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void saveSettings()}
+              className="px-4 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{saving ? "Saving..." : "Save Store"}</span>
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {/* Quick In-Template Toolbar */}
+      <div className="px-4 py-2.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-[var(--text-muted)] mr-1">Template:</span>
+          {STORE_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => handleSelectTemplate(tpl.id)}
+              className={`px-2.5 py-1 rounded-[2px] border text-[11px] font-medium cursor-pointer transition-colors ${
+                templateStyle === tpl.id
+                  ? "border-[#6B5B7B] bg-[#6B5B7B] text-white"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:border-[#6B5B7B]"
+              }`}
+            >
+              {tpl.name}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">
+            Tip: Click any text or photo inside the template below to edit directly
+          </span>
+          {canEdit ? (
+            <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-main)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.is_published}
+                onChange={(e) => setForm((p) => ({ ...p, is_published: e.target.checked }))}
+              />
+              <span>Published</span>
+            </label>
+          ) : null}
+        </div>
+      </div>
+
+      {builderMode === "custom" ? (
+        <div className="px-4 py-3 rounded-[2px] border border-[#6B5B7B]/40 bg-[#F4F0F7] dark:bg-[#2C2535] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <span className="font-semibold text-[#6B5B7B] dark:text-[#F2C14E]">
+              Custom Component Builder Active
+            </span>
+            <p className="text-[var(--text-muted)] mt-0.5">
+              Quickly toggle which blocks appear on your storefront, then fine-tune each section below.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-[#6B5B7B]/30 bg-[var(--bg-surface)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.announcement_enabled}
+                onChange={(e) => setForm((p) => ({ ...p, announcement_enabled: e.target.checked }))}
+              />
+              <span>Announcement Bar</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-[#6B5B7B]/30 bg-[var(--bg-surface)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.orders_enabled}
+                onChange={(e) => setForm((p) => ({ ...p, orders_enabled: e.target.checked }))}
+              />
+              <span>Cart &amp; Orders</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-[#6B5B7B]/30 bg-[var(--bg-surface)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.lead_capture_enabled}
+                onChange={(e) => setForm((p) => ({ ...p, lead_capture_enabled: e.target.checked }))}
+              />
+              <span>Callback Lead Form</span>
+            </label>
+          </div>
+        </div>
+      ) : null}
 
       {!form.is_published ? (
         <div className="px-4 py-2.5 rounded-[2px] border border-[#F2C14E] bg-[#FEF9EC] dark:bg-[#2C2535] text-xs text-[#28282E] dark:text-[var(--text-main)] flex items-center gap-2">
@@ -338,8 +611,9 @@ export function StoreDesignManager() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Form */}
+      <div className={showAdvancedForm ? "grid grid-cols-1 xl:grid-cols-12 gap-6 items-start" : ""}>
+        {/* Form (only when Advanced Settings is toggled open) */}
+        {showAdvancedForm ? (
         <form
           onSubmit={handleSave}
           className="xl:col-span-5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-[2px] p-5 space-y-4"
@@ -373,7 +647,7 @@ export function StoreDesignManager() {
               className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
             />
             <p className="text-[11px] text-[var(--text-muted)] font-mono break-all">
-              {origin}/{form.slug || "your-store"}
+              {origin}/{form.slug || "your-store"} • https://{form.slug || "your-store"}.gluuu.com
             </p>
             {form.slug.trim() && slugStatus && !slugStatus.checking ? (
               <p
@@ -661,6 +935,124 @@ export function StoreDesignManager() {
             ) : null}
           </div>
 
+          {/* Marketing, SEO & Tracking (Tier 1) */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-3">
+            <div className="text-xs font-semibold text-[var(--text-main)]">
+              Marketing, SEO &amp; Lead Capture
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-[var(--text-main)] cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                checked={form.announcement_enabled}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, announcement_enabled: e.target.checked }))
+                }
+                className="rounded-[2px]"
+              />
+              <span>Show top promo announcement bar</span>
+            </label>
+            {form.announcement_enabled ? (
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={form.announcement_text}
+                onChange={(e) => setForm((p) => ({ ...p, announcement_text: e.target.value }))}
+                placeholder="Festive Offer: Free delivery on orders above ₹499!"
+                className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+              />
+            ) : null}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">SEO Page Title</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.seo_title}
+                  onChange={(e) => setForm((p) => ({ ...p, seo_title: e.target.value }))}
+                  placeholder="Best Bakery in Kochi"
+                  className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">SEO Description</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.seo_description}
+                  onChange={(e) => setForm((p) => ({ ...p, seo_description: e.target.value }))}
+                  placeholder="Order fresh cakes & snacks online"
+                  className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">Meta Pixel ID</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.meta_pixel_id}
+                  onChange={(e) => setForm((p) => ({ ...p, meta_pixel_id: e.target.value }))}
+                  placeholder="123456789012345"
+                  className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">Google Analytics (GA4) ID</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.ga_measurement_id}
+                  onChange={(e) => setForm((p) => ({ ...p, ga_measurement_id: e.target.value }))}
+                  placeholder="G-XXXXXXXXXX"
+                  className="w-full px-3 py-2 text-xs font-mono rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">Instagram URL</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.instagram_url}
+                  onChange={(e) => setForm((p) => ({ ...p, instagram_url: e.target.value }))}
+                  placeholder="https://instagram.com/yourshop"
+                  className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] text-[var(--text-muted)]">Facebook URL</label>
+                <input
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.facebook_url}
+                  onChange={(e) => setForm((p) => ({ ...p, facebook_url: e.target.value }))}
+                  placeholder="https://facebook.com/yourshop"
+                  className="w-full px-3 py-2 text-xs rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-main)] outline-none focus:border-[#6B5B7B]"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-[var(--text-main)] cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                checked={form.lead_capture_enabled}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, lead_capture_enabled: e.target.checked }))
+                }
+                className="rounded-[2px]"
+              />
+              <span>Enable &ldquo;Request Callback / Get Offers&rdquo; lead form on store</span>
+            </label>
+          </div>
+
           {canEdit ? (
             <button
               type="submit"
@@ -672,16 +1064,30 @@ export function StoreDesignManager() {
             </button>
           ) : null}
         </form>
+        ) : null}
 
-        {/* Live Preview */}
-        <div className="xl:col-span-7 border border-[var(--border-subtle)] rounded-[2px] overflow-hidden bg-[var(--bg-surface)]">
+        {/* Live In-Template Visual Editor */}
+        <div
+          className={`${
+            showAdvancedForm ? "xl:col-span-7" : "w-full"
+          } border border-[var(--border-subtle)] rounded-[2px] overflow-hidden bg-[var(--bg-surface)]`}
+        >
           <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-            <span className="font-medium">Live preview (Classic template)</span>
+            <span className="font-medium">
+              Click any text or photo below to edit directly
+            </span>
             <span className="font-mono">/{form.slug || "your-store"}</span>
           </div>
-          <div className="max-h-[760px] overflow-y-auto">
+          <div className={showAdvancedForm ? "max-h-[760px] overflow-y-auto" : ""}>
             <ClassicStoreTemplate
               isPreview
+              editable={canEdit}
+              templateStyle={templateStyle}
+              announcementEnabled={form.announcement_enabled}
+              announcementText={form.announcement_text}
+              onFieldChange={handleInlineFieldChange}
+              onHeroUpload={(file) => void uploadHeroFile(file)}
+              uploadingHero={uploading}
               storeName={form.store_name || "Your Store"}
               heroImageUrl={form.hero_image_url || null}
               heroTitle={form.hero_title || "Welcome"}

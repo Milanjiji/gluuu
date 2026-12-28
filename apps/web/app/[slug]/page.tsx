@@ -1,8 +1,10 @@
 import React, { Suspense } from "react";
 import type { Metadata } from "next";
+import Script from "next/script";
 import { notFound } from "next/navigation";
 import { resolveBusinessContext } from "@/lib/accounting/business-context";
 import { ClassicStoreTemplate } from "@/components/store/classic-store-template";
+import { StoreLeadFooter } from "@/components/store/store-lead-footer";
 import { getPublicStoreBySlug } from "@/lib/store/store";
 
 export async function generateMetadata({
@@ -15,12 +17,14 @@ export async function generateMetadata({
   if (!store) {
     return { title: "Store not found" };
   }
+  const title = store.seoTitle || store.storeName;
+  const description = store.seoDescription || store.heroSubtitle || store.storeName;
   return {
-    title: store.storeName,
-    description: store.heroSubtitle || store.storeName,
+    title,
+    description,
     openGraph: {
-      title: store.storeName,
-      description: store.heroSubtitle || store.storeName,
+      title,
+      description,
       images: store.heroImageUrl ? [{ url: store.heroImageUrl }] : undefined,
     },
   };
@@ -52,9 +56,30 @@ async function PublicStoreContent({
 
   return (
     <div className="min-h-screen flex flex-col">
+      {store.gaMeasurementId && /^[A-Z0-9-]+$/i.test(store.gaMeasurementId) ? (
+        <>
+          <Script
+            src={`https://www.googletagmanager.com/gtag/js?id=${store.gaMeasurementId}`}
+            strategy="afterInteractive"
+          />
+          <Script id={`ga4-${store.slug}`} strategy="afterInteractive">
+            {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${store.gaMeasurementId}');`}
+          </Script>
+        </>
+      ) : null}
+      {store.metaPixelId && /^\d+$/.test(store.metaPixelId) ? (
+        <Script id={`fb-pixel-${store.slug}`} strategy="afterInteractive">
+          {`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${store.metaPixelId}');fbq('track','PageView');`}
+        </Script>
+      ) : null}
       {!store.isPublished ? (
         <div className="bg-[#FEF9EC] border-b border-[#F2C14E] px-4 py-2 text-center text-xs font-medium text-[#28282E]">
           Preview mode — this store is unpublished. Only you can see this.
+        </div>
+      ) : null}
+      {store.announcementEnabled && store.announcementText ? (
+        <div className="bg-[#28282E] text-[#F2C14E] px-4 py-2 text-center text-xs font-medium">
+          {store.announcementText}
         </div>
       ) : null}
       <ClassicStoreTemplate
@@ -72,6 +97,13 @@ async function PublicStoreContent({
         codEnabled={store.codEnabled}
         upiEnabled={store.upiEnabled}
         minOrderPaise={store.minOrderPaise}
+      />
+      <StoreLeadFooter
+        slug={store.slug}
+        storeName={store.storeName}
+        leadCaptureEnabled={store.leadCaptureEnabled}
+        instagramUrl={store.instagramUrl}
+        facebookUrl={store.facebookUrl}
       />
     </div>
   );

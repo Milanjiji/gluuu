@@ -184,7 +184,88 @@ select, option, input, textarea, button, [role="listbox"], [role="menu"], [role=
   .toast-exit {
     animation: toastFadeOut 150ms ease-in forwards;
   }
+  .wizard-anim {
+    animation: none !important;
+  }
 }
+
+/* Storefront Setup Wizard: Sketch & Drag-and-Drop Animations */
+@keyframes wizardPrebuiltCursor {
+  0%   { transform: translate(-44px, 42px) scale(1); opacity: 0; }
+  12%  { transform: translate(-44px, 42px) scale(1); opacity: 1; }
+  22%  { transform: translate(-44px, 42px) scale(0.88); }
+  36%  { transform: translate(0px, -18px) scale(0.95); }
+  45%  { transform: translate(0px, -18px) scale(1); }
+  58%  { transform: translate(42px, 14px) scale(1); }
+  66%  { transform: translate(42px, 14px) scale(0.88); }
+  78%  { transform: translate(6px, 24px) scale(0.95); }
+  88%  { transform: translate(6px, 24px) scale(1); opacity: 1; }
+  100% { transform: translate(6px, 24px) scale(1); opacity: 0; }
+}
+
+@keyframes wizardPrebuiltKit {
+  0%, 10% { transform: translate(-48px, 34px) scale(0.92); opacity: 0.75; }
+  22%     { transform: translate(-48px, 34px) scale(1.02); opacity: 1; }
+  38%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  85%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  100%    { transform: translate(0px, 0px) scale(0.96); opacity: 0; }
+}
+
+@keyframes wizardPrebuiltGrid {
+  0%, 34% { opacity: 0; transform: translateY(6px); }
+  46%, 85% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(4px); }
+}
+
+@keyframes wizardPrebuiltCta {
+  0%, 62% { opacity: 0; transform: scale(0.85); }
+  76%, 88% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.95); }
+}
+
+@keyframes wizardCustomCursor {
+  0%   { transform: translate(-66px, -14px) scale(1); opacity: 0; }
+  10%  { transform: translate(-66px, -14px) scale(1); opacity: 1; }
+  18%  { transform: translate(-66px, -14px) scale(0.86); }
+  36%  { transform: translate(0px, -22px) scale(0.94); }
+  44%  { transform: translate(0px, -22px) scale(1); }
+  56%  { transform: translate(66px, 12px) scale(1); }
+  64%  { transform: translate(66px, 12px) scale(0.86); }
+  80%  { transform: translate(0px, 14px) scale(0.94); }
+  88%  { transform: translate(0px, 14px) scale(1); opacity: 1; }
+  100% { transform: translate(0px, 14px) scale(1); opacity: 0; }
+}
+
+@keyframes wizardDragHero {
+  0%, 10% { transform: translate(-66px, 8px) scale(0.9); opacity: 0.9; }
+  18%     { transform: translate(-66px, 8px) scale(1.04); opacity: 1; }
+  38%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  88%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  100%    { transform: translate(0px, 0px) scale(0.95); opacity: 0; }
+}
+
+@keyframes wizardDragGrid {
+  0%, 54% { transform: translate(66px, -4px) scale(0.9); opacity: 0; }
+  60%     { transform: translate(66px, -4px) scale(1.04); opacity: 1; }
+  80%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  88%     { transform: translate(0px, 0px) scale(1); opacity: 1; }
+  100%    { transform: translate(0px, 0px) scale(0.95); opacity: 0; }
+}
+
+@keyframes wizardDropPulse {
+  0%, 22%, 52%, 100% { border-color: rgba(107, 91, 123, 0.35); background-color: transparent; }
+  34%, 76%           { border-color: rgba(242, 193, 78, 0.9); background-color: rgba(242, 193, 78, 0.12); }
+}
+
+.wizard-prebuilt-cursor { animation: wizardPrebuiltCursor 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-prebuilt-kit    { animation: wizardPrebuiltKit 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-prebuilt-grid   { animation: wizardPrebuiltGrid 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-prebuilt-cta    { animation: wizardPrebuiltCta 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+
+.wizard-custom-cursor   { animation: wizardCustomCursor 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-drag-hero       { animation: wizardDragHero 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-drag-grid       { animation: wizardDragGrid 4.8s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.wizard-drop-pulse      { animation: wizardDropPulse 4.8s ease-in-out infinite; }
 
 /* Print stylesheet for Accounting Invoices & Purchase Orders */
 @page {
