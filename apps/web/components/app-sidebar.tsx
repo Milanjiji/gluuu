@@ -21,6 +21,7 @@ import {
   ChevronDown,
   Check,
   BookOpen,
+  BookUser,
   BedDouble,
   Briefcase,
   Building2,
@@ -36,6 +37,7 @@ import {
   HeartPulse,
   Mail,
   Megaphone,
+  Send,
   Share2,
   Shirt,
   ShoppingBasket,
@@ -376,11 +378,14 @@ export default function AppSidebar() {
     { href: "/marketing/instagram", label: "Instagram", icon: Camera },
     { href: "/marketing/facebook", label: "Facebook", icon: Share2 },
     { href: "/marketing/gmail", label: "Gmail", icon: Mail },
+    { href: "/marketing/contacts", label: "Contacts", icon: BookUser },
+    { href: "/marketing/outbox", label: "Outbox & Logs", icon: Send },
     { href: "/settings", label: "Business Settings", icon: Settings },
   ];
 
   const HR_NAV: NavItem[] = [
     { href: "/hr", label: "Overview", icon: Users },
+    { href: "/marketing/outbox", label: "Outbox & Logs", icon: Send },
     { href: "/settings", label: "Business Settings", icon: Settings },
   ];
 

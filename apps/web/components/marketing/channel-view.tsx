@@ -12,6 +12,7 @@ import {
   Share2,
   Sparkles,
 } from "lucide-react";
+import { stageToMediator } from "@/lib/outbox/client";
 
 type ChannelKind = "website" | "whatsapp" | "instagram" | "facebook" | "gmail";
 
@@ -54,7 +55,7 @@ const META: Record<
   },
   whatsapp: {
     title: "WhatsApp Marketing",
-    subtitle: "Broadcasts, catalog sharing & WhatsApp inquiry tracking (WhatsApp API currently under maintenance)",
+    subtitle: "Connected WhatsApp accounts, tracked catalog sharing & Mediator dispatch",
     icon: MessageSquare,
     utmSource: "whatsapp",
   },
@@ -87,6 +88,9 @@ export function MarketingChannelView({ channel }: { channel: ChannelKind }) {
   const [loading, setLoading] = useState(true);
   const [campaignTag, setCampaignTag] = useState("festive-offer");
   const [copied, setCopied] = useState(false);
+  const [waInstances, setWaInstances] = useState<
+    Array<{ id: string; name?: string; phone?: string | null; uiStatus?: string }>
+  >([]);
 
   // Gmail compose state
   const [emailSubject, setEmailSubject] = useState("Special Offer from our store!");
@@ -96,11 +100,20 @@ export function MarketingChannelView({ channel }: { channel: ChannelKind }) {
     let active = true;
     (async () => {
       try {
-        const res = await fetch("/api/marketing/leads");
-        const json = await res.json();
+        const [leadsRes, waRes] = await Promise.all([
+          fetch("/api/marketing/leads"),
+          channel === "whatsapp" ? fetch("/api/whatsapp/instances", { cache: "no-store" }) : Promise.resolve(null),
+        ]);
+        const json = await leadsRes.json();
         if (active && json.success) {
           setStore(json.store || null);
           setLeads(json.leads || []);
+        }
+        if (waRes && waRes.ok) {
+          const w = (await waRes.json()) as {
+            instances?: Array<{ id: string; name?: string; phone?: string | null; uiStatus?: string }>;
+          };
+          if (active) setWaInstances(w.instances ?? []);
         }
       } finally {
         if (active) setLoading(false);
@@ -109,7 +122,7 @@ export function MarketingChannelView({ channel }: { channel: ChannelKind }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [channel]);
 
   const channelLeads = useMemo(
     () =>
@@ -152,11 +165,39 @@ export function MarketingChannelView({ channel }: { channel: ChannelKind }) {
         )}
       </div>
 
-      {channel === "whatsapp" && (
-        <div className="border border-[#F2C14E]/50 bg-[#FEF9EC] dark:bg-[#F2C14E]/10 text-[#28282E] dark:text-[#F2C14E] rounded-[2px] p-3 text-xs">
-          WhatsApp automation is currently under maintenance. You can still generate tracked WhatsApp catalog links below and view WhatsApp leads.
-        </div>
-      )}
+      {channel === "whatsapp" && (() => {
+        const connected = waInstances.filter((w) => w.uiStatus === "connected");
+        return (
+          <div className="border border-[var(--border-subtle)] bg-[var(--surface-card)] rounded-[2px] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <div className="font-semibold text-sm text-[var(--text-main)]">
+                {connected.length > 0
+                  ? `${connected.length} Connected WhatsApp Account${connected.length > 1 ? "s" : ""} Ready`
+                  : "Connect Your WhatsApp Account"}
+              </div>
+              <p className="text-[var(--text-muted)] mt-0.5">
+                {connected.length > 0
+                  ? `Active: ${connected.map((c) => c.name || c.phone || c.id).join(", ")} — stage links or promos to the Header Mediator to send directly.`
+                  : "Scan a QR code in WhatsApp Manager to send campaigns & PDFs directly through the Mediator."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/whatsapp"
+                className="px-3 py-1.5 rounded-[2px] border border-[var(--border-subtle)] hover:border-[#6B5B7B] font-medium"
+              >
+                Open WhatsApp Manager
+              </Link>
+              <Link
+                href="/marketing/outbox"
+                className="px-3 py-1.5 rounded-[2px] bg-[#F2C14E] hover:bg-[#DFAC37] text-[#28282E] font-semibold"
+              >
+                Open Mediator Outbox
+              </Link>
+            </div>
+          </div>
+        );
+      })()}
 
       {channel === "website" && !hasLiveWebsite ? (
         <div className="space-y-4">
@@ -266,6 +307,13 @@ export function MarketingChannelView({ channel }: { channel: ChannelKind }) {
                 type="button"
                 onClick={() => {
                   void navigator.clipboard.writeText(trackedUrl);
+                  void stageToMediator({
+                    source_module: "marketing",
+                    title: `${meta.title} Link (${campaignTag || "promo"})`,
+                    payload_type: "link",
+                    message_text: `Check out ${store.store_name || "our store"}!`,
+                    link_url: trackedUrl,
+                  });
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }}

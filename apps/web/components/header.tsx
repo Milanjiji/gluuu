@@ -10,6 +10,7 @@ import {
   invalidateActiveBusinessCache,
   useActiveBusinessRole,
 } from "@/components/accounting/use-active-business-role";
+import { MediatorHeaderDropdown } from "@/components/outbox/mediator-header-dropdown";
 
 function subscribe(callback: () => void) {
   if (typeof document === "undefined") return () => {};
@@ -232,6 +233,9 @@ export default function Header() {
           >
             {isDark ? <Sun className="w-4 h-4 text-[#F2C14E]" /> : <Moon className="w-4 h-4 text-[#6B5B7B]" />}
           </button>
+
+          {/* Global Share Mediator Dropdown */}
+          <MediatorHeaderDropdown signedIn={Boolean(session?.user)} />
 
           {/* Notifications Button & Dropdown */}
           <div className="relative" ref={notifRef}>

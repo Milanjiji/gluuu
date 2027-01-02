@@ -1,6 +1,6 @@
 import React from "react";
-import { MarketingChannelView } from "@/components/marketing/channel-view";
+import { GmailWorkspace } from "@/components/marketing/gmail-workspace";
 
 export default function MarketingGmailPage() {
-  return <MarketingChannelView channel="gmail" />;
+  return <GmailWorkspace />;
 }
